@@ -72,6 +72,8 @@ enum Click {
     /// The Licenses view, with this search typed.
     Licenses(String),
     CheckForUpdates,
+    /// This version's release notes (the What's new window).
+    WhatsNew,
 }
 
 impl App {
@@ -180,6 +182,10 @@ impl App {
                 Click::CheckForUpdates => {
                     self.run_menu(crate::menu::Action::CheckForUpdates, ctx);
                 }
+                Click::WhatsNew => {
+                    self.run_menu(crate::menu::Action::WhatsNew, ctx);
+                    done = true;
+                }
             }
         }
         if open && !done {
@@ -271,8 +277,9 @@ fn about_tab(ui: &mut egui::Ui, updates_busy: bool, clicks: &mut Vec<Click>) {
             clicks.push(Click::CheckForUpdates);
         }
         ui.add_space(14.);
-        // Website · License · Source code, centered.
-        let links: [(&str, Click); 3] = [
+        // What's new · Website · License · Source code, centered.
+        let links: [(&str, Click); 4] = [
+            ("What's new", Click::WhatsNew),
             ("micaslicer.com", Click::Url(WEBSITE.into())),
             ("License: AGPL-3.0", Click::License("AGPL-3.0".into())),
             ("Source code", Click::Url(SOURCE.into())),
@@ -299,6 +306,7 @@ fn about_tab(ui: &mut egui::Ui, updates_busy: bool, clicks: &mut Vec<Click>) {
                 }
                 let hint = match &click {
                     Click::Url(u) => u.clone(),
+                    Click::WhatsNew => "This version's release notes".into(),
                     _ => "Show the full license text".into(),
                 };
                 if widgets::link(ui, text).on_hover_text(hint).clicked() {

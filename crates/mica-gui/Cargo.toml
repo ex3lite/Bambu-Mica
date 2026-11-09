@@ -10,7 +10,7 @@ rust-version.workspace = true
 
 [dependencies]
 bytemuck = { version = "1.25.2", features = ["derive"] }
-eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "default_fonts", "accesskit", "wayland", "x11"] }
+eframe = { version = "0.37.0", default-features = false, features = ["wgpu", "default_fonts", "accesskit", "links", "wayland", "x11"] }
 egui-wgpu = "0.37.0"
 glam = "0.34.1"
 mica-core.workspace = true
