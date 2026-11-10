@@ -495,19 +495,32 @@ impl PrintObject {
             .map_or(&self.tools, |r| &r.tools)
             .tool(role)
     }
+    /// [`Self::path_tool`] for a wall that may be the outer one (a Dual wall mix prints it
+    /// with its own tool).
+    fn wall_tool(&self, region: Option<usize>, role: Role, outer: bool) -> Option<usize> {
+        if outer
+            && let Some(t) = region
+                .and_then(|r| self.prepared.region(r))
+                .and_then(|r| r.outer_wall)
+        {
+            return Some(t);
+        }
+        self.path_tool(region, role)
+    }
     /// [`Self::path_tool`] under a per-layer tool switch, which replaces the wall and infill
     /// tools (supports keep theirs, as upstream `collect_extruders`).
     fn path_tool_at(
         &self,
         region: Option<usize>,
         role: Role,
+        outer: bool,
         switch: Option<usize>,
     ) -> Option<usize> {
         match switch {
             Some(t) if !matches!(role, Role::SupportMaterial | Role::SupportMaterialInterface) => {
                 Some(t)
             }
-            _ => self.path_tool(region, role),
+            _ => self.wall_tool(region, role, outer),
         }
     }
     /// The purge-absorbing options of a region: PrusaSlicer reads `wipe_into_infill` per region
@@ -530,9 +543,10 @@ impl PrintObject {
     /// A region's wall, solid and sparse infill tools under a per-layer tool switch.
     fn region_tools(&self, region: Option<usize>, switch: Option<usize>) -> Option<RegionTools> {
         Some(RegionTools {
-            perimeter: self.path_tool_at(region, Role::Perimeter, switch)?,
-            solid: self.path_tool_at(region, Role::SolidInfill, switch)?,
-            infill: self.path_tool_at(region, Role::InternalInfill, switch)?,
+            perimeter: self.path_tool_at(region, Role::Perimeter, false, switch)?,
+            outer: self.path_tool_at(region, Role::ExternalPerimeter, true, switch)?,
+            solid: self.path_tool_at(region, Role::SolidInfill, false, switch)?,
+            infill: self.path_tool_at(region, Role::InternalInfill, false, switch)?,
         })
     }
     /// Upstream `collect_extruders` for an object layer whose regions may absorb purges: the
@@ -546,15 +560,18 @@ impl PrintObject {
         switch: Option<usize>,
     ) -> Vec<Option<usize>> {
         let mut ts = Vec::new();
-        let mut by_region: BTreeMap<Option<usize>, Vec<Role>> = BTreeMap::new();
+        let mut by_region: BTreeMap<Option<usize>, Vec<(Role, bool)>> = BTreeMap::new();
         for (pi, p) in paths.iter().enumerate() {
             let region = regions.get(pi).copied().flatten();
             if entity_kind(p.role) != EntityKind::Other
                 && self.region_tools(region, switch).is_some()
             {
-                by_region.entry(region).or_default().push(p.role);
+                by_region
+                    .entry(region)
+                    .or_default()
+                    .push((p.role, p.is_outer_wall()));
             } else {
-                let t = self.path_tool_at(region, p.role, switch);
+                let t = self.path_tool_at(region, p.role, p.is_outer_wall(), switch);
                 if !ts.contains(&t) {
                     ts.push(t);
                 }
@@ -910,6 +927,7 @@ impl PreparedPrint {
                                 let t = o.path_tool_at(
                                     regions.get(pi).copied().flatten(),
                                     p.role,
+                                    p.is_outer_wall(),
                                     switch,
                                 );
                                 if !ts.contains(&t) {
@@ -1484,10 +1502,15 @@ impl PreparedPrint {
                                     let region = regions.get(pi).copied().flatten();
                                     let object = &self.objects[oi];
                                     let (path_tool, overridden) = self
-                                        .wipe_route(i, object, region, path.role, switch)
+                                        .wipe_route(i, object, region, path, switch)
                                         .unwrap_or_else(|| {
                                             let t = object
-                                                .path_tool_at(region, path.role, switch)
+                                                .path_tool_at(
+                                                    region,
+                                                    path.role,
+                                                    path.is_outer_wall(),
+                                                    switch,
+                                                )
                                                 .unwrap_or_else(|| {
                                                     let assigned = object
                                                         .path_tool(region, Role::SupportMaterial);
@@ -1542,15 +1565,16 @@ impl PreparedPrint {
         layer: usize,
         object: &PrintObject,
         region: Option<usize>,
-        role: Role,
+        path: &crate::toolpath::ExtrusionPath,
         switch: Option<usize>,
     ) -> Option<(usize, bool)> {
+        let role = path.role;
         let w = self.wiping.as_ref()?;
         let into = object.wipe_into(region);
         if !into.any() {
             return None;
         }
-        let own = object.path_tool_at(region, role, switch)?;
+        let own = object.path_tool_at(region, role, path.is_outer_wall(), switch)?;
         if !w.is_overridable(role, own, into) {
             return None;
         }

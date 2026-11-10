@@ -251,6 +251,8 @@ pub fn entity_kind(role: Role) -> EntityKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegionTools {
     pub perimeter: usize,
+    /// The outer wall's tool (the perimeter tool except for a Dual wall mix).
+    pub outer: usize,
     pub solid: usize,
     pub infill: usize,
 }
@@ -310,21 +312,26 @@ impl WipingExtrusions {
     /// infill keeps its tool, as upstream.
     pub fn collect_region(
         &self,
-        roles: impl IntoIterator<Item = Role>,
+        roles: impl IntoIterator<Item = (Role, bool)>,
         tools: RegionTools,
         into: WipeInto,
         out: &mut Vec<Option<usize>>,
     ) {
         let (mut perimeters, mut solid, mut sparse) = (false, false, false);
         let (mut fixed_perimeter, mut fixed_fill) = (false, false);
-        for role in roles {
+        let mut fixed_outer = false;
+        for (role, outer) in roles {
             let own = match role {
                 Role::InternalInfill => tools.infill,
                 r if entity_kind(r) == EntityKind::Fill => tools.solid,
+                _ if outer => tools.outer,
                 _ => tools.perimeter,
             };
             let fixed = !self.is_overridable(role, own, into);
             match entity_kind(role) {
+                EntityKind::Perimeter if outer && tools.outer != tools.perimeter => {
+                    fixed_outer |= fixed;
+                }
                 EntityKind::Perimeter => {
                     perimeters = true;
                     fixed_perimeter |= fixed;
@@ -347,6 +354,9 @@ impl WipingExtrusions {
         };
         if perimeters && fixed_perimeter {
             push(tools.perimeter);
+        }
+        if fixed_outer {
+            push(tools.outer);
         }
         if fixed_fill {
             if solid {
@@ -509,6 +519,7 @@ mod tests {
     /// Walls and solid infill on tool 1, sparse infill on tool 2 (zero based 0 / 1).
     const SPLIT: RegionTools = RegionTools {
         perimeter: 0,
+        outer: 0,
         solid: 0,
         infill: 1,
     };
@@ -544,7 +555,12 @@ mod tests {
 
     fn collect(roles: &[Role], into: WipeInto) -> Vec<Option<usize>> {
         let mut out = Vec::new();
-        prusa(&[false, false]).collect_region(roles.iter().copied(), SPLIT, into, &mut out);
+        prusa(&[false, false]).collect_region(
+            roles.iter().map(|r| (*r, false)),
+            SPLIT,
+            into,
+            &mut out,
+        );
         out
     }
 
@@ -606,6 +622,7 @@ mod tests {
     fn orca_keeps_its_is_extruder_order_argument() {
         let tools = RegionTools {
             perimeter: 3,
+            outer: 3,
             solid: 3,
             infill: 1,
         };

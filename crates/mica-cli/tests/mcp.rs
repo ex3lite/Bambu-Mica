@@ -804,7 +804,7 @@ fn create_mix_feature_validation_patterns_limit_and_undo() {
     scene
         .set_filament_colors(&["red".into(), "yellow".into(), "blue".into()])
         .unwrap();
-    for pattern in ["layers", "outer_wall_first", "gradient"] {
+    for pattern in ["layers", "outer_wall_first", "gradient", "dual_wall"] {
         let result = run(
             &mut scene,
             json!({"target": "light blue", "max_components": 3,

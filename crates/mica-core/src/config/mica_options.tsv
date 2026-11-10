@@ -36,3 +36,4 @@ mica_brick_layers_start_layer	Int	0	print	2
 mica_brick_layers_flow_ratio	Percent	0	print	105%	
 mica_brick_layers_travel_lift	Float	0	print	0	
 mica_brick_layers_end_margin_layers	Int	0	print	1	
+mica_outer_wall_extruder	Int	0	print	0	

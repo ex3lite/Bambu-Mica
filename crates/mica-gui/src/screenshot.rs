@@ -222,7 +222,7 @@ struct Args {
     brush_size: Option<f32>,
     fill_spread: Option<f32>,
     paint_tool: Option<usize>,
-    /// `--mix 1:50,2:50[/outer|/gradient:20,80][@Name]`: adds a mixed color (repeatable).
+    /// `--mix 1:50,2:50[/outer|/dual|/gradient:20,80][@Name]`: adds a mixed color (repeatable).
     mixes: Vec<String>,
     /// `--mix-editor N|new`: opens the mixed color editor on mix N (one-based) or a new one.
     mix_editor: Option<String>,

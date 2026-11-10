@@ -195,7 +195,15 @@ pub fn colour_name(rgb: [u8; 3]) -> &'static str {
 /// Average tool changes per layer of a region printed alone, with the tool ordering's
 /// last-tool-first rule (a layer that starts with the previous layer's last tool saves one).
 pub fn changes_per_layer(walls: &[usize], inside: &[usize]) -> f64 {
-    let len = walls.len().max(inside.len()).max(1);
+    // Over the common repeat of both sequences.
+    let len = {
+        let (a, b) = (walls.len().max(1), inside.len().max(1));
+        let (mut x, mut y) = (a, b);
+        while y != 0 {
+            (x, y) = (y, x % y);
+        }
+        a / x * b
+    };
     let mut last = walls.first().copied().unwrap_or(0);
     let mut total = 0usize;
     // Two passes: the first settles the starting tool, the second counts.
@@ -750,10 +758,10 @@ impl App {
         }
     }
 
-    /// Adds a mix from `1:50,2:50[/outer|/gradient:20,80][@Name]` (one-based tools, percent),
+    /// Adds a mix from `1:50,2:50[/outer|/dual|/gradient:20,80][@Name]` (one-based tools, percent),
     /// as the editor's Add button does (screenshots and tests).
     pub(crate) fn add_mix_spec(&mut self, spec: &str) -> Result<(), String> {
-        let usage = "--mix 1:50,2:50[/outer|/gradient:20,80][@Name]";
+        let usage = "--mix 1:50,2:50[/outer|/dual|/gradient:20,80][@Name]";
         let (spec, name) = match spec.split_once('@') {
             Some((s, n)) => (s, Some(n.trim().to_string())),
             None => (spec, None),
@@ -773,6 +781,7 @@ impl App {
         d.pattern = match pattern.split_once(':').map_or(pattern, |(p, _)| p) {
             "layers" => Pattern::Layers,
             "outer" | "outer_wall_first" => Pattern::OuterWallFirst,
+            "dual" | "dual_wall" => Pattern::DualWall,
             "gradient" => {
                 if let Some((_, end)) = pattern.split_once(':') {
                     d.end = end
@@ -1145,6 +1154,7 @@ impl App {
                     Pattern::Layers => "Each layer prints with one tool, in a repeating cycle (as PrusaSlicer does)",
                     Pattern::OuterWallFirst => "The walls you see use the main color more often; the infill inside makes up the rest, so the whole mix keeps its ratio",
                     Pattern::Gradient => "The mix changes smoothly from the bottom ratio to the top ratio over the height the color covers",
+                    Pattern::DualWall => "The outer wall only alternates in short steps, so layer lines hardly show; the wall behind it makes up the rest of the color. Best with translucent filament",
                 };
                 if widgets::chip(ui, None, pattern.label(), d.pattern == pattern, true)
                     .on_hover_text(tip)
@@ -1216,6 +1226,16 @@ impl App {
                     })
                     .collect()
             };
+            let outer = s.outer_cycle(mix.id).unwrap_or(walls);
+            if d.pattern == Pattern::DualWall {
+                for (label, seq) in [("Outer", outer), ("Inner", walls)] {
+                    ui.label(
+                        egui::RichText::new(format!("{label} {}", cycle_text(&pos(seq))))
+                            .font(theme::mono(11.))
+                            .color(p.muted_alt),
+                    );
+                }
+            }
             if d.pattern == Pattern::OuterWallFirst {
                 for (label, seq) in [("Walls ", walls), ("Inside", inside)] {
                     ui.label(
@@ -1238,7 +1258,11 @@ impl App {
                 );
             }
             // Cost and hints.
-            let per_layer = changes_per_layer(walls, inside);
+            let per_layer = if d.pattern == Pattern::DualWall {
+                changes_per_layer(outer, walls)
+            } else {
+                changes_per_layer(walls, inside)
+            };
             let config = self.effective_config();
             let layer = config.and_then(|c| c.float("layer_height")).unwrap_or(0.2);
             let seconds =

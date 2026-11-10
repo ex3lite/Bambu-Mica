@@ -87,6 +87,12 @@ pub struct BrickWall {
 }
 
 impl ExtrusionPath {
+    /// The outermost wall (also where it overhangs), which a Dual wall mix prints with its
+    /// own tool.
+    pub fn is_outer_wall(&self) -> bool {
+        self.role == Role::ExternalPerimeter
+            || (self.role == Role::OverhangPerimeter && self.perimeter_index == Some(0))
+    }
     /// Height above the layer's print Z this path is printed at, mm (brick layers).
     pub fn z_raise(&self) -> f64 {
         self.brick.map_or(0.0, |b| b.raise)

@@ -160,7 +160,7 @@ ordinary-project fast-path adjustment.
 ## Phase 2: mixed colors in the app
 
 The design: one engine and one resolver for every printer, Prusa's exact cycle
-as the base, and one **Pattern** per mixed color (Layers / Outer wall first / Gradient) on all
+as the base, and one **Pattern** per mixed color (Layers / Outer wall first / Gradient / Dual wall) on all
 printers, without new global settings. Snapmaker's quirks (rounded ratios, cadence restarting
 per island) are not copied. Left out: Local-Z sub-layers, 4-color dithering, bias/indentation.
 
@@ -176,10 +176,14 @@ the tower and G-code only ever see physical tools, as in phase 1.
 | Layers | PrusaSlicer's exact cycle, whole region per layer (phase 1, unchanged) | `A A B A` |
 | Outer wall first | With a main color (one component with the most layers in the cycle of length L), both sequences span 2L layers and every other color moves half of its wall layers inside; per component, wall + inside layers = 2 × its cycle count, so the share stays exact. Without a main color (50/50, 33/33/33) the walls follow the cycle and the inside the cycle shifted to differ on as many layers as possible | walls `A A A A B A A A`, inside `A B A A B A B A` (12 of 16 slots A = 75 %); 50/50: walls `A B`, inside `B A` |
 | Gradient | Shares move linearly from the start ratios (bottom) to the end ratios (top) over the layers the mix covers in each object (first to last layer of its regions, painted or assigned). Each layer takes the component furthest behind its accumulated target (ties to the first), so every prefix of the span is within one layer of the ideal | 80/20 → 20/80 over 10 layers: `A A B A B A B A B B` |
+| Dual wall | The outer wall takes the short repeat closest to the share: at most 4 layers long, no colour more than 2 layers in a row, or one colour alone. The inner walls and the inside take the rest (`inner = 2 × share − outer`, as the exact cycle of that remainder), turned to differ from the outer wall on as many layers as possible. The outer wall prints with its own tool (`mica_outer_wall_extruder`, set per layer only for this pattern; `PrintRegion::outer_wall`, `ExtrusionPath::is_outer_wall`: the external perimeter and its overhang pieces) | 75/25: outer `A A B`, inner 5:1; 50/50: outer `A B`, inner `B A` |
 
 The idea of Outer wall first is Snapmaker Orca's per-perimeter pattern groups
 (`MixedFilamentManager::resolve_perimeter`: outer wall = group 0, infill follows the last
-group); Mica derives both groups from the exact cycle instead of a hand-written pattern. Its
+group); Mica derives both groups from the exact cycle instead of a hand-written pattern.
+Dual wall is after iDither's "Dual Wall Dithering" idea (an outer wall of dense repeats in front of
+an inner wall that carries the rest, for translucent filament); the solver is Mica's own and,
+for now, averages the two walls equally (no filament translucency yet). Its
 granularity is PrusaSlicer's role tools: all walls (outer and inner) form the "walls" slot, infill
 and solid infill (tops and bottoms included) the "inside" slot; the share is exact in layer
 slots, not in grams (walls and infill differ in volume). Painted Layers mixes are still resolved
@@ -191,7 +195,7 @@ virtual regions until the final pass.
 `FullSpectrum::to_json` writes PrusaSlicer's `Metadata/Prusa_Slicer_full_spectrum.json`
 (`version` 1, `physical_extruders` with the tool colors, `kind` `fullspectrum`, the start
 ratios, the predicted `color`). Mica's own fields go in a `mica` object per entry: `name`,
-`pattern` (`outer_wall_first` / `gradient`; absent = Layers) and `end_ratios`. PrusaSlicer's
+`pattern` (`outer_wall_first` / `gradient` / `dual_wall`; absent = Layers) and `end_ratios`. PrusaSlicer's
 reader (`deserialize_virtual_extruders_from_json`, nlohmann `value`/`contains`) ignores unknown
 keys, and no entry carries `position` or `kind: gradient`, so PrusaSlicer opens every mix as
 plain layer mixing at its start ratio. Mica → Mica is identical: the GUI keeps the opened text
@@ -258,7 +262,7 @@ editor, `--brush-height H` sets the Height brush):
 
 ```sh
 B=./target/release/mica-gui; U1=(--printer 'Snapmaker U1 (0.4 nozzle)' --colour 1=#C81E23 --colour 2=#F5D728)
-$B --screenshot out/work/mix-editor.png tests/models/3DBenchy.stl $U1 --mix 1:50,2:50 --mix 1:75,2:25/outer --mix-editor 2 --select 0 --focus
+$B --screenshot out/work/mix-editor.png tests/models/3DBenchy.stl $U1 --mix 1:50,2:50 --mix 1:75,2:25/outer --mix 1:75,2:25/dual --mix-editor 3 --select 0 --focus
 $B --screenshot out/work/mix-paint.png tests/models/3DBenchy.stl $U1 --mix 1:50,2:50 --select 0 --focus --paint colour --paint-tool 5 --brush height --brush-height 10 --drag 540,518,600,520 --save /tmp/benchy-mix.3mf
 $B --screenshot out/work/mix-preview.png /tmp/benchy-mix.3mf $U1 --select 0 --focus --preview
 ```

@@ -528,7 +528,7 @@ impl MicaMcp {
     }
 
     #[tool(
-        description = "Create a ColorMix mixed color closest to target (color name or RGB hex) using loaded physical tools and up to 2 (default) or 3 components. Searches printable ratios with the Prusa color predictor and CIEDE2000. Returns a virtual tool number usable with all paint tools and set_part_tool, components/ratios, predicted color name plus machine-readable hex, delta_e and quality. Same recipe/pattern returns the existing mix without an undo step. Requires ColorMix in Settings › Features. Patterns: layers (default), outer_wall_first, gradient (target at bottom, reversed shares at top). Mixed colors alternate tools per layer and cost time: report slice_summary color_cost. One undo step, including live: Mica MCP: create mix."
+        description = "Create a ColorMix mixed color closest to target (color name or RGB hex) using loaded physical tools and up to 2 (default) or 3 components. Searches printable ratios with the Prusa color predictor and CIEDE2000. Returns a virtual tool number usable with all paint tools and set_part_tool, components/ratios, predicted color name plus machine-readable hex, delta_e and quality. Same recipe/pattern returns the existing mix without an undo step. Requires ColorMix in Settings › Features. Patterns: layers (default), outer_wall_first, gradient (target at bottom, reversed shares at top), dual_wall (the outer wall alternates in short steps so layer lines hardly show and the wall behind makes up the rest; best with translucent filament). Mixed colors alternate tools per layer and cost time: report slice_summary color_cost. One undo step, including live: Mica MCP: create mix."
     )]
     async fn create_mix(
         &self,

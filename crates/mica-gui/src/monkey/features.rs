@@ -675,7 +675,7 @@ impl Monkey {
                         json!((0..self.rng.below(4) + 1).map(|_| self.rng.below(tools + 2)).collect::<Vec<_>>())
                     },
                     "max_components": self.rng.pick(&[0usize, 1, 2, 3, 9]),
-                    "pattern": self.rng.pick(&["layers", "outer_wall_first", "gradient", "x"]),
+                    "pattern": self.rng.pick(&["layers", "outer_wall_first", "gradient", "dual_wall", "x"]),
                 }),
             ),
             13 => ("clear_paint", json!({"object": obj(&mut self.rng)})),

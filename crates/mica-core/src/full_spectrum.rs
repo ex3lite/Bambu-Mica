@@ -4,7 +4,7 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/Feature/FullSpectrum/VirtualExtruder.hpp :: VirtualExtruderComponent, VirtualExtruder
 // Source: snapmaker-orca@b1831e5dcb src/libslic3r/MixedFilament.cpp :: MixedFilamentManager::resolve_perimeter, MixedFilamentManager::ordered_perimeter_extruders
 // Source: snapmaker-orca@b1831e5dcb src/libslic3r/MixedFilament.hpp :: MixedFilament::gradient_start, MixedFilament::gradient_end
-// Changes: Blend engine with validated Rust definitions, cached cycles, existing JSON codec and strict diagnostics instead of silently dropping malformed recipes. Mica patterns on every printer: Layers is Prusa's exact cycle; Outer wall first takes Snapmaker's per-wall groups (walls vs. inside) but derives both sequences from the exact cycle so the overall share stays exact; Gradient interpolates start→end shares over the mix's own layer span by error diffusion (not Snapmaker's Local-Z passes or Prusa's banded sub-cycles). Mica-only fields live in a "mica" object PrusaSlicer ignores. Original shared snapping/prediction wrappers for GUI and MCP. No printer-change ID migration. main_colors_only (each mix as its main color alone) is Mica's, for ColorMix turned off in Preferences.
+// Changes: Blend engine with validated Rust definitions, cached cycles, existing JSON codec and strict diagnostics instead of silently dropping malformed recipes. Mica patterns on every printer: Layers is Prusa's exact cycle; Outer wall first takes Snapmaker's per-wall groups (walls vs. inside) but derives both sequences from the exact cycle so the overall share stays exact; Gradient interpolates start→end shares over the mix's own layer span by error diffusion (not Snapmaker's Local-Z passes or Prusa's banded sub-cycles). Dual wall (Mica's own) gives the outer wall a short-repeat sequence and the inner walls and inside the remainder of the share, the outer wall printing with its own tool. Mica-only fields live in a "mica" object PrusaSlicer ignores. Original shared snapping/prediction wrappers for GUI and MCP. No printer-change ID migration. main_colors_only (each mix as its main color alone) is Mica's, for ColorMix turned off in Preferences.
 
 //! Mixed colours (PrusaSlicer 2.9.6 ColorMix "virtual extruders"). IDs are one-based and follow
 //! the physical tools; the cycle phase is the object-local layer index.
@@ -13,6 +13,9 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 
 pub const ARCHIVE_PATH: &str = "Metadata/Prusa_Slicer_full_spectrum.json";
+/// Mica's region option for the outer wall's own tool (one-based; 0 = the walls' tool), set
+/// only by a Dual wall mix.
+pub const OUTER_WALL_KEY: &str = "mica_outer_wall_extruder";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Component {
@@ -33,16 +36,26 @@ pub enum Pattern {
     /// The share changes linearly from the start ratios to `end_ratios` over the height the
     /// mix covers in each object.
     Gradient,
+    /// The outer wall only uses short repeats (no colour runs longer than two layers), so its
+    /// layer lines hardly show; the inner walls and the inside, seen through a translucent
+    /// outer wall, make up the rest of the share.
+    DualWall,
 }
 
 impl Pattern {
-    pub const ALL: [Pattern; 3] = [Pattern::Layers, Pattern::OuterWallFirst, Pattern::Gradient];
+    pub const ALL: [Pattern; 4] = [
+        Pattern::Layers,
+        Pattern::OuterWallFirst,
+        Pattern::Gradient,
+        Pattern::DualWall,
+    ];
     /// The 3MF value.
     pub fn key(self) -> &'static str {
         match self {
             Pattern::Layers => "layers",
             Pattern::OuterWallFirst => "outer_wall_first",
             Pattern::Gradient => "gradient",
+            Pattern::DualWall => "dual_wall",
         }
     }
     pub fn from_key(key: &str) -> Option<Self> {
@@ -54,6 +67,7 @@ impl Pattern {
             Pattern::Layers => "Layers",
             Pattern::OuterWallFirst => "Outer wall first",
             Pattern::Gradient => "Gradient",
+            Pattern::DualWall => "Dual wall",
         }
     }
 }
@@ -72,12 +86,19 @@ pub struct VirtualExtruder {
     pub end_ratios: Vec<f64>,
 }
 
-/// The physical tools of one layer of a mixed region: walls, and inside (infill, solid infill).
+/// The physical tools of one layer of a mixed region: walls, inside (infill, solid infill) and
+/// the outer wall (the walls' tool except for [`Pattern::DualWall`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Roles {
     pub walls: usize,
     pub inside: usize,
+    pub outer: usize,
 }
+
+/// [`Pattern::DualWall`]: the longest repeat the outer wall may use, in layers.
+pub const DUAL_WALL_OUTER_PERIOD: usize = 4;
+/// [`Pattern::DualWall`]: the most layers in a row the outer wall prints in one colour.
+pub const DUAL_WALL_OUTER_RUN: usize = 2;
 
 /// Upstream's count quantisation (2..64 layers, ≤ 3 % error per component) and GCD reduction.
 fn quantise(ratios: &[f64]) -> Vec<usize> {
@@ -313,11 +334,110 @@ impl VirtualExtruder {
     }
 }
 
-/// Per mix: walls and inside sequences (equal for Layers and Gradient's plain fallback).
+impl VirtualExtruder {
+    /// [`Pattern::DualWall`]: `(outer, inner)` sequences. The inner one prints the inner walls
+    /// and the inside.
+    ///
+    /// The outer wall takes the short repeat (at most [`DUAL_WALL_OUTER_PERIOD`] layers, no
+    /// colour longer than [`DUAL_WALL_OUTER_RUN`] layers in a row, or one colour alone) closest
+    /// to the share; the inner wall takes the rest, so that outer and inner together average
+    /// the share (`inner = 2 × share − outer`, each colour at least 0), as Prusa's exact cycle
+    /// of that remainder. The inner sequence is turned to differ from the outer one on as many
+    /// layers as possible, so the two walls dither against each other. Without a feasible
+    /// short repeat (never for two colours) both walls print the Layers cycle.
+    pub fn dual_wall_sequences(&self) -> (Vec<usize>, Vec<usize>) {
+        let active: Vec<(usize, f64)> = self
+            .components
+            .iter()
+            .filter(|c| c.ratio > 0.)
+            .map(|c| (c.extruder, c.ratio))
+            .collect();
+        if active.len() < 2 {
+            let one: Vec<usize> = active.iter().map(|c| c.0).collect();
+            return (one.clone(), one);
+        }
+        let total: f64 = active.iter().map(|c| c.1).sum();
+        let share: Vec<f64> = active.iter().map(|c| c.1 / total).collect();
+        let n = active.len();
+        let mut best: Option<(f64, Vec<usize>, Vec<f64>)> = None;
+        for len in 1..=DUAL_WALL_OUTER_PERIOD {
+            for code in 0..n.pow(len as u32) {
+                let seq: Vec<usize> = (0..len)
+                    .map(|k| code / n.pow((len - 1 - k) as u32) % n)
+                    .collect();
+                if len > 1 && !short_runs(&seq) {
+                    continue;
+                }
+                let outer: Vec<f64> = (0..n)
+                    .map(|i| seq.iter().filter(|&&s| s == i).count() as f64 / len as f64)
+                    .collect();
+                let inner: Vec<f64> = (0..n).map(|i| 2. * share[i] - outer[i]).collect();
+                if inner.iter().any(|r| *r < -1e-9) {
+                    continue;
+                }
+                let error: f64 = (0..n).map(|i| (outer[i] - share[i]).powi(2)).sum();
+                // Strictly better only: shorter repeats (found first) win ties.
+                if best.as_ref().is_none_or(|b| error < b.0 - 1e-12) {
+                    best = Some((error, seq, inner));
+                }
+            }
+        }
+        let Some((_, seq, inner)) = best else {
+            let cycle = self.build_sequence();
+            return (cycle.clone(), cycle);
+        };
+        let outer: Vec<usize> = seq.iter().map(|&i| active[i].0).collect();
+        let kept: Vec<usize> = (0..n).filter(|&i| inner[i] > 1e-9).collect();
+        let inner: Vec<usize> = if kept.len() < 2 {
+            vec![active[kept.first().copied().unwrap_or(0)].0]
+        } else {
+            let counts = quantise(&kept.iter().map(|&i| inner[i]).collect::<Vec<_>>());
+            interleave(&counts)
+                .into_iter()
+                .map(|k| active[kept[k]].0)
+                .collect()
+        };
+        // Phase the inner sequence against the outer one over their common period.
+        let period = lcm(outer.len(), inner.len());
+        let shift = (0..inner.len())
+            .max_by_key(|&s| {
+                let differ = (0..period)
+                    .filter(|&l| outer[l % outer.len()] != inner[(l + s) % inner.len()])
+                    .count();
+                (differ, std::cmp::Reverse(s))
+            })
+            .unwrap_or(0);
+        let inner = (0..inner.len())
+            .map(|l| inner[(l + shift) % inner.len()])
+            .collect();
+        (outer, inner)
+    }
+}
+
+/// No colour more than [`DUAL_WALL_OUTER_RUN`] layers in a row, counted around the repeat.
+fn short_runs(seq: &[usize]) -> bool {
+    let len = seq.len();
+    if seq.iter().all(|s| *s == seq[0]) {
+        return false;
+    }
+    (0..len).all(|start| (0..=DUAL_WALL_OUTER_RUN).any(|k| seq[(start + k) % len] != seq[start]))
+}
+
+fn lcm(a: usize, b: usize) -> usize {
+    let (mut x, mut y) = (a, b);
+    while y != 0 {
+        (x, y) = (y, x % y);
+    }
+    a / x * b
+}
+
+/// Per mix: walls, inside and outer-wall sequences (equal for Layers and Gradient's plain
+/// fallback; `outer` equals `walls` except for Dual wall).
 #[derive(Clone, Debug, Default, PartialEq)]
 struct Plan {
     walls: Vec<usize>,
     inside: Vec<usize>,
+    outer: Vec<usize>,
 }
 
 /// Validated recipes and their cached cycles. Never adds physical filament/profile slots.
@@ -399,10 +519,23 @@ impl FullSpectrum {
                 match ve.pattern {
                     Pattern::OuterWallFirst if cycle.len() > 1 => {
                         let (walls, inside) = ve.wall_sequences();
-                        Plan { walls, inside }
+                        Plan {
+                            outer: walls.clone(),
+                            walls,
+                            inside,
+                        }
+                    }
+                    Pattern::DualWall if cycle.len() > 1 => {
+                        let (outer, inner) = ve.dual_wall_sequences();
+                        Plan {
+                            walls: inner.clone(),
+                            inside: inner,
+                            outer,
+                        }
                     }
                     _ => Plan {
                         walls: cycle.clone(),
+                        outer: cycle.clone(),
                         inside: cycle,
                     },
                 }
@@ -569,6 +702,7 @@ impl FullSpectrum {
             .map(|ve| Plan {
                 walls: vec![ve.components[0].extruder],
                 inside: vec![ve.components[0].extruder],
+                outer: vec![ve.components[0].extruder],
             })
             .collect();
         Self { extruders, plans }
@@ -599,6 +733,7 @@ impl FullSpectrum {
             return Roles {
                 walls: id,
                 inside: id,
+                outer: id,
             };
         };
         let ve = &self.extruders[i];
@@ -609,13 +744,20 @@ impl FullSpectrum {
             return Roles {
                 walls: tool,
                 inside: tool,
+                outer: tool,
             };
         }
         let plan = &self.plans[i];
         Roles {
             walls: plan.walls[layer % plan.walls.len()],
             inside: plan.inside[layer % plan.inside.len()],
+            outer: plan.outer[layer % plan.outer.len()],
         }
+    }
+    /// The outer wall's repeating sequence of a mix (its walls' cycle except for Dual wall).
+    pub fn outer_cycle(&self, id: usize) -> Option<&[usize]> {
+        let i = self.extruders.iter().position(|ve| ve.id == id)?;
+        Some(&self.plans[i].outer)
     }
     /// The repeating `(walls, inside)` sequences of a mix (one cycle; a gradient's is its
     /// start-ratio cycle).
@@ -682,6 +824,16 @@ impl FullSpectrum {
             ] {
                 config
                     .set_raw(key, &tool.to_string())
+                    .expect("integer tool");
+            }
+            // Only a Dual wall mix gives the outer wall its own tool (other regions keep
+            // their settings exactly as before).
+            if self
+                .get(id)
+                .is_some_and(|ve| ve.pattern == Pattern::DualWall)
+            {
+                config
+                    .set_raw(OUTER_WALL_KEY, &roles.outer.to_string())
                     .expect("integer tool");
             }
         }

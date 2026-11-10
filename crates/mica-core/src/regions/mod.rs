@@ -111,6 +111,8 @@ pub struct PrintRegion {
     pub tools: ToolAssignments,
     pub config: Config,
     pub(crate) by_tool: Vec<(Config, PrintSettings)>,
+    /// The outer wall's own zero-based tool (a Dual wall mix), else `None`: the walls' tool.
+    pub outer_wall: Option<usize>,
 }
 #[derive(Clone, Debug)]
 pub struct LayerRegion {
@@ -682,11 +684,25 @@ fn intern(
     )?;
     let settings = crate::print_job::region_settings(&physical, &tools, &logical, spectrum)?;
     let by_tool = crate::print_job::resolved_tools(&physical)?;
+    let count = config.vector_len("nozzle_diameter").max(1);
+    let outer_wall = match physical
+        .int(crate::full_spectrum::OUTER_WALL_KEY)
+        .unwrap_or(0)
+    {
+        n if n <= 0 => None,
+        n if n as usize > count => {
+            return Err(format!(
+                "the outer wall selects tool {n}, printer has {count} tools"
+            ));
+        }
+        n => Some(n as usize - 1),
+    };
     table.push(PrintRegion {
         settings,
         tools,
         config,
         by_tool,
+        outer_wall,
     });
     Ok(table.len() - 1)
 }

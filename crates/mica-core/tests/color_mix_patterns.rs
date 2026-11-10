@@ -387,3 +387,176 @@ fn sliced_regions_follow_each_pattern() {
         }
     }
 }
+
+/// Longest run of one colour in a repeating sequence, counted around the repeat.
+fn longest_run(seq: &[usize]) -> usize {
+    if seq.iter().all(|t| *t == seq[0]) {
+        return usize::MAX;
+    }
+    (0..seq.len())
+        .map(|s| {
+            (0..seq.len())
+                .take_while(|k| seq[(s + k) % seq.len()] == seq[s])
+                .count()
+        })
+        .max()
+        .unwrap()
+}
+
+#[test]
+fn dual_wall_outer_repeats_are_short_and_both_walls_keep_the_share() {
+    // 75/25: the outer wall A A B (closest short repeat), the inner wall the rest (5:1).
+    let fs = FullSpectrum::new(vec![mix(6, &[0.75, 0.25], Pattern::DualWall)], 5).unwrap();
+    assert_eq!(fs.outer_cycle(6).unwrap(), [1, 1, 2]);
+    let (walls, inside) = fs.cycle(6).unwrap();
+    assert_eq!(walls, inside);
+    assert_eq!(counts(walls), BTreeMap::from([(1, 5), (2, 1)]));
+    // 50/50: both walls alternate, out of step with each other.
+    let fs = FullSpectrum::new(vec![mix(6, &[0.5, 0.5], Pattern::DualWall)], 5).unwrap();
+    assert_eq!(fs.outer_cycle(6).unwrap(), [1, 2]);
+    assert_eq!(fs.cycle(6).unwrap().0, [2, 1]);
+    for ratios in [
+        vec![0.75, 0.25],
+        vec![0.66, 0.34],
+        vec![0.3, 0.7],
+        vec![0.9, 0.1],
+        vec![0.95, 0.05],
+        vec![0.5, 0.25, 0.25],
+        vec![0.6, 0.3, 0.1],
+        vec![1. / 3.; 3],
+        vec![0.4, 0.4, 0.2],
+        vec![0.8, 0.1, 0.1],
+    ] {
+        let fs = FullSpectrum::new(vec![mix(6, &ratios, Pattern::DualWall)], 5).unwrap();
+        let outer = fs.outer_cycle(6).unwrap();
+        let inner = fs.cycle(6).unwrap().0;
+        assert!(outer.len() <= 4, "{ratios:?}: {outer:?}");
+        let run = longest_run(outer);
+        assert!(run <= 2 || run == usize::MAX, "{ratios:?}: {outer:?}");
+        // Outer and inner averaged give the share within the cycle's quantisation.
+        let total: f64 = ratios.iter().sum();
+        for (i, r) in ratios.iter().enumerate() {
+            let t = i + 1;
+            let share = |s: &[usize]| s.iter().filter(|x| **x == t).count() as f64 / s.len() as f64;
+            let mean = (share(outer) + share(inner)) / 2.;
+            assert!(
+                (mean - r / total).abs() <= 0.04,
+                "{ratios:?} tool {t}: {mean}"
+            );
+        }
+    }
+}
+
+/// `(outer wall, walls)` physical tools (one-based) of each layer of the sliced cube.
+fn outer_wall_tools(p: &Project) -> Vec<(usize, usize)> {
+    let tmp = Temp::new();
+    threemf::write(&tmp.0, p, Flavour::Prusa).unwrap();
+    let loaded = input::load(
+        std::slice::from_ref(&tmp.0),
+        (0., 0.),
+        false,
+        true,
+        0,
+        &BTreeMap::new(),
+        &config(),
+        &PrusaMapper,
+    )
+    .unwrap();
+    let object = loaded
+        .objects
+        .into_iter()
+        .next()
+        .unwrap()
+        .prepare()
+        .unwrap();
+    (0..object.prepared.layer_count())
+        .map(|i| {
+            let regions = object.prepared.layer_regions(i).unwrap();
+            assert_eq!(regions.len(), 1, "layer {i}");
+            let region = object.prepared.region(regions[0].region).unwrap();
+            let walls = region.tools.0[0].unwrap() + 1;
+            (region.outer_wall.map_or(walls, |t| t + 1), walls)
+        })
+        .collect()
+}
+
+#[test]
+fn sliced_dual_wall_gives_the_outer_wall_its_own_tool() {
+    for painted in [false, true] {
+        let fs = FullSpectrum::new(vec![mix(6, &[0.75, 0.25], Pattern::DualWall)], 5).unwrap();
+        let outer = fs.outer_cycle(6).unwrap().to_vec();
+        let inner = fs.cycle(6).unwrap().0.to_vec();
+        let tools = outer_wall_tools(&project(&fs, 6, painted));
+        assert_eq!(tools.len(), 20);
+        for (i, t) in tools.iter().enumerate() {
+            assert_eq!(
+                *t,
+                (outer[i % outer.len()], inner[i % inner.len()]),
+                "layer {i} painted={painted}"
+            );
+        }
+    }
+    // Other patterns never set an outer wall tool.
+    let fs = FullSpectrum::new(vec![mix(6, &[0.75, 0.25], Pattern::OuterWallFirst)], 5).unwrap();
+    assert!(
+        outer_wall_tools(&project(&fs, 6, false))
+            .iter()
+            .all(|t| t.0 == t.1)
+    );
+}
+
+#[test]
+fn dual_wall_prints_the_outer_wall_with_its_own_tool() {
+    use mica_core::{print_job::PreparedPrint, toolpath::Role};
+    let fs = FullSpectrum::new(vec![mix(6, &[0.75, 0.25], Pattern::DualWall)], 5).unwrap();
+    let outer = fs.outer_cycle(6).unwrap().to_vec();
+    let inner = fs.cycle(6).unwrap().0.to_vec();
+    let tmp = Temp::new();
+    threemf::write(&tmp.0, &project(&fs, 6, false), Flavour::Prusa).unwrap();
+    let loaded = input::load(
+        std::slice::from_ref(&tmp.0),
+        (0., 0.),
+        false,
+        true,
+        0,
+        &BTreeMap::new(),
+        &config(),
+        &PrusaMapper,
+    )
+    .unwrap();
+    let object = loaded
+        .objects
+        .into_iter()
+        .next()
+        .unwrap()
+        .prepare()
+        .unwrap();
+    let job = PreparedPrint::new(vec![object], &config()).unwrap();
+    let layers = job.scheduled(0..job.layer_count());
+    assert_eq!(layers.len(), 20);
+    let mut differ = 0;
+    for (i, l) in layers.iter().enumerate() {
+        let (o, n) = (outer[i % outer.len()] - 1, inner[i % inner.len()] - 1);
+        differ += usize::from(o != n);
+        let mut seen = (false, false);
+        for (path, a) in l.layer.paths.iter().zip(&l.assignments) {
+            match path.role {
+                Role::ExternalPerimeter => {
+                    seen.0 = true;
+                    assert_eq!(a.tool, o, "layer {i} outer wall");
+                }
+                Role::Perimeter => {
+                    seen.1 = true;
+                    assert_eq!(a.tool, n, "layer {i} inner wall");
+                }
+                Role::InternalInfill | Role::SolidInfill | Role::TopSolidInfill => {
+                    assert_eq!(a.tool, n, "layer {i} {:?}", path.role)
+                }
+                _ => {}
+            }
+        }
+        assert!(seen.0 && seen.1, "layer {i}: both walls print");
+    }
+    // A A B outside, 5:1 inside: at best 3 of every 6 layers differ.
+    assert!(differ >= 9, "the walls differ on {differ} of 20 layers");
+}

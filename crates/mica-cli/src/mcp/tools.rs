@@ -202,7 +202,7 @@ pub struct CreateMixArgs {
     pub tools: Option<Vec<usize>>,
     /// Maximum components: 2 (default) or 3.
     pub max_components: Option<usize>,
-    /// layers (default), outer_wall_first or gradient.
+    /// layers (default), outer_wall_first, gradient or dual_wall.
     pub pattern: Option<String>,
     /// Optional name for the mixed color.
     pub name: Option<String>,
@@ -520,7 +520,7 @@ fn create_mix(scene: &mut Scene, a: &CreateMixArgs) -> Result<Value, String> {
         return Err("max_components must be 2 or 3".into());
     }
     let pattern = Pattern::from_key(a.pattern.as_deref().unwrap_or("layers"))
-        .ok_or("pattern must be layers, outer_wall_first or gradient")?;
+        .ok_or("pattern must be layers, outer_wall_first, gradient or dual_wall")?;
     let mut tools = a
         .tools
         .clone()
