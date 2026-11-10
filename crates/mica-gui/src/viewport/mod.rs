@@ -76,6 +76,9 @@ pub struct Scene<'a> {
     pub cut: Option<&'a CutState>,
     /// The open mesh tool, as its toolbar icon (highlighted).
     pub mesh_tool: Option<icons::Icon>,
+    /// "Make it big" is open: its planned cuts as unit-cube slab transforms (empty while
+    /// planning).
+    pub large_print: Option<&'a [glam::Mat4]>,
     /// Whether Paste has something to paste (context menus).
     pub can_paste: bool,
     pub bed: &'a Bed,
@@ -1009,6 +1012,11 @@ impl Viewport {
             actions.push(Action::CutConnector(crate::cut::ConnectorEdit::Finish));
         } else if scene.cut.is_some() {
             actions.push(Action::Cut);
+        } else if scene.large_print.is_some() {
+            actions.push(Action::Command {
+                index: None,
+                command: Command::MakeBig,
+            });
         } else if let Some(icon) = scene.mesh_tool {
             // The boolean / simplify card closes (its command toggles it).
             actions.push(Action::Command {
@@ -2501,18 +2509,39 @@ impl Viewport {
             }
         }
         if let Some(cut) = scene.cut {
-            out.push(render::VolumeDraw {
-                mesh: None,
-                tracked: false,
-                transform: cut.quad_transform(),
-                color: render::CUT_PLANE_COLOR,
-                cutout: false,
-                selected: true,
-                hovered: false,
+            out.push(if cut.dovetail {
+                // The stepped surface the dovetail cuts along.
+                render::VolumeDraw {
+                    mesh: Some(crate::cut::groove_preview(&cut.groove, cut.extent)),
+                    tracked: true,
+                    transform: glam::Mat4::from_rotation_translation(
+                        cut.groove_rotation(),
+                        cut.center,
+                    ),
+                    color: render::CUT_PLANE_COLOR,
+                    cutout: false,
+                    selected: true,
+                    hovered: false,
+                }
+            } else {
+                render::VolumeDraw {
+                    mesh: None,
+                    tracked: false,
+                    transform: cut.quad_transform(),
+                    color: render::CUT_PLANE_COLOR,
+                    cutout: false,
+                    selected: true,
+                    hovered: false,
+                }
             });
             // Connectors as they will be built: plugs and snaps standing on the plane,
             // dowels through it.
-            for (i, c) in cut.connectors.iter().enumerate() {
+            let connectors = if cut.dovetail {
+                &[][..]
+            } else {
+                &cut.connectors[..]
+            };
+            for (i, c) in connectors.iter().enumerate() {
                 let a = c.attributes.effective();
                 let selected = cut.selected_connector == Some(i);
                 let conflict = cut.conflicts.get(i).is_some_and(|c| c.is_some());
@@ -2527,6 +2556,18 @@ impl Viewport {
                     hovered: false,
                 });
             }
+        }
+        // "Make it big": the planned cuts.
+        for t in scene.large_print.unwrap_or_default() {
+            out.push(render::VolumeDraw {
+                mesh: None,
+                tracked: false,
+                transform: *t,
+                color: render::CUT_PLANE_COLOR,
+                cutout: false,
+                selected: true,
+                hovered: false,
+            });
         }
         // Prime towers: the body box and the brim / rib footprint slab under it.
         let current = scene.plates.iter().position(|p| p.current);

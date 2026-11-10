@@ -27,7 +27,13 @@ fn thousands(n: usize) -> String {
     out
 }
 
-fn toggle_row(ui: &mut egui::Ui, id: &str, on: bool, label: &str, tip: &str) -> Option<bool> {
+pub(super) fn toggle_row(
+    ui: &mut egui::Ui,
+    id: &str,
+    on: bool,
+    label: &str,
+    tip: &str,
+) -> Option<bool> {
     let p = theme::of(ui);
     let mut out = None;
     ui.horizontal(|ui| {
@@ -44,7 +50,7 @@ fn toggle_row(ui: &mut egui::Ui, id: &str, on: bool, label: &str, tip: &str) -> 
     out
 }
 
-fn muted(ui: &mut egui::Ui, text: &str) {
+pub(super) fn muted(ui: &mut egui::Ui, text: &str) {
     let p = theme::of(ui);
     ui.label(
         egui::RichText::new(text)

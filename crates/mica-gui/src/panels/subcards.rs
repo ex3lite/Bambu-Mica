@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: adapted
 // Source: prusaslicer@b028299c77 src/slic3r/GUI/Gizmos/GLGizmoCut.cpp :: render_connectors_input_window, render_slider_double_input
-// Changes: Only the cut card's connectors section follows upstream (type with its dependent style and shape, size and depth each with a tolerance under it, rotation, delete and clear); it is laid out as Mica chips and fields, the size and its tolerance are diameters as upstream's UI shows them, and "Add connectors" toggles a click-to-place mode instead of a separate connectors window. The volume, range and plane cards are original.
+// Changes: Only the cut card's connectors section follows upstream (type with its dependent style and shape, size and depth each with a tolerance under it, rotation, delete and clear); it is laid out as Mica chips and fields, the size and its tolerance are diameters as upstream's UI shows them, and "Add connectors" toggles a click-to-place mode instead of a separate connectors window. The dovetail fields follow upstream's groove inputs (depth, width, flap angle, groove angle, with one clearance for both tolerances). The volume, range and plane cards are original.
 
 //! Tool cards for what sits inside an object: a selected modifier / negative / support
 //! volume (position, rotation, size relative to the object), a selected height range
@@ -17,6 +17,7 @@ use crate::theme;
 use eframe::egui::{self, Align2, Pos2, Rect, Sense, Vec2};
 use glam::Vec3;
 use mica_core::cut_connectors as cc;
+use mica_core::cut_groove::Groove;
 
 const CARD_W: f32 = 300.;
 const FIELD_W: f32 = 56.;
@@ -398,6 +399,9 @@ impl App {
         let mut place = None;
         let mut flip = false;
         let mut reset = false;
+        let mut joint = None;
+        let mut groove = None;
+        let mut spin = None;
         let mut apply = false;
         let mut cancel = false;
         let viewport = self.viewport_rect;
@@ -440,6 +444,46 @@ impl App {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.;
                 ui.label(
+                    egui::RichText::new("Joint")
+                        .font(theme::sans(12.))
+                        .color(p.muted_alt),
+                );
+                for (on, label, tip) in [
+                    (false, "Flat", "A flat cut; join the halves with connectors"),
+                    (
+                        true,
+                        "Dovetail",
+                        "The upper half gets a tongue that slides into a groove in the lower half",
+                    ),
+                ] {
+                    if widgets::chip(ui, None, label, cut.dovetail == on, true)
+                        .on_hover_text(tip)
+                        .clicked()
+                    {
+                        joint = Some(on);
+                    }
+                }
+            });
+            if cut.dovetail {
+                groove = dovetail_fields(ui, &cut);
+                if let Some(d) = single(
+                    ui,
+                    "Direction",
+                    "cutspin",
+                    cut.spin.to_degrees(),
+                    "°",
+                    0,
+                    -90.,
+                    90.,
+                    1.,
+                ) {
+                    spin = Some(d.to_radians());
+                }
+            }
+            ui.add_space(6.);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.;
+                ui.label(
                     egui::RichText::new("Keep")
                         .font(theme::sans(12.))
                         .color(p.muted_alt),
@@ -449,8 +493,8 @@ impl App {
                     (Keep::Lower, "Lower"),
                     (Keep::Both, "Both"),
                 ] {
-                    // Connectors join both halves: both are kept (upstream).
-                    let free = cut.connectors.is_empty();
+                    // Connectors and the dovetail join both halves: both are kept (upstream).
+                    let free = cut.connectors.is_empty() && !cut.dovetail;
                     let on = if free { cut.keep == k } else { k == Keep::Both };
                     if widgets::chip(ui, None, label, on, free).clicked() {
                         keep = Some(k);
@@ -470,12 +514,20 @@ impl App {
                 ) {
                     place = Some(v);
                 }
+                let (text, tip) = if cut.dovetail {
+                    (
+                        "Joint facing up",
+                        "Turn the upper half over, so the tongue and the groove both print without supports",
+                    )
+                } else {
+                    ("Place on cut face", "Lay each kept half on its cut so it prints flat")
+                };
                 ui.label(
-                    egui::RichText::new("Place on cut face")
+                    egui::RichText::new(text)
                         .font(theme::sans(12.))
                         .color(p.label),
                 )
-                .on_hover_text("Lay each kept half on its cut so it prints flat");
+                .on_hover_text(tip);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::styled_button(ui, "Flip", true, false, 24.)
                         .on_hover_text("Turn the plane over (swaps upper and lower)")
@@ -491,8 +543,10 @@ impl App {
                     }
                 });
             });
-            ui.add_space(6.);
-            connectors_section(ui, &cut, &mut connector_ui);
+            if !cut.dovetail {
+                ui.add_space(6.);
+                connectors_section(ui, &cut, &mut connector_ui);
+            }
             if cut.prompt == Some(crate::cut::CutPrompt::NoConnectors) {
                 ui.add_space(6.);
                 match prompt_box(
@@ -508,14 +562,20 @@ impl App {
             ui.add_space(8.);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.;
-                let blocked = cut.conflict();
-                let label = crate::cut::cut_label(&cut.connectors);
+                let blocked = if cut.dovetail {
+                    cut.groove_problem().map(str::to_string)
+                } else {
+                    cut.conflict()
+                        .map(|c| format!("{}: move or resize it first", c.message()))
+                };
+                let label = if cut.dovetail {
+                    "Cut with dovetail".to_string()
+                } else {
+                    crate::cut::cut_label(&cut.connectors)
+                };
                 let button = widgets::primary_button(ui, &label, blocked.is_none());
-                if let Some(c) = blocked {
-                    button.on_disabled_hover_text(format!(
-                        "{}: move or resize it first",
-                        c.message()
-                    ));
+                if let Some(why) = blocked {
+                    button.on_disabled_hover_text(why);
                 } else if button.clicked() {
                     apply = true;
                 }
@@ -540,16 +600,19 @@ impl App {
                 }
             });
             // Why Cut is off, under it.
-            if let Some(c) = cut.conflict() {
+            let why = if cut.dovetail {
+                cut.groove_problem().map(str::to_string)
+            } else {
+                cut.conflict()
+                    .map(|c| format!("{} (shown in red): move or resize it first", c.message()))
+            };
+            if let Some(why) = why {
                 ui.add_space(2.);
                 ui.add(
                     egui::Label::new(
-                        egui::RichText::new(format!(
-                            "{} (shown in red): move or resize it first",
-                            c.message()
-                        ))
-                        .font(theme::sans(11.))
-                        .color(p.warn_text),
+                        egui::RichText::new(why)
+                            .font(theme::sans(11.))
+                            .color(p.warn_text),
                     )
                     .wrap(),
                 );
@@ -586,6 +649,18 @@ impl App {
             if let Some(k) = keep {
                 c.keep = k;
             }
+            if let Some(on) = joint {
+                c.dovetail = on;
+                // Connectors don't apply to a dovetail: leave their placing mode.
+                c.editing &= !on;
+                c.prompt = None;
+            }
+            if let Some(g) = groove {
+                c.groove = g;
+            }
+            if let Some(d) = spin {
+                c.spin = d;
+            }
             if let Some(v) = place {
                 c.place_on_cut = v;
             }
@@ -600,6 +675,7 @@ impl App {
                 c.center = fresh.center;
                 c.tilt_x = 0.;
                 c.tilt_y = 0.;
+                c.spin = 0.;
             }
         }
         if let Some(replace) = connector_ui.auto {
@@ -621,6 +697,67 @@ impl App {
         let _ = Sub::Range(0);
         let _: Option<&Volume> = None;
     }
+}
+
+/// The dovetail's shape in the cut card (upstream's groove inputs): depth, width, flank
+/// angle, taper and one clearance for both gaps. Returns the edited shape.
+fn dovetail_fields(ui: &mut egui::Ui, cut: &crate::cut::CutState) -> Option<Groove> {
+    let mut g = cut.groove;
+    let mut changed = false;
+    let (fmin, fmax) = Groove::FLAPS_RANGE;
+    let (tmin, tmax) = Groove::TAPER_RANGE;
+    // Label, field id, value, unit, decimals, min, max, drag speed.
+    type Row<'a> = (&'a str, &'a str, f32, &'static str, usize, f64, f64, f64);
+    let rows: [Row; 5] = [
+        ("Depth", "dvdepth", g.depth, "mm", 2, 0.4, 100., 0.1),
+        ("Width", "dvwidth", g.width, "mm", 2, 0.4, 400., 0.1),
+        (
+            "Flank angle",
+            "dvflank",
+            g.flaps_angle.to_degrees(),
+            "°",
+            0,
+            fmin as f64,
+            fmax as f64,
+            1.,
+        ),
+        (
+            "Taper",
+            "dvtaper",
+            g.angle.to_degrees(),
+            "°",
+            1,
+            tmin as f64,
+            tmax as f64,
+            0.1,
+        ),
+        (
+            "Clearance",
+            "dvgap",
+            g.width_tolerance,
+            "mm",
+            2,
+            0.,
+            2.,
+            0.01,
+        ),
+    ];
+    for (k, (label, id, value, unit, dec, min, max, speed)) in rows.into_iter().enumerate() {
+        if let Some(v) = single(ui, label, id, value, unit, dec, min, max, speed) {
+            changed = true;
+            match k {
+                0 => g.depth = v,
+                1 => g.width = v,
+                2 => g.flaps_angle = v.to_radians(),
+                3 => g.angle = v.to_radians(),
+                _ => {
+                    g.width_tolerance = v;
+                    g.depth_tolerance = v;
+                }
+            }
+        }
+    }
+    changed.then_some(g)
 }
 
 /// What the connectors section of the cut card asked for this frame.

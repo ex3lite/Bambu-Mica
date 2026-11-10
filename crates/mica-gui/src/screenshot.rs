@@ -265,6 +265,11 @@ struct Args {
     /// Cut plane height and tilt (degrees) before `cut-apply`.
     cut_z: Option<f32>,
     cut_tilt: Option<[f32; 2]>,
+    /// `--cut-dovetail` (the defaults) or `--cut-dovetail DEPTH,WIDTH[,FLANK[,TAPER[,DIRECTION]]]`
+    /// (mm, degrees): cut with a dovetail.
+    cut_dovetail: Option<Vec<f32>>,
+    /// `--big-scale PERCENT`: the "Make it big" card's scale before `make-big-apply`.
+    big_scale: Option<f32>,
     /// Texts / SVGs added with the Text tool (`--emboss`), and whether its card closes after.
     emboss: Vec<String>,
     emboss_close: bool,
@@ -695,6 +700,26 @@ fn parse(args: &[String]) -> Result<Args, String> {
                         .parse()
                         .map_err(|_| "--cut-z needs a height")?,
                 )
+            }
+            "--big-scale" => {
+                a.big_scale = Some(
+                    value(&mut iter, "--big-scale")?
+                        .parse()
+                        .map_err(|_| "--big-scale needs a percentage")?,
+                )
+            }
+            "--cut-dovetail" => {
+                // An optional value: the next argument when it is a list of numbers.
+                let next = iter.clone().next().map(|v| v.to_string());
+                let nums = next.as_deref().and_then(|v| {
+                    v.split(',')
+                        .map(|n| n.trim().parse::<f32>().ok())
+                        .collect::<Option<Vec<f32>>>()
+                });
+                if nums.is_some() {
+                    iter.next();
+                }
+                a.cut_dovetail = Some(nums.unwrap_or_default());
             }
             "--cut-tilt" => {
                 let v = value(&mut iter, "--cut-tilt")?;
@@ -1370,6 +1395,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
             c.tilt_x = x.to_radians();
             c.tilt_y = y.to_radians();
         }
+        if let Some(v) = &a.cut_dovetail {
+            c.dovetail = true;
+            let g = &mut c.groove;
+            for (k, x) in v.iter().copied().enumerate() {
+                match k {
+                    0 => g.depth = x,
+                    1 => g.width = x,
+                    2 => g.flaps_angle = x.to_radians(),
+                    3 => g.angle = x.to_radians(),
+                    4 => c.spin = x.to_radians(),
+                    _ => return Err("--cut-dovetail takes at most 5 values".into()),
+                }
+            }
+        }
         let (mut attributes, mut sizes) = c.connector;
         if let Some([d, h]) = a.connector_size {
             sizes.radius = d / 2.;
@@ -1408,6 +1447,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if a.commands.iter().any(|c| c == "cut-apply") {
         app.apply_cut();
+    }
+    if let Some(pct) = a.big_scale {
+        let Some(s) = &mut app.large_print else {
+            return Err("--big-scale needs the card open (`--command make-big`)".into());
+        };
+        s.scale = pct / 100.;
+    }
+    if app.large_print.is_some() {
+        // Planned now, so the shot shows the cuts.
+        app.plan_large_print_now();
+    }
+    if a.commands.iter().any(|c| c == "make-big-apply") {
+        app.apply_large_print();
     }
     for spec in &a.emboss {
         app.emboss_script(spec)?;
@@ -2472,6 +2524,8 @@ fn run_command(app: &mut App, cmd: &str, ctx: &egui::Context) -> Result<(), Stri
         "select-all" => Command::SelectAll,
         "cut" => Command::Cut,
         "cut-apply" => return Ok(()),
+        "make-big" => Command::MakeBig,
+        "make-big-apply" => return Ok(()),
         "split-objects" => Command::SplitToObjects,
         "split-parts" => Command::SplitToParts,
         "centre" | "center" => Command::Centre,

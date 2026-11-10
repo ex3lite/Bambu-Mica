@@ -347,3 +347,66 @@ fn cut_button_names_the_connectors() {
         "Cut with 4 connectors"
     );
 }
+
+/// The dovetail joint: the card draws its fields, connectors placed before don't apply (no
+/// "no connectors" question, no holes), and Cut makes the two halves as one undo step.
+#[test]
+fn a_dovetail_cut_ignores_connectors_and_is_one_undo_step() {
+    let mut e = Editor::with_cut("cube20.stl");
+    e.app.cut.as_mut().unwrap().editing = true;
+    dowels(&mut e);
+    e.app.auto_place_connectors(None);
+    {
+        let c = e.app.cut.as_mut().unwrap();
+        c.dovetail = true;
+        c.editing = false;
+        c.groove.depth = 3.;
+        c.groove.width = 8.;
+    }
+    // The card and the stepped plane draw without trouble.
+    e.frame(vec![]);
+    e.frame(vec![]);
+    e.app.apply_cut();
+    assert!(e.app.cut.is_none(), "{}", e.app.status);
+    let objects = &e.app.plates.current().objects;
+    assert_eq!(objects.len(), 2, "two halves, no dowels");
+    assert!(
+        objects.iter().all(|o| o.volumes.is_empty()),
+        "no connector holes"
+    );
+    e.app.undo();
+    assert_eq!(e.app.plates.current().objects.len(), 1);
+}
+
+/// "Make it big": the card opens on the selection (closing the cut tool), plans, draws its
+/// cuts, and Split replaces the object with pieces and pins over new plates as one undo
+/// step; Undo brings back the one object on one plate.
+#[test]
+fn make_it_big_splits_over_plates_and_undoes_in_one_step() {
+    let mut e = Editor::with_cut("cube20.stl");
+    e.app.toggle_large_print();
+    assert!(e.app.cut.is_none(), "the cut tool closes");
+    e.app.large_print.as_mut().unwrap().scale = 20.;
+    e.app.plan_large_print_now();
+    // The card and the cut planes draw without trouble.
+    e.frame(vec![]);
+    e.frame(vec![]);
+    let slabs = e.app.large_print_slabs().unwrap();
+    assert!(!slabs.is_empty());
+    e.app.apply_large_print();
+    assert!(e.app.large_print.is_none());
+    assert!(e.app.plates.len() > 1, "{}", e.app.status);
+    let names: Vec<String> = e
+        .app
+        .plates
+        .plates
+        .iter()
+        .flat_map(|p| p.objects.iter().map(|o| o.name.clone()))
+        .collect();
+    assert!(names.iter().any(|n| n == "cube20 (dowels)"), "{names:?}");
+    assert!(names.iter().filter(|n| n.contains("(piece ")).count() >= 4);
+    assert!(e.app.status.starts_with("Split into"), "{}", e.app.status);
+    e.app.undo();
+    assert_eq!(e.app.plates.len(), 1);
+    assert_eq!(e.app.plates.current().objects.len(), 1);
+}

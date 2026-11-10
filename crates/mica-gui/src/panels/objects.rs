@@ -182,6 +182,10 @@ impl App {
             self.mesh_tool_window(ctx);
             return;
         }
+        if self.large_print.is_some() {
+            self.large_print_card(ctx);
+            return;
+        }
         if self.emboss.is_some() {
             self.emboss_window(ctx);
             return;

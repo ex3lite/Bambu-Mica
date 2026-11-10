@@ -2,7 +2,7 @@
 // Provenance: adapted
 // Source: prusaslicer@b028299c77 src/slic3r/GUI/Gizmos/GLGizmoCut.cpp :: add_connector, delete_selected_connectors, reset_connectors, apply_selected_connectors, render_connectors_input_window, apply_connectors_in_model, can_perform_cut
 // Source: prusaslicer@b028299c77 src/libslic3r/CutUtils.cpp :: process_connector_cut, Cut::perform_with_plane
-// Changes: Connectors only (the plane, keep and place-on-cut logic, "Place automatically" with its replace prompt, the no-connectors prompt on Cut and the Cut button's label are original Mica code): connectors live in the plane's own X / Y, so they follow the plane when it moves (upstream locks the plane once connectors exist); one selected connector instead of a multi-selection; the cut builds the halves directly: a plug or snap becomes a model part of the lower half's regions model (its mesh merged like split-to-parts) and a negative volume, widened by the tolerances, in the upper half; a dowel's widened hole is cut by the plane into a negative volume per half (shifted 0.05 mm through the cut face, as upstream) and the dowel itself becomes its own object; the half that carries plugs or snaps is never laid on its cut face. Connector edits are not undo steps (the tool's state is not part of the scene).
+// Changes: Connectors only (the plane, keep and place-on-cut logic, "Place automatically" with its replace prompt, the no-connectors prompt on Cut and the Cut button's label are original Mica code): connectors live in the plane's own X / Y, so they follow the plane when it moves (upstream locks the plane once connectors exist); one selected connector instead of a multi-selection; the cut builds the halves directly: a plug or snap becomes a model part of the lower half's regions model (its mesh merged like split-to-parts) and a negative volume, widened by the tolerances, in the upper half; a dowel's widened hole is cut by the plane into a negative volume per half (shifted 0.05 mm through the cut face, as upstream) and the dowel itself becomes its own object; the half that carries plugs or snaps is never laid on its cut face. Connector edits are not undo steps (the tool's state is not part of the scene). The dovetail joint (`dovetail_object`, `groove_preview`, the plane's turn about its normal for the groove's direction) uses the ported `mica_core::cut_groove`; keeping both halves without connectors and turning both joint up (the upper half over) are original.
 
 //! The cut tool: a plane through the selected object that the Move gizmo drags along Z (and
 //! X / Y for tilted planes), tilted with the card's angle fields, and "Cut" splits the mesh
@@ -20,6 +20,7 @@ use crate::{
 use glam::{Mat4, Quat, Vec2, Vec3};
 use mica_core::{
     cut_connectors::{self as cc, Attributes, Conflict, ConnectorType, Sizes},
+    cut_groove::{self as cg, Groove},
     threemf::PartKind,
 };
 use std::sync::Arc;
@@ -111,6 +112,13 @@ pub struct CutState {
     pub prompt: Option<CutPrompt>,
     /// The last "Place automatically" result for the card (text, whether it is a warning).
     pub note: Option<(String, bool)>,
+    /// Cut with a dovetail (`groove`) instead of a flat plane. Connectors don't apply then.
+    pub dovetail: bool,
+    /// The dovetail's shape, kept while the joint is switched back to flat.
+    pub groove: Groove,
+    /// The groove's direction: its turn about the plane's normal (radians; 0 runs along the
+    /// plane's Y, front to back on a level plane).
+    pub spin: f32,
 }
 
 impl CutState {
@@ -136,7 +144,34 @@ impl CutState {
             wants_connectors: false,
             prompt: None,
             note: None,
+            dovetail: false,
+            groove: Groove::for_size(size.to_array()),
+            spin: 0.,
         }
+    }
+    /// The dovetail's frame: on the plane, the groove along its turned Y.
+    pub fn groove_rotation(&self) -> Quat {
+        self.rotation() * Quat::from_rotation_z(self.spin)
+    }
+    pub fn groove_frame(&self) -> cg::Frame {
+        let r = self.groove_rotation();
+        cg::Frame {
+            origin: self.center.to_array(),
+            x: (r * Vec3::X).to_array(),
+            y: (r * Vec3::Y).to_array(),
+            z: (r * Vec3::Z).to_array(),
+        }
+    }
+    /// Why Cut is off for the dovetail's shape, if it is.
+    pub fn groove_problem(&self) -> Option<&'static str> {
+        if !self.dovetail || self.groove.is_valid() {
+            return None;
+        }
+        Some(if self.groove.foot_width() <= 0. {
+            "The flanks lean out so far that the tongue has no foot: widen it or steepen the flanks"
+        } else {
+            "The clearance leaves no tongue: make it smaller"
+        })
     }
     /// The plane's own X and Y axes in the world.
     pub fn axes(&self) -> (Vec3, Vec3) {
@@ -640,6 +675,66 @@ pub fn cut_object(o: &Object, cut: &CutState) -> Option<Vec<Object>> {
     Some(out)
 }
 
+/// Splits `o` with the dovetail (`mica_core::cut_groove`) into the upper half (with the
+/// tongue) and the lower half (with the groove), in world placement and dropped to the bed.
+/// Both halves are kept; connectors don't apply. With "Place on cut face" both are turned
+/// joint up, so the tongue and the flaps print without supports: the lower half stays as it
+/// is and the upper half is turned over (upstream lays each half on its cut). Settings,
+/// tools, overrides and ranges are copied as for a flat cut; painting and volumes are not.
+pub fn dovetail_object(o: &Object, cut: &CutState) -> Result<Vec<Object>, String> {
+    let placed = o.placed_mesh();
+    let r = cg::cut_with_groove(&placed, &cut.groove_frame(), &cut.groove);
+    let (Some(upper), Some(lower)) = (r.upper, r.lower) else {
+        return Err("The cut plane does not cross the object".into());
+    };
+    if !r.fits {
+        return Err(
+            "The dovetail runs off the object: narrow it, turn it or move the plane".into(),
+        );
+    }
+    let stem = std::path::Path::new(&o.name)
+        .file_stem()
+        .map_or(o.name.clone(), |s| s.to_string_lossy().into_owned());
+    let normal = cut.normal();
+    let mut out = vec![];
+    for (mesh, label, up) in [(upper, "upper", -normal), (lower, "lower", normal)] {
+        let mut n = Object::from_mesh(format!("{stem} ({label})"), mesh, o);
+        n.height_ranges = vec![];
+        n.volumes = vec![];
+        if cut.place_on_cut {
+            // The joint's side (`up`, out of the half) to the top.
+            n.lay_on_face(-up);
+        }
+        n.drop_to_bed();
+        out.push(n);
+    }
+    Ok(out)
+}
+
+/// The drawn dovetail surface (frame coordinates) under a fixed GPU key, rebuilt when the
+/// shape or the plane's size changes.
+pub fn groove_preview(g: &Groove, extent: f32) -> (u64, Arc<mica_core::mesh::TriangleMesh>) {
+    type Entry = (Groove, f32, u64, Arc<mica_core::mesh::TriangleMesh>);
+    static CACHE: std::sync::Mutex<Option<Entry>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((k, e, id, m)) = cache.as_ref()
+        && k == g
+        && *e == extent
+    {
+        return (*id, m.clone());
+    }
+    let mesh = cg::surface_mesh(g, extent, extent, 0.2);
+    // One key for the preview, from the scene's id counter (never an object's); the mesh
+    // under it changes, so it is drawn tracked.
+    let id = cache.as_ref().map_or_else(
+        || Volume::new("dovetail", PartKind::Model, Default::default()).id,
+        |c| c.2,
+    );
+    let mesh = Arc::new(mesh);
+    *cache = Some((*g, extent, id, mesh.clone()));
+    (id, mesh)
+}
+
 impl App {
     /// Opens the cut tool on the primary object, or closes it.
     pub(crate) fn toggle_cut(&mut self) {
@@ -685,6 +780,7 @@ impl App {
     /// the card asks first ([`CutPrompt::NoConnectors`]: place automatically or cut anyway).
     pub(crate) fn apply_cut(&mut self) {
         if let Some(c) = &mut self.cut
+            && !c.dovetail
             && c.wants_connectors
             && c.connectors.is_empty()
         {
@@ -731,16 +827,35 @@ impl App {
             self.cut = None;
             return;
         };
-        if let Some(conflict) = connector_conflicts(&o, &cut).into_iter().flatten().next() {
-            // Upstream's `can_perform_cut`: no cut while a connector is invalid.
-            self.notify_warning(format!("{}: move or resize it first", conflict.message()));
-            return;
-        }
-        let Some(halves) = cut_object(&o, &cut) else {
-            self.notify_warning("The cut plane does not cross the object");
-            return;
+        let halves = if cut.dovetail {
+            if let Some(why) = cut.groove_problem() {
+                self.notify_warning(why);
+                return;
+            }
+            match dovetail_object(&o, &cut) {
+                Ok(h) => h,
+                Err(why) => {
+                    self.notify_warning(why);
+                    return;
+                }
+            }
+        } else {
+            if let Some(conflict) = connector_conflicts(&o, &cut).into_iter().flatten().next() {
+                // Upstream's `can_perform_cut`: no cut while a connector is invalid.
+                self.notify_warning(format!("{}: move or resize it first", conflict.message()));
+                return;
+            }
+            let Some(halves) = cut_object(&o, &cut) else {
+                self.notify_warning("The cut plane does not cross the object");
+                return;
+            };
+            halves
         };
-        self.record("Cut");
+        self.record(if cut.dovetail {
+            "Cut with dovetail"
+        } else {
+            "Cut"
+        });
         self.plates.current_mut().objects.remove(cut.object);
         // Numbered after the remaining objects (the cut one's id is free unless an instance
         // still uses it), so a saved and reopened project numbers them the same.
@@ -876,6 +991,48 @@ mod tests {
         // A plane above the cube misses it.
         c.set_z(40.);
         assert!(cut_object(&o, &c).is_none());
+    }
+
+    #[test]
+    fn a_dovetail_cut_turns_both_halves_joint_up() {
+        let mut o = cube();
+        o.position = Vec3::new(50., 50., 0.);
+        let mut c = CutState::for_object(0, &o);
+        c.dovetail = true;
+        c.groove.depth = 4.;
+        c.groove.width = 8.;
+        let halves = dovetail_object(&o, &c).unwrap();
+        assert_eq!(halves.len(), 2);
+        assert!(halves[0].name.ends_with("(upper)") && halves[1].name.ends_with("(lower)"));
+        let total: f64 = halves.iter().map(|h| h.placed_mesh().volume()).sum();
+        assert!(total < 8000. && total > 7950., "{total}");
+        for h in &halves {
+            assert!(h.lowest_z().abs() < 1e-4);
+        }
+        // Joint up: the lower half stands as it was (its flaps reach 12 mm), the upper half
+        // is turned over, so its tongue is on top (it reaches 10 + 2 − 0.1 mm down from
+        // 20 mm before, 11.9 mm tall now with the tongue).
+        let (lmin, lmax) = halves[1].bounds();
+        assert!((lmax.z - lmin.z - 12.).abs() < 1e-3);
+        let up = halves[0].tilt * Vec3::Z;
+        assert!(up.z < -0.999, "the upper half is upside down");
+        let (umin, umax) = halves[0].bounds();
+        assert!((umax.z - umin.z - 11.9).abs() < 1e-3);
+        // Without "Joint facing up" both stay as they were.
+        c.place_on_cut = false;
+        let as_is = dovetail_object(&o, &c).unwrap();
+        assert!((as_is[0].tilt * Vec3::Z).z > 0.999);
+        // A dovetail turned and moved off the cube doesn't fit.
+        c.center.x += 30.;
+        assert!(
+            dovetail_object(&o, &c)
+                .unwrap_err()
+                .contains("runs off the object")
+        );
+        // Flanks leaning out past the tongue's width: Cut is off and says why.
+        c.groove.flaps_angle = 120f32.to_radians();
+        c.groove.width = 2.;
+        assert!(c.groove_problem().unwrap().contains("no foot"));
     }
 
     fn sizes(radius: f32, height: f32) -> Sizes {

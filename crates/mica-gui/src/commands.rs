@@ -83,6 +83,8 @@ pub enum Command {
     ArrangeAll,
     SelectAll,
     Cut,
+    /// Scale past the printer and split into pieces that fit (`crate::large_print`).
+    MakeBig,
     /// Opens the mesh boolean card (B).
     MeshBoolean,
     /// Opens the simplify card.
@@ -316,6 +318,9 @@ pub fn object_menu(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
     });
     if item(ui, "Cut…", &key(Act::Tool(Tool::Cut)), edit && !many) {
         pick!(Command::Cut);
+    }
+    if item(ui, "Make it big…", "", edit && !many) {
+        pick!(Command::MakeBig);
     }
     if item(
         ui,
@@ -889,6 +894,7 @@ impl App {
                 self.select_many(&all, false);
             }
             Command::Cut => self.toggle_cut(),
+            Command::MakeBig => self.toggle_large_print(),
             Command::MeshBoolean => self.toggle_boolean(),
             Command::Simplify => self.toggle_simplify(),
             Command::Repair => self.repair_selection(),

@@ -69,6 +69,8 @@ pub mod input;
 pub mod arrange;
 pub mod builtin_models;
 pub mod cut_connectors;
+pub mod cut_groove;
+pub mod large_print;
 pub mod flatten;
 pub mod mesh_boolean;
 pub mod mesh_cut;

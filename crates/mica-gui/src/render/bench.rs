@@ -118,6 +118,7 @@ fn frame(
                         tower_selected: false,
                         cut: None,
                         mesh_tool: None,
+                        large_print: None,
                         can_paste: false,
                         bed: &shot.bed,
                         plates: &shot.plates,

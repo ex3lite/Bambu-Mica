@@ -31,6 +31,7 @@ mod import;
 mod import_tests;
 mod intents;
 mod keymap;
+mod large_print;
 mod layer_edit;
 mod library;
 mod library_drop;

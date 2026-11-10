@@ -358,6 +358,8 @@ pub struct App {
     pub(crate) cut: Option<crate::cut::CutState>,
     /// The open mesh tool card (boolean or simplify), see `mesh_tools`.
     pub(crate) mesh_tool: Option<crate::mesh_tools::MeshTool>,
+    /// The "Make it big" card's state while it is open.
+    pub(crate) large_print: Option<crate::large_print::LargePrintState>,
     /// The Text / SVG tool's card while it is open (`emboss::panel`).
     pub(crate) emboss: Option<crate::emboss::EmbossTool>,
     pub(crate) viewport: Viewport,
@@ -739,6 +741,7 @@ impl App {
             renaming: None,
             cut: None,
             mesh_tool: None,
+            large_print: None,
             emboss: None,
             viewport,
             worker: None,
@@ -3129,7 +3132,7 @@ impl App {
     }
 
     /// The status after an arrange: what spilled and what is too large for the bed.
-    fn arrange_status(&mut self, spilled: usize, oversized: usize) {
+    pub(crate) fn arrange_status(&mut self, spilled: usize, oversized: usize) {
         let plural = |n: usize| if n == 1 { "" } else { "s" };
         let mut parts = vec![];
         if spilled > 0 {
@@ -3805,6 +3808,7 @@ impl App {
                     .filter_map(|k| map.iter().position(|&m| m == (self.plates.current, k)))
                     .collect();
                 let cut = self.cut.clone().filter(|_| self.cut_target().is_some());
+                let large_print = self.large_print_slabs();
                 if self.cut.is_some() && cut.is_none() {
                     self.cut = None;
                 }
@@ -3977,6 +3981,7 @@ impl App {
                             }
                             None => None,
                         },
+                        large_print: large_print.as_deref(),
                         can_paste: !self.clipboard.is_empty(),
                         bed: self
                             .gcode

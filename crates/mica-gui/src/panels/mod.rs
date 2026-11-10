@@ -16,6 +16,7 @@ pub mod export_all;
 pub mod gcode;
 pub mod icons;
 pub mod import;
+pub mod large_print;
 pub mod layer_edit;
 pub mod library;
 pub mod machine;

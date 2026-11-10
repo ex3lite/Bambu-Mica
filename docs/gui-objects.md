@@ -217,6 +217,28 @@ Tab, the tree's rows and folding, scope bar clicks and edits at each scope, hove
   negative volumes save as ordinary 3MF volumes (`normal_part` / `negative_part` for Orca,
   `ModelPart` / `NegativeVolume` for PrusaSlicer), so projects reopen as the same scene and
   slice to the same G-code.
+- **Dovetail joint** (`cut.rs`, `panels/subcards.rs`, `mica_core::cut_groove` ported from
+  PrusaSlicer's tongue and groove cut, `Cut::perform_with_groove`): *Joint: Flat / Dovetail*
+  in the card. A dovetail cuts along a stepped surface: the upper half gets a tongue that
+  slides into a groove between two flaps of the lower half. The card has Depth, Width (the
+  tongue at the top), Flank angle (30–120°: under 90° the tongue is wider at its foot and
+  locks, so it only slides out along the groove), Taper (0–15°: the tongue narrows along the
+  groove and wedges), Clearance (the gap under the tongue's foot and across it) and
+  Direction (the groove's turn about the plane's normal; 0 runs front to back on a level
+  plane). Defaults as upstream: depth half the object's mean size / 30 (at least 1 mm),
+  width 4 × depth, 60° flanks, no taper, 0.1 mm clearance. The view draws the stepped
+  surface instead of the flat plane. The cut runs upstream's sequence of plane cuts (the
+  levels at ±depth/2, the two flank planes, then the clearance trims) with
+  `mesh_cut::cut_mesh`; each half is its capped pieces in one mesh, which slices as solid
+  layers (the slicer unions each layer). Both halves are kept and connectors don't apply
+  (they are neither drawn nor made, and Cut doesn't ask for them). *Joint facing up*
+  (the *Place on cut face* toggle) leaves the lower half standing and turns the upper half
+  over, so the flaps and the tongue print without supports. Cut is off with the reason when
+  the flanks lean out so far that the tongue has no foot, or the clearance leaves no
+  tongue; a dovetail that runs off the object (no tongue, or a flap missing) is refused
+  with a warning. One undo step, "Cut with dovetail".
+- **Make it big…** (right-click › Make it big…): scale past the printer and split into pieces
+  that fit, with dowels; see [large-prints.md](large-prints.md).
 - **Split**: *to objects* makes one object per connected component
   (`mica_core::mesh_edit::connected_components`); *to parts* keeps one object whose
   components become model parts of its regions model.
@@ -249,6 +271,8 @@ $B --screenshot out/work/gui9-cut.png $M --select 0 --command cut --cut-z 18 --c
 $B --screenshot out/work/gui9-cut-result.png $M --select 0 --command cut --cut-z 18 --command cut-apply --focus
 C20=tests/models/cube20.stl
 $B --screenshot out/work/gui-cut-connectors.png $C20 --select 0 --command cut --connector-size 5,6 --connector plug@-5,-4 --connector dowel@4,-4 --connector snap@0,5 --connector-edit --focus
+$B --screenshot out/work/gui-cut-dovetail.png $C20 --select 0 --command cut --cut-dovetail 3,8 --focus
+$B --screenshot out/work/gui-cut-dovetail-result.png $C20 --select 0 --command cut --cut-dovetail 3,8 --command cut-apply --focus
 $B --screenshot out/work/gui-cut-connectors-square.png $C20 --select 0 --command cut --connector-shape square --connector-size 6,5 --connector plug@-4,0 --connector plug@4,0 --connector plug@9,8 --connector-edit --focus
 $B --screenshot out/work/gui-cut-connectors-result.png $C20 --select 0 --command cut --connector-size 5,6 --connector plug@-5,-4 --connector dowel@4,-4 --connector snap@0,5 --command cut-apply --view iso
 ```
@@ -262,7 +286,7 @@ New flags: `--select-also N` (multi-selection), `--command NAME[:ARG]` (repeatab
 `negative:…`, `enforcer:…`, `blocker:…`, `range`, `arrange`, `arrange-all`, `orient`,
 `select-all`, `cut`, `cut-apply`, `split-objects`, `split-parts`, `centre`, `drop`,
 `mirror-x|y|z`, `rotate90`, `delete`, `settings`), `--sub-set key=value` (an override on the
-selected volume / range), `--cut-z Z`, `--cut-tilt X,Y`, `--right-click X,Y` (opens the
+selected volume / range), `--cut-z Z`, `--cut-tilt X,Y`, `--cut-dovetail [DEPTH,WIDTH[,FLANK[,TAPER[,DIRECTION]]]]` (mm, degrees; alone: the defaults), `--right-click X,Y` (opens the
 context menu there), `--shift-drag X1,Y1,X2,Y2` (rectangle selection), `--arrange pack|rows|
 none` (how loose models are laid out), `--tilt X,Y` (tilt the selected object), `--layer N`
 (top layer shown in the preview).
