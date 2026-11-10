@@ -28,7 +28,14 @@ and radius of a single circle. Each row has **Copy**, which puts `label: value` 
 lines, are drawn in the view. Features are computed per object in world coordinates and cached
 until the object moves; two features may come from different objects.
 
-Not ported: "edit to scale" (typing a distance scales the object), the debug dialog, inches.
+**Scale…** on a length row (a distance, an edge's length, a circle's diameter or radius) is
+upstream's "edit to scale": type the size it should be (Enter or Scale), and the objects the
+features lie on scale uniformly by new / old about their middle on the bed, as one undo step
+("Scale to measurement"); the selected features move with them (upstream's `scale_feature`),
+so the card then reads the new size. Upstream puts the field on the distance label in the
+view; Mica puts it in the card, on every length row.
+
+Not ported: the debug dialog, inches.
 
 ## Section view
 

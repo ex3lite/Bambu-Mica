@@ -942,6 +942,44 @@ impl App {
         }
     }
 
+    /// The measure card's "Scale…" (upstream's edit to scale): the objects the measured
+    /// features lie on are selected and scaled uniformly by `ratio` about their middle on
+    /// the bed, as one undo step, and the measurement follows them.
+    pub(crate) fn scale_to_measure(&mut self, ids: &[u64], ratio: f64) {
+        if self.plate_locked() || !(ratio.is_finite() && ratio > 0.) {
+            return;
+        }
+        let objects = &self.plates.current().objects;
+        let picked: Vec<usize> = ids
+            .iter()
+            .filter_map(|id| objects.iter().position(|o| o.id == *id))
+            .collect();
+        if picked.is_empty() {
+            return;
+        }
+        let centre = |app: &Self| {
+            let mut min = Vec3::splat(f32::INFINITY);
+            let mut max = -min;
+            for &i in &picked {
+                let (a, b) = app.plates.current().objects[i].bounds();
+                min = min.min(a);
+                max = max.max(b);
+            }
+            ((min + max) * 0.5).as_dvec3()
+        };
+        let before = centre(self);
+        self.record("Scale to measurement");
+        self.select_many(&picked, false);
+        self.transform_selection(Delta::Scale(Vec3::splat(ratio as f32)));
+        for &i in &picked {
+            self.sync_instances(i);
+        }
+        let after = centre(self);
+        self.viewport.measure.rescale(ratio, before, after);
+        self.changed();
+        self.status = format!("Scaled to {:.1} %", ratio * 100.);
+    }
+
     /// Moves the selection to plate `target` (a new plate when `target` is past the end),
     /// keeping each object's plate-local position.
     pub(crate) fn move_to_plate(&mut self, target: usize) {
@@ -1621,6 +1659,54 @@ mod tests {
         assert_eq!(app.plates.current().objects.len(), 12);
         assert!(!overlaps(&app));
         assert_eq!(app.undo.undo_label(), Some("Arrange all plates"));
+    }
+
+    /// The measure card's "Scale…": two opposite faces of a 20 mm cube set to 50 mm apart
+    /// scale the cube to 50 mm, as one undo step, and the measurement reads 50 mm after.
+    #[test]
+    fn scaling_to_a_measurement_scales_the_object_and_the_measurement() {
+        use crate::measure::Feature;
+        use crate::viewport::measure::{Item, MeasureTool};
+        let (_ctx, mut app) = app(&["cube20.stl"]);
+        let o = app.plates.current().objects[0].clone();
+        let (min, max) = o.bounds();
+        let (min, max) = (min.as_dvec3(), max.as_dvec3());
+        let point = |p: glam::DVec3| Item {
+            feature: Feature::Point(p),
+            source: None,
+            is_center: false,
+            object: o.id,
+        };
+        app.viewport.measure.select(point(min));
+        app.viewport
+            .measure
+            .select(point(glam::DVec3::new(max.x, min.y, min.z)));
+        let rows = app.viewport.measure.rows();
+        let old = rows.iter().find_map(|r| r.mm).unwrap();
+        assert!((old - 20.).abs() < 1e-3, "{old}");
+        let ratio = MeasureTool::scale_ratio(old, "50 mm").unwrap();
+        app.scale_to_measure(&app.viewport.measure.objects(), ratio);
+        let (a, b) = app.plates.current().objects[0].bounds();
+        assert!(
+            ((b - a) - glam::Vec3::splat(50.)).abs().max_element() < 1e-2,
+            "{:?}",
+            b - a
+        );
+        assert!(a.z.abs() < 1e-3, "on the bed");
+        let now = app
+            .viewport
+            .measure
+            .rows()
+            .iter()
+            .find_map(|r| r.mm)
+            .unwrap();
+        assert!((now - 50.).abs() < 1e-2, "{now}");
+        assert_eq!(app.undo.undo_label(), Some("Scale to measurement"));
+        // The typed value: a positive length that changes it.
+        assert_eq!(MeasureTool::scale_ratio(20., "20"), None);
+        assert_eq!(MeasureTool::scale_ratio(20., "-5"), None);
+        assert_eq!(MeasureTool::scale_ratio(20., "abc"), None);
+        assert_eq!(MeasureTool::scale_ratio(20., "30,5"), Some(30.5 / 20.));
     }
 
     /// Auto-orient lays a tilted cube flat again, in one undo entry.

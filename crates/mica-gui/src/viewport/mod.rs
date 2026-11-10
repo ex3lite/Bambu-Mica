@@ -194,6 +194,11 @@ pub struct ObjectToolView {
 /// Requests back to the editor; the viewport never mutates scene data itself.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Action {
+    /// The measure card's "Scale…": scale these objects (scene ids) uniformly by `ratio`.
+    ScaleToMeasure {
+        objects: Vec<u64>,
+        ratio: f64,
+    },
     Open,
     /// A built-in model from the toolbar's Add menu ("Add shape").
     AddShape(
@@ -2420,6 +2425,12 @@ impl Viewport {
         }
         if measuring {
             self.measure.card(ui, rect);
+            if let Some(ratio) = self.measure.scale_request.take() {
+                actions.push(Action::ScaleToMeasure {
+                    objects: self.measure.objects(),
+                    ratio,
+                });
+            }
         }
         if self.section.active(in_preview)
             && self

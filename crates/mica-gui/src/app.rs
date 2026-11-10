@@ -4152,6 +4152,9 @@ impl App {
             Action::TowerCommand(cmd) if !busy => self.run_tower_command(cmd),
             Action::GestureBegin(label) if !busy => self.begin_gesture(label),
             Action::GestureCancel => self.cancel_gesture(),
+            Action::ScaleToMeasure { objects, ratio } if !busy => {
+                self.scale_to_measure(&objects, ratio);
+            }
             Action::Paint {
                 index,
                 hit,

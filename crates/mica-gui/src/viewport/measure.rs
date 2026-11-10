@@ -2,7 +2,8 @@
 // Provenance: adapted
 // Source: prusaslicer@b028299c77 src/slic3r/GUI/Gizmos/GLGizmoMeasure.cpp :: GLGizmoMeasure::on_mouse, GLGizmoMeasure::render_dimensioning, GLGizmoMeasure::on_render_input_window
 // Source: orca@8500fcdcca src/slic3r/GUI/Gizmos/GLGizmoMeasure.cpp :: GLGizmoMeasure::on_init
-// Changes: Selection rules ported (first / second feature, clicking a selected one drops it and promotes the second, Shift picks a point on the feature, clicking a circle's or polygon's centre marker measures from the centre, Delete restarts, Esc unselects then leaves), the rest re-implemented for egui: features are found on whichever object is under the pointer (cached per object and transform) rather than a composite of the selection, hover / selection / dimension lines are drawn as screen-space overlays instead of raycast GL models, the result card copies "label: value" per row like upstream's clipboard buttons, and there is no "edit to scale". Key U as upstream (WXK_CONTROL_U).
+// Source: prusaslicer@b028299c77 src/slic3r/GUI/Gizmos/GLGizmoMeasure.cpp :: GLGizmoMeasure::render_dimensioning (perform_scale, scale_feature)
+// Changes: Selection rules ported (first / second feature, clicking a selected one drops it and promotes the second, Shift picks a point on the feature, clicking a circle's or polygon's centre marker measures from the centre, Delete restarts, Esc unselects then leaves), the rest re-implemented for egui: features are found on whichever object is under the pointer (cached per object and transform) rather than a composite of the selection, hover / selection / dimension lines are drawn as screen-space overlays instead of raycast GL models, the result card copies "label: value" per row like upstream's clipboard buttons. Edit to scale (upstream's pencil on the distance label) is a "Scale…" button on each length row of the card (distances, edge length, diameter, radius; upstream only the distance), whose field scales the objects the features lie on by new / old (the app does the scaling, about the selection's centre on the bed) and moves the selected features with them like upstream's scale_feature. Key U as upstream (WXK_CONTROL_U).
 
 //! The measure tool: point, edge, circle and flat-face features under the pointer, one or two
 //! of them selected, and the distances / angle between them with dimension lines in the view.
@@ -73,6 +74,8 @@ struct Hovered {
 pub struct Row {
     pub label: &'static str,
     pub value: String,
+    /// The length in mm, for rows the model can be scaled by ("Scale…").
+    pub mm: Option<f64>,
 }
 
 #[derive(Default)]
@@ -87,6 +90,12 @@ pub struct MeasureTool {
     pub result: Option<MeasurementResult>,
     /// The last copied row, shown as a confirmation.
     copied: Option<String>,
+    /// "Scale…" open on a row: its label, its length and the field's text.
+    pub editing: Option<(&'static str, f64, String)>,
+    /// A scale the card asked for (new / old), taken by the app.
+    pub scale_request: Option<f64>,
+    /// The "Scale…" field takes the keyboard on the frame it opens.
+    focus_edit: bool,
 }
 
 fn transform_key(o: &Object) -> u64 {
@@ -130,6 +139,7 @@ impl MeasureTool {
         self.first = None;
         self.second = None;
         self.result = None;
+        self.editing = None;
         had
     }
     /// Finds the feature under the pointer ray. `shift` turns it into a point on the feature.
@@ -254,6 +264,7 @@ impl MeasureTool {
             _ => self.second = Some(item),
         }
         self.copied = None;
+        self.editing = None;
         self.result = match (&self.first, &self.second) {
             (Some(a), Some(b)) => Some(measure(&a.feature, &b.feature)),
             _ => None,
@@ -267,15 +278,18 @@ impl MeasureTool {
                 out.push(Row {
                     label: "Diameter",
                     value: format!("{} mm", format_mm(2. * radius)),
+                    mm: Some(2. * radius),
                 });
                 out.push(Row {
                     label: "Radius",
                     value: format!("{} mm", format_mm(*radius)),
+                    mm: Some(*radius),
                 });
             }
             Feature::Edge { a, b, .. } => out.push(Row {
                 label: "Length",
                 value: format!("{} mm", format_mm((*b - *a).length())),
+                mm: Some((*b - *a).length()),
             }),
             _ => {}
         };
@@ -288,6 +302,7 @@ impl MeasureTool {
                     out.push(Row {
                         label: "Angle",
                         value: format!("{:.2}°", angle.angle.to_degrees()),
+                        mm: None,
                     });
                 }
                 let show_strict = m.distance_strict.is_some_and(|s| {
@@ -302,6 +317,7 @@ impl MeasureTool {
                             "Distance"
                         },
                         value: format!("{} mm", format_mm(d.dist)),
+                        mm: Some(d.dist),
                     });
                 }
                 if show_strict && let Some(d) = m.distance_strict {
@@ -312,6 +328,7 @@ impl MeasureTool {
                             "Distance"
                         },
                         value: format!("{} mm", format_mm(d.dist)),
+                        mm: Some(d.dist),
                     });
                 }
                 if let Some(xyz) = m.distance_xyz
@@ -325,6 +342,7 @@ impl MeasureTool {
                             format_mm(xyz.y),
                             format_mm(xyz.z)
                         ),
+                        mm: None,
                     });
                 }
             }
@@ -338,6 +356,77 @@ impl MeasureTool {
         ctx.copy_text(text.clone());
         self.copied = Some(row.label.to_string());
         text
+    }
+
+    /// The selected features after their objects were scaled by `ratio` and moved, so a point
+    /// at `old_center` is now at `new_center` (upstream `scale_feature`), and the result for
+    /// them.
+    pub fn rescale(&mut self, ratio: f64, old_center: DVec3, new_center: DVec3) {
+        let at = |p: DVec3| (p - old_center) * ratio + new_center;
+        let scale = |f: &mut Feature| {
+            *f = match f.clone() {
+                Feature::Point(p) => Feature::Point(at(p)),
+                Feature::Edge { a, b, center } => Feature::Edge {
+                    a: at(a),
+                    b: at(b),
+                    center: center.map(at),
+                },
+                Feature::Circle {
+                    center,
+                    radius,
+                    normal,
+                } => Feature::Circle {
+                    center: at(center),
+                    radius: radius * ratio,
+                    normal,
+                },
+                Feature::Plane {
+                    index,
+                    normal,
+                    origin,
+                    edges,
+                } => Feature::Plane {
+                    index,
+                    normal,
+                    origin: at(origin),
+                    edges: Arc::new(edges.iter().map(|&(a, b)| (at(a), at(b))).collect()),
+                },
+            };
+        };
+        for item in [&mut self.first, &mut self.second].into_iter().flatten() {
+            scale(&mut item.feature);
+            if let Some(src) = &mut item.source {
+                scale(src);
+            }
+        }
+        self.hover = None;
+        self.cache.clear();
+        self.result = match (&self.first, &self.second) {
+            (Some(a), Some(b)) => Some(measure(&a.feature, &b.feature)),
+            _ => None,
+        };
+    }
+    /// The objects the selected features lie on (scene ids, without repeats).
+    pub fn objects(&self) -> Vec<u64> {
+        let mut out = vec![];
+        for item in [&self.first, &self.second].into_iter().flatten() {
+            if !out.contains(&item.object) {
+                out.push(item.object);
+            }
+        }
+        out
+    }
+    /// "Scale…" with `text` typed for a row measuring `old` mm: the ratio, when the text is
+    /// a positive length that changes it.
+    pub fn scale_ratio(old: f64, text: &str) -> Option<f64> {
+        let new: f64 = text
+            .trim()
+            .trim_end_matches("mm")
+            .trim()
+            .replace(',', ".")
+            .parse()
+            .ok()?;
+        (new > 0. && old > crate::measure::EPSILON && (new - old).abs() > 1e-6).then(|| new / old)
     }
 
     // ----- drawing --------------------------------------------------------------------------
@@ -583,6 +672,9 @@ impl MeasureTool {
         };
         let (s1, s2) = (describe(&self.first), describe(&self.second));
         let copied = self.copied.clone();
+        let mut editing = self.editing.clone();
+        let mut request = None;
+        let mut focus_edit = self.focus_edit;
         egui::Area::new(ui.scope_id().with("measure card"))
             .order(egui::Order::Middle)
             // Bottom left, above the axis triad (the object list owns the top left).
@@ -615,6 +707,43 @@ impl MeasureTool {
                             ui.separator();
                         }
                         for row in &rows {
+                            // "Scale…" open on this row: the new length, Scale and Cancel.
+                            if let (Some(old), Some((label, _, text))) = (row.mm, editing.as_mut())
+                                && *label == row.label
+                            {
+                                ui.label(
+                                    egui::RichText::new(format!("Scale so the {} is", row.label.to_lowercase()))
+                                        .font(theme::sans(12.))
+                                        .color(p.label),
+                                );
+                                let mut done = None;
+                                ui.horizontal(|ui| {
+                                    let field = ui.add(
+                                        egui::TextEdit::singleline(text)
+                                            .desired_width(90.)
+                                            .font(theme::mono(12.)),
+                                    );
+                                    if std::mem::take(&mut focus_edit) {
+                                        field.request_focus();
+                                    }
+                                    ui.label(egui::RichText::new("mm").font(theme::sans(12.)).color(p.muted));
+                                    let ratio = Self::scale_ratio(old, text);
+                                    let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                    if crate::panels::widgets::primary_button(ui, "Scale", ratio.is_some()).clicked()
+                                        || (enter && ratio.is_some())
+                                    {
+                                        done = Some(ratio);
+                                    }
+                                    if crate::panels::widgets::styled_button(ui, "Cancel", true, false, 22.).clicked() {
+                                        done = Some(None);
+                                    }
+                                });
+                                if let Some(ratio) = done {
+                                    request = ratio;
+                                    editing = None;
+                                }
+                                continue;
+                            }
                             // A long value (XYZ) goes under its label.
                             let long = row.value.chars().count() > 18;
                             let label = egui::RichText::new(row.label)
@@ -638,6 +767,14 @@ impl MeasureTool {
                                         .clicked()
                                     {
                                         copy = Some(row.clone());
+                                    }
+                                    if let Some(mm) = row.mm
+                                        && crate::panels::widgets::styled_button(ui, "Scale…", true, false, 22.)
+                                            .on_hover_text("Type the size this should be, and the model scales to it")
+                                            .clicked()
+                                    {
+                                        editing = Some((row.label, mm, format_mm(mm)));
+                                        focus_edit = true;
                                     }
                                     ui.label(
                                         egui::RichText::new(&row.value)
@@ -672,6 +809,11 @@ impl MeasureTool {
             });
         if let Some(row) = copy {
             self.copy(ui.ctx(), &row);
+        }
+        self.editing = editing;
+        self.focus_edit = focus_edit;
+        if request.is_some() {
+            self.scale_request = request;
         }
         if restart {
             self.unselect();
@@ -779,7 +921,8 @@ mod tests {
             rows[0],
             Row {
                 label: "Diameter",
-                value: "5.000 mm".into()
+                value: "5.000 mm".into(),
+                mm: Some(5.),
             }
         );
         // Switching the first selection to the circle's centre keeps one selection.
