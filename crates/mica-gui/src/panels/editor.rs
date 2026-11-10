@@ -607,6 +607,11 @@ pub fn row_indented(
         multiline_field(ui, key, ctx, edits, enabled);
     } else {
         control_widget(ui, key, control, ctx, edits, enabled, modified);
+        // The label and most controls draw in child scopes, and each one moves the cursor to
+        // its own bottom, above the row's when the row is taller (the scope line) or the
+        // control shorter; a painted control (the texture picker) left it at the label's,
+        // and the next row covered this one's scope line. The next row starts below this one.
+        ui.advance_cursor_after_rect(row_rect);
         if ctx.inherit.is_some() && !modified {
             // Inherited: the value muted behind a dashed outline; editing it makes an
             // override at this scope.
