@@ -20,8 +20,11 @@ use mica_core::{
 };
 use std::sync::{Arc, mpsc};
 
-/// Room kept free around a piece on the bed for a brim or skirt, mm per side.
+/// Room kept free around a piece on the bed, mm per side, at least (more with a wider brim or
+/// skirt: [`App::large_print_margin`]).
 pub const BED_MARGIN: f32 = 5.;
+/// Slack on top of the brim or skirt's reach, mm per side.
+pub const ADHESION_SLACK: f32 = 1.;
 /// Dowel holes: this much wider than the pin (radius) and deeper (each side), mm.
 pub const HOLE_RADIUS_GAP: f32 = 0.15;
 pub const HOLE_DEPTH_GAP: f32 = 0.5;
@@ -46,17 +49,20 @@ pub struct LargePrintState {
     /// The final size as a factor of the current one (10 = 1000 %).
     pub scale: f32,
     pub dowels: bool,
+    /// Room kept free around each piece, mm per side (the object's brim or skirt).
+    pub margin: f32,
     /// The newest plan and what it was made for.
     pub plan: Option<(Key, Result<Arc<Plan>, String>)>,
     job: Option<Job>,
 }
 
 impl LargePrintState {
-    pub fn new(object_id: u64) -> Self {
+    pub fn new(object_id: u64, margin: f32) -> Self {
         Self {
             object_id,
             scale: 5.,
             dowels: true,
+            margin,
             plan: None,
             job: None,
         }
@@ -90,12 +96,12 @@ pub fn scaled_mesh(o: &Object, scale: f32) -> TriangleMesh {
     m
 }
 
-/// The room for one piece on this printer.
-pub fn limits(bed: &crate::scene::bed::Bed) -> Limits {
+/// The room for one piece on this printer, `margin` mm kept free on each side.
+pub fn limits(bed: &crate::scene::bed::Bed, margin: f32) -> Limits {
     Limits {
         size: [
-            (bed.max.x - bed.min.x - 2. * BED_MARGIN).max(0.),
-            (bed.max.y - bed.min.y - 2. * BED_MARGIN).max(0.),
+            (bed.max.x - bed.min.x - 2. * margin).max(0.),
+            (bed.max.y - bed.min.y - 2. * margin).max(0.),
             (bed.height - 1.).max(0.),
         ],
     }
@@ -246,8 +252,31 @@ impl App {
         self.cut = None;
         self.mesh_tool = None;
         self.close_emboss();
-        self.large_print = Some(LargePrintState::new(id));
+        let margin = self.large_print_margin(i);
+        self.large_print = Some(LargePrintState::new(id, margin));
         self.status = "Make it big: choose the size; Mica splits it into pieces that fit".into();
+    }
+
+    /// The room to keep free around each piece of object `i` on the current plate: its brim
+    /// or skirt's reach (as the pre-slice check measures it) or the margin arrange keeps from
+    /// the bed's edge, whichever is larger, plus [`ADHESION_SLACK`]; at least [`BED_MARGIN`].
+    pub(crate) fn large_print_margin(&self, i: usize) -> f32 {
+        let plate = self.plates.current;
+        let arrange = self.arrange_settings(plate, false).bed_margin;
+        let reach = self
+            .plate_config(plate)
+            .ok()
+            .zip(self.plates.current().objects.get(i))
+            .and_then(|(c, o)| crate::worker::object_config(&c, o).ok())
+            .and_then(|c| mica_core::settings::PrintSettings::from_config(&c).ok())
+            .and_then(|s| mica_core::adhesion_check::reach(&s))
+            .map_or(0., |(_, r)| r);
+        let adhesion = arrange.max(reach) as f32;
+        if adhesion > 0. {
+            BED_MARGIN.max(adhesion + ADHESION_SLACK)
+        } else {
+            BED_MARGIN
+        }
     }
 
     /// The card's object (its index on the current plate), while it is still the primary
@@ -269,7 +298,7 @@ impl App {
         Some(Key {
             scale: s.scale,
             dowels: s.dowels,
-            limits: limits(&self.bed).size,
+            limits: limits(&self.bed, s.margin).size,
         })
     }
 

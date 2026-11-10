@@ -25,8 +25,10 @@ ranges are not carried over (the mesh is cut). One undo step, "Make it big".
 
 ## The plan (`mica_core::large_print`)
 
-A piece fits when its box fits the printable box less 5 mm per side for a brim (`BED_MARGIN`) and
-1 mm under the printable height, straight or turned 90° on the bed (`Piece::turn`; the piece is
+A piece fits when its box fits the printable box less a margin per side and 1 mm under the
+printable height. The margin is the object's brim or skirt reach (as the pre-slice brim check
+measures it) or the bed margin arrange keeps, whichever is larger, plus 1 mm, and at least 5 mm
+(`App::large_print_margin`, worked out when the card opens), straight or turned 90° on the bed (`Piece::turn`; the piece is
 then turned when it is made). A piece that doesn't fit is cut in two with an axis plane, and both
 halves are split again (a BSP, after Chopper, Luo et al. 2012; this version cuts only along X, Y and
 Z and decides each cut on its own):

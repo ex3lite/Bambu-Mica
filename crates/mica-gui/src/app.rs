@@ -2994,7 +2994,11 @@ impl App {
         })
     }
 
-    fn arrange_settings(&self, plate: usize, rotations: bool) -> mica_core::arrange::Settings {
+    pub(crate) fn arrange_settings(
+        &self,
+        plate: usize,
+        rotations: bool,
+    ) -> mica_core::arrange::Settings {
         let mut settings = self
             .plate_config(plate)
             .ok()

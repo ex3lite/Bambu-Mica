@@ -410,3 +410,37 @@ fn make_it_big_splits_over_plates_and_undoes_in_one_step() {
     assert_eq!(e.app.plates.len(), 1);
     assert_eq!(e.app.plates.current().objects.len(), 1);
 }
+
+/// Make it big leaves room for the object's brim: every piece of a bed-filling split passes
+/// the pre-slice brim check, a brim wider than the fixed 5 mm margin included.
+#[test]
+fn make_it_big_leaves_room_for_the_brim() {
+    let mut e = Editor::with_cut("3DBenchy.stl");
+    e.app.plates.current_mut().objects[0]
+        .overrides
+        .insert("brim_width".into(), "12".into());
+    e.app.toggle_large_print();
+    let margin = e.app.large_print.as_ref().unwrap().margin;
+    assert!(margin >= 13., "{margin}");
+    e.app.large_print.as_mut().unwrap().scale = 10.;
+    e.app.plan_large_print_now();
+    e.app.apply_large_print();
+    assert!(e.app.status.starts_with("Split into"), "{}", e.app.status);
+    let mut pieces = 0;
+    for p in 0..e.app.plates.len() {
+        let config = e.app.plate_config(p).unwrap();
+        for o in &e.app.plates.plate(p).objects {
+            if !o.name.contains("(piece ") {
+                continue;
+            }
+            pieces += 1;
+            assert_eq!(
+                o.overrides.get("brim_width").map(String::as_str),
+                Some("12")
+            );
+            let overrun = crate::worker::adhesion_overrun(o, &config);
+            assert!(overrun.is_none(), "plate {p}, {}: {overrun:?}", o.name);
+        }
+    }
+    assert!(pieces >= 9, "{pieces}");
+}
