@@ -68,6 +68,12 @@ pub enum Action {
         plate: u64,
         object: u64,
     },
+    /// "Split to fit": open the "Make it big" card on an object (by `Object::id`) of a plate
+    /// (by `Plate::id`) at its current size, so it is cut into pieces that fit.
+    SplitToFit {
+        plate: u64,
+        object: u64,
+    },
     /// Arrange the current plate.
     Arrange,
     /// Expand the notification to its full text.
@@ -671,6 +677,20 @@ impl App {
                     },
                 );
             }
+            // ...or cutting it into pieces that each fit, at the size it has.
+            if let Some(k) = about
+                && outside(&plate.objects[k])
+                && crate::scene::outside::outside(&plate.objects[k], &self.bed)
+                    .is_some_and(|out| out.too_wide || out.too_tall)
+            {
+                n = n.action(
+                    "Split to fit",
+                    Action::SplitToFit {
+                        plate: id,
+                        object: plate.objects[k].id,
+                    },
+                );
+            }
             if w.ends_with(" overlap") || about.is_some_and(|k| outside(&plate.objects[k])) {
                 n = n.action("Arrange", Action::Arrange);
             }
@@ -746,6 +766,18 @@ impl App {
                         .position(|o| o.id == object)
                 {
                     self.scale_to_fit(i, k);
+                }
+            }
+            Action::SplitToFit { plate, object } => {
+                if let Some(i) = self.plates.index_of(plate)
+                    && let Some(k) = self
+                        .plates
+                        .plate(i)
+                        .objects
+                        .iter()
+                        .position(|o| o.id == object)
+                {
+                    self.split_to_fit(i, k);
                 }
             }
             Action::Arrange => self.arrange(),

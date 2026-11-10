@@ -4,7 +4,9 @@ Scale a model past the printer and print it in pieces: Mica cuts it into pieces 
 puts dowel holes in both sides of each cut with printed pins to glue into them, and packs the
 pieces over as many plates as they need.
 
-Right-click an object › **Make it big…** (or the command palette). Code:
+Right-click an object › **Make it big…** (or the command palette). A model that is already larger
+than the printer gets **Split to fit** in its "sticks out" warning (next to Scale to fit): the same
+card at 100 %, so it is cut into pieces at the size it has (`App::split_to_fit`). Code:
 `crates/mica-core/src/large_print.rs` (the planner), `crates/mica-gui/src/large_print.rs` (scaling,
 building the pieces, applying), `crates/mica-gui/src/panels/large_print.rs` (the card). All original.
 

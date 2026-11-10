@@ -246,15 +246,44 @@ impl App {
         if self.plate_locked() {
             return;
         }
-        let Some(id) = self.plates.current().objects.get(i).map(|o| o.id) else {
+        if self.open_large_print(i, None) {
+            self.status =
+                "Make it big: choose the size; Mica splits it into pieces that fit".into();
+        }
+    }
+
+    /// "Split to fit" (the outside warning's link): the "Make it big" card on object `k` of
+    /// plate `i` at its current size (100 %), so the plan cuts it into pieces that fit.
+    pub(crate) fn split_to_fit(&mut self, i: usize, k: usize) {
+        if i != self.plates.current {
+            self.select_plate(i);
+        }
+        if self.plate_locked() || k >= self.plates.current().objects.len() {
             return;
+        }
+        self.large_print = None;
+        self.select(Some(k), false);
+        if self.open_large_print(k, Some(1.)) {
+            self.status = "Split to fit: Mica cuts it into pieces that fit; Split to apply".into();
+        }
+    }
+
+    /// Opens the card on object `i` of the current plate, at `scale` (the card's default
+    /// when `None`).
+    fn open_large_print(&mut self, i: usize, scale: Option<f32>) -> bool {
+        let Some(id) = self.plates.current().objects.get(i).map(|o| o.id) else {
+            return false;
         };
         self.cut = None;
         self.mesh_tool = None;
         self.close_emboss();
         let margin = self.large_print_margin(i);
-        self.large_print = Some(LargePrintState::new(id, margin));
-        self.status = "Make it big: choose the size; Mica splits it into pieces that fit".into();
+        let mut s = LargePrintState::new(id, margin);
+        if let Some(v) = scale {
+            s.scale = v.clamp(SCALE_RANGE.0, SCALE_RANGE.1);
+        }
+        self.large_print = Some(s);
+        true
     }
 
     /// The room to keep free around each piece of object `i` on the current plate: its brim

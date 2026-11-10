@@ -325,6 +325,29 @@ fn outside_warning_says_where_and_offers_the_fixes() {
     assert_eq!(e.app.undo.undo_label(), Some("Scale to fit"));
     e.app.undo();
     assert_eq!(e.app.plates.current().objects[0].scale, Vec3::splat(14.));
+
+    // ...or Split to fit: the "Make it big" card at its current size, cutting it into pieces.
+    let labels: Vec<&str> = n.actions.iter().map(|(l, _)| l.as_str()).collect();
+    assert_eq!(labels, ["Scale to fit", "Split to fit", "Arrange"]);
+    assert!(matches!(n.actions[1].1, Action::SplitToFit { .. }));
+    // Undo made a new plate id; the warning is rebuilt with it on the next frame.
+    let object = e.app.plates.current().objects[0].id;
+    let split = Action::SplitToFit {
+        plate: e.app.plates.current().id,
+        object,
+    };
+    e.app.run_notification_action(n.id, split, &ctx);
+    let card = e.app.large_print.as_ref().expect("the Make it big card");
+    assert_eq!((card.object_id, card.scale), (object, 1.));
+    assert_eq!(e.app.selection(), vec![0]);
+    e.app.plan_large_print_now();
+    e.app.apply_large_print();
+    assert!(e.app.status.starts_with("Split into"), "{}", e.app.status);
+    for p in 0..e.app.plates.len() {
+        for o in &e.app.plates.plate(p).objects {
+            assert_eq!(crate::scene::outside::outside(o, &bed), None, "{}", o.name);
+        }
+    }
 }
 
 #[test]
