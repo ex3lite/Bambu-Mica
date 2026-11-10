@@ -627,7 +627,11 @@ impl App {
         let mut colour_pick: Option<(usize, super::colour::Pick)> = None;
         let mut library_choice: Option<(usize, super::colour::Choice)> = None;
         let recent = self.recent_colours();
-        let mine = self.my_filaments_for_popup();
+        // My filaments: each filament's short list (of its material) and the full rows.
+        let shorts: Vec<(Vec<super::colour::Mine>, usize, Option<String>)> =
+            (0..tools).map(|t| self.my_filaments_short(t)).collect();
+        let mine_rows = self.my_filament_rows();
+        let mine_total = self.my_filaments.list.len();
         let mine_of: Vec<Option<String>> = colours
             .iter()
             .enumerate()
@@ -894,9 +898,13 @@ impl App {
                         } else {
                             "Filament color".to_string()
                         };
+                        let (short, more, material) = &shorts[tool];
                         let library = super::colour::Library {
-                            mine: &mine,
+                            mine: short,
                             current: mine_of[tool].as_deref(),
+                            material: material.as_deref(),
+                            more: *more,
+                            total: mine_total,
                         };
                         match super::colour::popup(
                             square,
@@ -919,6 +927,15 @@ impl App {
                     // The list closes on a pick, not on clicks inside it (the visible-filament
                     // list and "Show profiles for other printers" keep it open).
                     let menu_id = id.with("menu");
+                    // The screenshot tool's `--filament-menu N`.
+                    if ui.data(|d| d.get_temp::<usize>(egui::Id::unique(super::colour::OPEN_MENU)))
+                        == Some(tool)
+                    {
+                        ui.data_mut(|d| {
+                            d.remove_temp::<usize>(egui::Id::unique(super::colour::OPEN_MENU))
+                        });
+                        egui::Popup::open_id(ui.ctx(), menu_id);
+                    }
                     // The screenshot tool's `--visible-filaments`: T1's list, open.
                     if tool == 0
                         && let Some(search) = ui.data_mut(|d| {
@@ -965,6 +982,30 @@ impl App {
                                 );
                                 choose_acts.extend(acts.into_iter().map(|a| (tool, a)));
                                 return;
+                            }
+                            // My filaments first (of this filament's material), then
+                            // the profiles.
+                            if mine_total > 0 {
+                                let focus_id = id.with("mine-focus");
+                                let focus = ui
+                                    .data_mut(|d| d.remove_temp::<bool>(focus_id))
+                                    .unwrap_or(false);
+                                if let Some(m) = super::my_filaments::menu_section(
+                                    ui,
+                                    id,
+                                    &mine_rows,
+                                    shorts[tool].2.as_deref(),
+                                    focus,
+                                ) {
+                                    library_choice = Some((tool, super::colour::Choice::Mine(m)));
+                                    ui.close();
+                                    return;
+                                }
+                                ui.label(
+                                    egui::RichText::new(widgets::spaced_upper("Profiles"))
+                                        .font(theme::sans(10.5))
+                                        .color(p.muted),
+                                );
                             }
                             let shown: Vec<String> = profiles
                                 .materials
@@ -1092,6 +1133,11 @@ impl App {
             Some((tool, super::colour::Choice::Mine(id))) => self.use_my_filament(tool, &id),
             Some((tool, super::colour::Choice::SaveMine)) => self.save_as_my_filament(tool),
             Some((_, super::colour::Choice::Manage)) => self.open_my_filaments(),
+            Some((tool, super::colour::Choice::More)) => {
+                let id = ui.make_persistent_id(("filament-combo", tool));
+                ui.data_mut(|d| d.insert_temp(id.with("mine-focus"), true));
+                egui::Popup::open_id(ui.ctx(), id.with("menu"));
+            }
             _ => {}
         }
         if let Some((tool, name)) = change

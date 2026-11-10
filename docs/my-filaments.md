@@ -13,12 +13,24 @@ filament, saving one), the colour popup in `crates/mica-gui/src/panels/colour.rs
 - **File › My filaments…**: the window. The list on the left (search, a row per filament: its
   colours, brand and name, material and profile); on the right the selected filament's details,
   each change saved at once, or **+ Add filament**.
-- **The Filament card's colour square**: the popup lists My filaments above the colours (named on
-  hover). A click sets the project filament's profile (when the entry names one this printer
-  has; otherwise only the colour, and the status line says so) and colour. The entry the
-  filament already is gets a ring; when it is none of them, **Save as my filament** keeps its
-  profile, material, vendor and colour as a new entry and opens it for naming. **Manage…** opens
-  the window.
+- **The filament's profile list** (the arrow next to its profile): a My filaments section above
+  the profiles, with a search and a row per filament (colours, name; muted when its profile is
+  not for this printer, then only its colour is set). It lists only the filaments of the
+  material of the filament's current profile ("Search my PETG filaments"); **All materials**
+  shows the rest, for switching to another material. Recently used ones come first. A click sets
+  the filament's profile and colour.
+- **The colour square**: a short row of at most 8 of the same material's filaments ("My PETG
+  filaments"): the ones whose colour the linked printer reports as loaded, then the most
+  recently used, then library order. **All N…** opens the profile list on its My filaments
+  search. The entry the filament already is gets a ring; when it is none of them, **Save as my
+  filament** keeps its profile, material, vendor and colour as a new entry and opens it for
+  naming. **Manage…** opens the window.
+
+Materials match by family (`filament_library::material_family`): variants are their base
+material ("PLA+", "PLA Silk", "Silk PLA", "PLA-HS", "PLA Matte" are PLA; "PETG HF" is PETG;
+"TPU-95A" is TPU; "PA12" and "Nylon" are PA), while filled ones are their own family ("PETG-CF",
+"PETG Carbon Fiber" and "PETG CF" are PETG CF, not PETG: they need a hardened nozzle and other
+settings). Picking a filament records when (`used`), for the ordering.
 
 ## Adding
 
@@ -28,9 +40,9 @@ manufacturer, name, material, colours (several for multi-colour ones), finish, p
 translucency and density. Every word must match the manufacturer, name, material, finish or
 pattern; names starting with a word come first, then manufacturers that do. A click adds the
 filament with a profile suggested from the ones this printer has
-(`filament_library::suggest_profile`): one naming the brand and the material, else a generic one
-of the material, else any of it; the material must be a whole word of the profile's name ("PLA"
-is not "PLA-CF"), the shortest name wins. **Type one in** adds a blank entry.
+(`filament_library::suggest_profile`): of the same material family, one naming the brand, else a
+generic one, else any; within those the one naming most of the material's words ("PLA Silk"
+takes "Generic PLA Silk" over "Generic PLA"), then the shortest name. **Type one in** adds a blank entry.
 
 SpoolmanDB has a field for TD but no entry fills it; TD is typed in (from a TD meter or
 HueForge's list). Colour mixing (Dual wall, phase 2) will use it.
@@ -72,8 +84,9 @@ F="--my-filament 'prusament galaxy black pla' --my-filament 'polymaker panchroma
 eval $B --screenshot out/work/mf-list.png $P $F --my-filaments 1
 eval $B --screenshot out/work/mf-add.png $P $F --my-filaments add:galaxy
 eval $B --screenshot out/work/mf-popup.png tests/models/3DBenchy.stl $P $F --colour-popup 1
+eval $B --screenshot out/work/mf-menu.png tests/models/3DBenchy.stl $P --filament "'2=Generic PETG'" $F --filament-menu 2
 ```
 
 `--my-filament QUERY` adds the catalogue's best match (in memory, repeatable);
 `--my-filaments list|add[:QUERY]|N` opens the window; `--colour-popup N` opens filament N's
-colour popup.
+colour popup, `--filament-menu N` its profile list.

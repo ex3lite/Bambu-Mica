@@ -101,3 +101,44 @@ fn save_as_my_filament_keeps_the_profile_material_and_colour() {
         Some(f.id.as_str())
     );
 }
+
+#[test]
+fn the_short_lists_hold_the_filaments_of_the_profiles_material() {
+    let ctx = egui::Context::default();
+    let Some(mut app) = u1(&ctx) else { return };
+    let petg = app
+        .profiles
+        .materials
+        .iter()
+        .find(|m| m.starts_with("Generic PETG"))
+        .cloned()
+        .expect("a PETG profile");
+    app.switch_filament(1, petg);
+    for k in 0..10 {
+        app.my_filaments.add(MyFilament {
+            brand: format!("PETG maker {k}"),
+            material: "PETG".into(),
+            colours: vec![format!("#1010{:02X}", k * 10)],
+            ..Default::default()
+        });
+    }
+    let pla = app.my_filaments.add(MyFilament {
+        brand: "PLA maker".into(),
+        material: "PLA+".into(),
+        colours: vec!["#FF0000".into()],
+        ..Default::default()
+    });
+    // T2 (PETG): eight of the ten PETG filaments, two more; T1 (PLA): the PLA+ one.
+    let (short, more, material) = app.my_filaments_short(1);
+    assert_eq!(material.as_deref(), Some("PETG"));
+    assert_eq!((short.len(), more), (crate::panels::my_filaments::SHORT, 2));
+    assert!(short.iter().all(|m| m.id != pla));
+    let (short, more, _) = app.my_filaments_short(0);
+    assert_eq!((short.len(), more), (1, 0));
+    assert_eq!(short[0].id, pla);
+    // The last one used comes first.
+    let last = app.my_filaments.list[9].id.clone();
+    app.use_my_filament(1, &last);
+    assert_eq!(app.my_filaments_short(1).0[0].id, last);
+    assert_eq!(app.my_filament_rows()[0].id, last);
+}

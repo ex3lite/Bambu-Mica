@@ -78,7 +78,8 @@
 //! SEARCH` opens T1's filament picker on its visible-filament list (`""`: no search).
 //! `--my-filament QUERY` adds the catalogue's best match to My filaments (repeatable, in
 //! memory); `--my-filaments list|add[:QUERY]|N` opens the My filaments window;
-//! `--colour-popup N` opens filament N's colour popup in the Filament card.
+//! `--colour-popup N` opens filament N's colour popup in the Filament card, `--filament-menu N`
+//! its profile list.
 //! `--preferences` opens the Settings window (`--preferences-tab general|slicing|profiles|files|features`
 //! on that tab); `--toolbar` sets Settings › General › Toolbar size; `--auto-slice` turns
 //! automatic slicing on
@@ -335,6 +336,8 @@ struct Args {
     my_filaments: Option<String>,
     /// `--colour-popup N`: filament N's (from 1) colour popup in the Filament card, open.
     colour_popup: Option<usize>,
+    /// `--filament-menu N`: filament N's (from 1) profile list, open.
+    filament_menu: Option<usize>,
     /// The texture gallery window.
     texture_gallery: bool,
     /// The Keyboard shortcuts window, with this text in its search field.
@@ -834,6 +837,16 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--other-printers" => a.other_printers = true,
             "--my-filament" => a.my_filament.push(value(&mut iter, "--my-filament")?),
             "--my-filaments" => a.my_filaments = Some(value(&mut iter, "--my-filaments")?),
+            "--filament-menu" => {
+                a.filament_menu = Some(
+                    value(&mut iter, "--filament-menu")?
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("--filament-menu needs a filament number from 1")?
+                        - 1,
+                )
+            }
             "--colour-popup" => {
                 a.colour_popup = Some(
                     value(&mut iter, "--colour-popup")?
@@ -1123,6 +1136,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
         app.profiles.refresh();
         app.settings_changed();
     }
+    // The printer first: choosing one resets the filaments `--filament` sets.
+    if let Some(name) = &a.printer {
+        let all = app.profiles.all_printers();
+        let (vi, _, found) = all
+            .iter()
+            .find(|(_, _, n)| n == name)
+            .ok_or_else(|| format!("No printer preset named {name}"))?
+            .clone();
+        app.profiles.select_printer(vi, &found);
+        app.settings_changed();
+    }
     for (t, name) in &a.filaments {
         let m = app
             .profiles
@@ -1136,16 +1160,6 @@ pub fn run(args: &[String]) -> Result<(), String> {
             *f = m;
         }
         app.profiles.refresh();
-        app.settings_changed();
-    }
-    if let Some(name) = &a.printer {
-        let all = app.profiles.all_printers();
-        let (vi, _, found) = all
-            .iter()
-            .find(|(_, _, n)| n == name)
-            .ok_or_else(|| format!("No printer preset named {name}"))?
-            .clone();
-        app.profiles.select_printer(vi, &found);
         app.settings_changed();
     }
     if let Some(home) = &a.import_home {
@@ -1222,6 +1236,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 ui.selected = app.my_filaments.list.get(k - 1).map(|f| f.id.clone());
             }
         }
+    }
+    if let Some(n) = a.filament_menu {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(crate::panels::colour::OPEN_MENU), n));
     }
     if let Some(n) = a.colour_popup {
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique(crate::panels::colour::OPEN_POPUP), n));

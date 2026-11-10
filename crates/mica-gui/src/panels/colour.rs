@@ -191,6 +191,8 @@ fn paint_swatch(ui: &egui::Ui, rect: Rect, colour: impl Into<SwatchColour>, hot:
 /// The screenshot tool's `--colour-popup N`: egui temp data (a `usize`, the filament from 0)
 /// under this id opens that filament's colour popup in the Filament card.
 pub(crate) const OPEN_POPUP: &str = "mica-open-colour-popup";
+/// The screenshot tool's `--filament-menu N`: the same for filament N's profile list.
+pub(crate) const OPEN_MENU: &str = "mica-open-filament-menu";
 
 /// A filament of "My filaments" as the popup shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -201,13 +203,20 @@ pub struct Mine {
     pub rgba: [u8; 4],
 }
 
-/// What the popup's filament part offers: the user's filaments, whether the current one is
-/// among them (else "Save as my filament" is offered).
+/// What the popup's filament part offers: a short list of the user's filaments (of the
+/// filament's material), whether the current one is among them (else "Save as my filament" is
+/// offered) and how many more there are.
 #[derive(Clone, Copy, Debug)]
 pub struct Library<'a> {
     pub mine: &'a [Mine],
     /// The id of the entry the current filament is (accent ring), if any.
     pub current: Option<&'a str>,
+    /// The filament's material ("PETG"): the list holds only that material.
+    pub material: Option<&'a str>,
+    /// Filaments of that material not in the short list ("All 23…" opens the full list).
+    pub more: usize,
+    /// How many filaments the library holds in all.
+    pub total: usize,
 }
 
 /// What was chosen in the popup.
@@ -219,6 +228,8 @@ pub enum Choice {
     Mine(String),
     /// "Manage…": the My filaments window.
     Manage,
+    /// "All N…": the filament's profile list, on its My filaments section.
+    More,
     /// "Save as my filament": the current filament (profile and colour) into the library.
     SaveMine,
 }
@@ -265,8 +276,12 @@ fn my_filaments(ui: &mut egui::Ui, title: &str, lib: Library<'_>) -> Option<Choi
     ui.spacing_mut().item_spacing.y = 6.;
     ui.label(egui::RichText::new(title).font(theme::semibold(13.)));
     ui.horizontal(|ui| {
+        let heading = match lib.material {
+            Some(m) => format!("My {m} filaments"),
+            None => "My filaments".into(),
+        };
         ui.label(
-            egui::RichText::new("My filaments")
+            egui::RichText::new(heading)
                 .font(theme::sans(12.))
                 .color(p.muted),
         );
@@ -280,12 +295,15 @@ fn my_filaments(ui: &mut egui::Ui, title: &str, lib: Library<'_>) -> Option<Choi
         });
     });
     if lib.mine.is_empty() {
+        let text = match lib.material {
+            Some(m) if lib.total > 0 => format!("None of your filaments is {m}."),
+            _ => "Keep the filaments you own here: one click sets a filament's profile and color."
+                .into(),
+        };
         ui.label(
-            egui::RichText::new(
-                "Keep the filaments you own here: one click sets a filament's profile and color.",
-            )
-            .font(theme::sans(12.))
-            .color(p.muted),
+            egui::RichText::new(text)
+                .font(theme::sans(12.))
+                .color(p.muted),
         );
     }
     for row in lib.mine.chunks(COLUMNS) {
@@ -311,12 +329,24 @@ fn my_filaments(ui: &mut egui::Ui, title: &str, lib: Library<'_>) -> Option<Choi
             }
         });
     }
-    if lib.current.is_none()
-        && widgets::link(ui, "Save as my filament")
-            .on_hover_text("Keep this filament's profile and color in My filaments")
-            .clicked()
-    {
-        out = Some(Choice::SaveMine);
+    if lib.more > 0 || lib.current.is_none() {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 12.;
+            if lib.more > 0
+                && widgets::link(ui, &format!("All {}…", lib.mine.len() + lib.more))
+                    .on_hover_text("Search them in the filament's profile list")
+                    .clicked()
+            {
+                out = Some(Choice::More);
+            }
+            if lib.current.is_none()
+                && widgets::link(ui, "Save as my filament")
+                    .on_hover_text("Keep this filament's profile and color in My filaments")
+                    .clicked()
+            {
+                out = Some(Choice::SaveMine);
+            }
+        });
     }
     out
 }

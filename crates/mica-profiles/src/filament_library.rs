@@ -55,6 +55,10 @@ pub struct MyFilament {
     pub catalog_id: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     pub notes: String,
+    /// When it was last picked for a project filament (seconds since 1970): the short lists
+    /// put recent ones first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub used: Option<u64>,
 }
 
 impl MyFilament {
@@ -176,6 +180,40 @@ impl Library {
             .or_else(|| self.list.iter().find(same))
     }
 
+    /// At most `n` entries for a short list: those whose colour is one of `loaded` (what the
+    /// printer has loaded, in that order), then the most recently used, then the rest in
+    /// library order.
+    pub fn short_list(&self, loaded: &[[u8; 3]], n: usize) -> Vec<&MyFilament> {
+        let rgb = |f: &MyFilament| {
+            let [r, g, b, _] = f.rgba();
+            [r, g, b]
+        };
+        let mut order: Vec<(usize, std::cmp::Reverse<u64>, usize, &MyFilament)> = self
+            .list
+            .iter()
+            .enumerate()
+            .map(|(i, f)| {
+                let at = loaded
+                    .iter()
+                    .position(|c| *c == rgb(f))
+                    .unwrap_or(usize::MAX);
+                (at, std::cmp::Reverse(f.used.unwrap_or(0)), i, f)
+            })
+            .collect();
+        order.sort_by_key(|(at, used, i, _)| (*at, *used, *i));
+        order.into_iter().take(n).map(|(.., f)| f).collect()
+    }
+
+    /// Marks entry `id` as used now.
+    pub fn touch(&mut self, id: &str) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        if let Some(f) = self.list.iter_mut().find(|f| f.id == id) {
+            f.used = Some(now);
+        }
+    }
+
     /// Entries matching every word of `query` (brand, name, material, notes), in library
     /// order; all of them for an empty query.
     pub fn search(&self, query: &str) -> Vec<&MyFilament> {
@@ -219,6 +257,69 @@ impl Library {
 
 fn words(query: &str) -> Vec<String> {
     query.split_whitespace().map(str::to_lowercase).collect()
+}
+
+/// Base materials a family is named after (`Silk PLA` is PLA; `PA12` is PA).
+const BASES: [&str; 22] = [
+    "PLA", "PETG", "PET", "PCTG", "CPE", "ABS", "ASA", "HIPS", "TPU", "TPE", "PC", "PA", "PP",
+    "PE", "PVA", "PVB", "BVOH", "PEEK", "PEKK", "PEI", "PPS", "PPA",
+];
+/// Words that make a filled material its own family (PETG-CF is not PETG: it needs a hardened
+/// nozzle and other settings).
+const FILLERS: [&str; 9] = [
+    "CF", "GF", "CARBON", "GLASS", "FIBER", "FIBRE", "FIBERS", "AF", "KEVLAR",
+];
+
+/// A material's family, for matching a filament to a profile's material: the base material
+/// for variants of it ("PLA+", "PLA Silk", "Silk PLA", "PLA-HS", "PLA Matte" are PLA;
+/// "TPU-95A" is TPU; "PA12" is PA), and the material itself, normalised, when it is filled
+/// ("PETG-CF" and "PETG CF" are "PETG CF") or not a known base. Upper case.
+pub fn material_family(material: &str) -> String {
+    let tokens: Vec<String> = material
+        .to_uppercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
+    let base = |t: &str| {
+        let t = if t == "NYLON" { "PA" } else { t };
+        // PA6, PA12, PETG2: a base with a number.
+        let stem = t.trim_end_matches(|c: char| c.is_ascii_digit());
+        BASES
+            .iter()
+            .find(|b| **b == t || (**b == stem && stem.len() >= 2))
+            .copied()
+    };
+    let found = tokens.iter().find_map(|t| base(t));
+    let filled = tokens.iter().any(|t| FILLERS.contains(&t.as_str()));
+    match found {
+        Some(b) if !filled => b.to_string(),
+        Some(b) => {
+            // Carbon fibre is CF, glass GF, aramid AF; "fiber" alone is carbon.
+            let mut fill: Vec<&str> = tokens
+                .iter()
+                .filter_map(|t| match t.as_str() {
+                    "CF" | "CARBON" => Some("CF"),
+                    "GF" | "GLASS" => Some("GF"),
+                    "AF" | "KEVLAR" => Some("AF"),
+                    _ => None,
+                })
+                .collect();
+            if fill.is_empty() {
+                fill.push("CF");
+            }
+            fill.sort_unstable();
+            fill.dedup();
+            format!("{b} {}", fill.join(" "))
+        }
+        None => tokens.join(" "),
+    }
+}
+
+/// Whether filaments of `a` print with profiles for `b` ([`material_family`]).
+pub fn same_material(a: &str, b: &str) -> bool {
+    let (a, b) = (material_family(a), material_family(b));
+    !a.is_empty() && a == b
 }
 
 /// A filament of the SpoolmanDB snapshot (its field names).
@@ -373,43 +474,49 @@ pub fn search_catalog(query: &str, limit: usize) -> Vec<&'static CatalogFilament
 }
 
 /// The filament profile to suggest for `brand`'s `material` among `presets` (the names the
-/// picker offers): one naming both the brand and the material, else a generic one of the
-/// material ("Generic PETG"), else any of the material. The material must be a whole word of
-/// the name ("PLA" is not "PLA-CF" nor "PLA+"), ignoring case and a trailing `@…` (Orca's
-/// "@System", "@U1"). The shortest name wins a tie (the plain product, not a variant).
+/// picker offers): of the same [`material_family`] (a trailing `@…`, Orca's "@System", ignored),
+/// one naming the brand, else a generic one, else any; within each, the one naming most of the
+/// material's own words ("PLA Silk" takes "Generic PLA Silk" over "Generic PLA"), then the
+/// shortest name (the plain product, not a variant).
 pub fn suggest_profile<'a>(brand: &str, material: &str, presets: &[&'a str]) -> Option<&'a str> {
-    let material = material.trim().to_lowercase();
-    if material.is_empty() {
+    let family = material_family(material);
+    if family.is_empty() {
         return None;
     }
-    let brand_words = words(brand);
-    let tokens = |name: &str| -> Vec<String> {
-        let base = name.split('@').next().unwrap_or(name);
-        base.split(|c: char| c.is_whitespace() || c == '(' || c == ')' || c == ',')
+    let lower = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric())
             .filter(|t| !t.is_empty())
             .map(str::to_lowercase)
             .collect()
     };
-    let of_material: Vec<(&str, Vec<String>)> = presets
+    let wanted = lower(material);
+    let brand_words = lower(brand);
+    let candidates: Vec<(&str, Vec<String>)> = presets
         .iter()
-        .map(|p| (*p, tokens(p)))
-        .filter(|(_, t)| t.contains(&material))
+        .map(|p| (*p, p.split('@').next().unwrap_or(p)))
+        .filter(|(_, base)| material_family(base) == family)
+        .map(|(p, base)| (p, lower(base)))
         .collect();
-    let shortest = |list: Vec<&'a str>| list.into_iter().min_by_key(|n| (n.len(), *n));
-    let branded: Vec<&str> = of_material
+    let best = |list: Vec<&(&'a str, Vec<String>)>| {
+        list.into_iter()
+            .min_by_key(|(n, t)| {
+                let missing = wanted.iter().filter(|w| !t.contains(w)).count();
+                (missing, n.len(), *n)
+            })
+            .map(|(n, _)| *n)
+    };
+    let branded: Vec<_> = candidates
         .iter()
         .filter(|(_, t)| !brand_words.is_empty() && brand_words.iter().all(|b| t.contains(b)))
-        .map(|(n, _)| *n)
         .collect();
-    if let Some(n) = shortest(branded) {
+    if let Some(n) = best(branded) {
         return Some(n);
     }
-    let generic: Vec<&str> = of_material
+    let generic: Vec<_> = candidates
         .iter()
         .filter(|(_, t)| t.iter().any(|w| w == "generic"))
-        .map(|(n, _)| *n)
         .collect();
-    shortest(generic).or_else(|| shortest(of_material.iter().map(|(n, _)| *n).collect()))
+    best(generic).or_else(|| best(candidates.iter().collect()))
 }
 
 #[cfg(test)]
@@ -486,6 +593,88 @@ mod tests {
         );
         assert_eq!(suggest_profile("Sunlu", "PEEK", &presets), None);
         assert_eq!(suggest_profile("Sunlu", "", &presets), None);
+        // Variants take the family's profile, or one naming the variant.
+        assert_eq!(
+            suggest_profile("Sunlu", "PLA+", &presets),
+            Some("Generic PLA")
+        );
+        let more = [presets.as_slice(), &["Generic PLA Silk", "Generic PETG-CF"]].concat();
+        assert_eq!(
+            suggest_profile("Sunlu", "PLA Silk", &more),
+            Some("Generic PLA Silk")
+        );
+        assert_eq!(
+            suggest_profile("Sunlu", "PLA Matte", &more),
+            Some("Generic PLA")
+        );
+        assert_eq!(
+            suggest_profile("Sunlu", "PETG Carbon Fiber", &more),
+            Some("Generic PETG-CF")
+        );
+    }
+
+    #[test]
+    fn variants_share_a_family_and_filled_ones_do_not() {
+        for (a, b) in [
+            ("PLA+", "PLA"),
+            ("PLA Silk", "pla"),
+            ("Silk PLA", "PLA"),
+            ("PLA-HS", "PLA"),
+            ("PLA Matte", "PLA"),
+            ("PLA Plus", "PLA"),
+            ("PETG HF", "PETG"),
+            ("PETG+", "PETG"),
+            ("TPU-95A", "TPU"),
+            ("TPU 95A", "TPU"),
+            ("ABS+", "ABS"),
+            ("PA12", "PA"),
+            ("Nylon", "PA"),
+            ("PETG-CF", "PETG CF"),
+            ("PLA CF", "PLA-CF"),
+            ("GREENTEC", "greentec"),
+        ] {
+            assert!(same_material(a, b), "{a} ~ {b}");
+        }
+        for (a, b) in [
+            ("PETG-CF", "PETG"),
+            ("PLA-CF", "PLA"),
+            ("PA-GF", "PA"),
+            ("PET", "PETG"),
+            ("PCTG", "PETG"),
+            ("PLA", "ABS"),
+            ("", ""),
+        ] {
+            assert!(!same_material(a, b), "{a} !~ {b}");
+        }
+        assert_eq!(material_family("PETG-CF"), "PETG CF");
+        assert!(same_material("PETG Carbon Fiber", "PETG-CF"));
+        assert!(same_material("PA Glass Fiber", "PA-GF"));
+        assert_eq!(material_family("PLA Silk"), "PLA");
+    }
+
+    #[test]
+    fn the_short_list_puts_loaded_then_recent_first() {
+        let mut lib = Library::default();
+        let mk = |c: &str, used| MyFilament {
+            colours: vec![c.into()],
+            used,
+            ..Default::default()
+        };
+        let a = lib.add(mk("#111111", None));
+        let b = lib.add(mk("#222222", Some(5)));
+        let c = lib.add(mk("#333333", Some(9)));
+        let d = lib.add(mk("#444444", None));
+        let ids = |v: Vec<&MyFilament>| v.into_iter().map(|f| f.id.clone()).collect::<Vec<_>>();
+        assert_eq!(
+            ids(lib.short_list(&[], 10)),
+            [c.clone(), b.clone(), a.clone(), d.clone()]
+        );
+        assert_eq!(
+            ids(lib.short_list(&[[0x44; 3], [0x11; 3]], 3)),
+            [d.clone(), a.clone(), c.clone()]
+        );
+        lib.touch(&d);
+        assert_eq!(ids(lib.short_list(&[], 1)), [d]);
     }
 
     #[test]

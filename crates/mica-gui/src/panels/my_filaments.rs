@@ -40,6 +40,171 @@ pub struct State {
     pub catalog: String,
 }
 
+/// Filaments the colour popup lists at most (one row).
+pub const SHORT: usize = 8;
+
+/// Whether a filament of material `a` belongs with a profile of material `b`: the same
+/// family (`filament_library::material_family`: PLA+ and Silk PLA are PLA, PETG-CF is not
+/// PETG).
+pub fn same_material(a: &str, b: &str) -> bool {
+    lib::same_material(a, b)
+}
+
+/// A filament in the profile list's My filaments section.
+#[derive(Clone, Debug)]
+pub struct MenuRow {
+    pub id: String,
+    pub title: String,
+    pub material: String,
+    pub profile: Option<String>,
+    pub colours: Vec<[u8; 4]>,
+    /// Its profile is not for this printer (only its colour would be set).
+    pub other: bool,
+}
+
+/// The profile list's My filaments section: a header with the material filter (on by default
+/// when the filament has a material: "PETG ✕"), a search, and a row per matching filament
+/// (scrolls past a few). Returns the clicked filament's id. `id` keeps the search and the
+/// filter between frames; `focus` puts the cursor in the search.
+pub fn menu_section(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    rows: &[MenuRow],
+    material: Option<&str>,
+    focus: bool,
+) -> Option<String> {
+    let p = theme::of(ui);
+    let search_id = id.with("mine-search");
+    let all_id = id.with("mine-all");
+    let mut search = ui
+        .data(|d| d.get_temp::<String>(search_id))
+        .unwrap_or_default();
+    let mut all = ui.data(|d| d.get_temp::<bool>(all_id)).unwrap_or(false) || material.is_none();
+    let words: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
+    let of_material = |r: &MenuRow| all || material.is_none_or(|m| same_material(&r.material, m));
+    let shown: Vec<&MenuRow> = rows
+        .iter()
+        .filter(|r| of_material(r))
+        .filter(|r| {
+            let hay = format!("{} {}", r.title, r.profile.as_deref().unwrap_or("")).to_lowercase();
+            words.iter().all(|w| hay.contains(w.as_str()))
+        })
+        .collect();
+    let mut pick = None;
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(widgets::spaced_upper("My filaments"))
+                .font(theme::sans(10.5))
+                .color(p.muted),
+        );
+        if let Some(m) = material {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let text = if all {
+                    format!("Only {m}")
+                } else {
+                    "All materials".to_string()
+                };
+                let tip = if all {
+                    format!("Show only {m} filaments, the material of this filament's profile")
+                } else {
+                    format!("Showing {m} filaments, the material of this filament's profile")
+                };
+                if widgets::link(ui, &text).on_hover_text(tip).clicked() {
+                    all = !all;
+                    ui.data_mut(|d| d.insert_temp(all_id, all));
+                }
+            });
+        }
+    });
+    let hint = match (material, all) {
+        (Some(m), false) => format!("Search my {m} filaments"),
+        _ => "Search my filaments".to_string(),
+    };
+    let annotation = if words.is_empty() {
+        String::new()
+    } else {
+        shown.len().to_string()
+    };
+    widgets::search_field(ui, search_id, &mut search, &hint, &annotation);
+    if focus {
+        ui.memory_mut(|m| m.request_focus(search_id.with("search")));
+    }
+    ui.data_mut(|d| d.insert_temp(search_id, search));
+    egui::ScrollArea::vertical()
+        .id_salt(id.with("mine-scroll"))
+        .max_height(5.5 * 30.)
+        .show(ui, |ui| {
+            for r in &shown {
+                let (rect, resp) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 30.), Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(rect, 6., p.hover);
+                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+                }
+                let sw = Rect::from_center_size(
+                    Pos2::new(rect.left() + 6. + 8., rect.center().y),
+                    Vec2::splat(16.),
+                );
+                paint_colours(ui, sw, &r.colours);
+                let colour = if r.other { p.muted } else { p.text };
+                let right = if all { r.material.as_str() } else { "" };
+                let right_w = if right.is_empty() {
+                    0.
+                } else {
+                    let g = ui
+                        .painter()
+                        .layout_no_wrap(right.into(), theme::sans(12.), p.muted);
+                    let w = g.size().x;
+                    ui.painter().galley(
+                        Pos2::new(rect.right() - 8. - w, rect.center().y - g.size().y / 2.),
+                        g,
+                        p.muted,
+                    );
+                    w + 12.
+                };
+                let x = sw.right() + 10.;
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    if r.title.is_empty() {
+                        "Unnamed filament".into()
+                    } else {
+                        r.title.clone()
+                    },
+                    theme::sans(13.),
+                    colour,
+                );
+                job.wrap =
+                    egui::text::TextWrapping::truncate_at_width(rect.right() - 8. - right_w - x);
+                let g = ui.painter().layout_job(job);
+                ui.painter()
+                    .galley(Pos2::new(x, rect.center().y - g.size().y / 2.), g, colour);
+                let tip = match (&r.profile, r.other) {
+                    (Some(pr), false) => format!("Profile {pr} and its color"),
+                    (Some(pr), true) => {
+                        format!("Its profile {pr} is not for this printer: only its color is set")
+                    }
+                    (None, _) => "Its color (it names no profile)".into(),
+                };
+                if resp.on_hover_text(tip).clicked() {
+                    pick = Some(r.id.clone());
+                }
+            }
+            if shown.is_empty() {
+                let text = match (material, all, words.is_empty()) {
+                    (_, _, false) => "No filament matches".to_string(),
+                    (Some(m), false, true) => format!("None of your filaments is {m}"),
+                    _ => "None yet: File › My filaments… adds them".into(),
+                };
+                ui.label(
+                    egui::RichText::new(text)
+                        .font(theme::sans(12.))
+                        .color(p.muted),
+                );
+            }
+        });
+    ui.add_space(4.);
+    pick
+}
+
 /// A change asked for this frame.
 enum Act {
     Select(String),
@@ -488,15 +653,64 @@ impl App {
         lib::suggest_profile(brand, material, &names).map(str::to_string)
     }
 
-    /// The popup's view of My filaments for project filament `tool`.
-    pub(crate) fn my_filaments_for_popup(&self) -> Vec<colour::Mine> {
-        self.my_filaments
-            .list
-            .iter()
+    /// The colour popup's short list for project filament `tool`: at most [`SHORT`] of the
+    /// filaments of its material (loaded on the printer first, then the recently used), how
+    /// many more of that material there are, and the material.
+    pub(crate) fn my_filaments_short(
+        &self,
+        tool: usize,
+    ) -> (Vec<colour::Mine>, usize, Option<String>) {
+        let material = self.project_material(tool).filter(|m| !m.is_empty());
+        let loaded: Vec<[u8; 3]> = self
+            .linked_loaded()
+            .map(|(_, l)| {
+                l.iter()
+                    .filter_map(|f| mica_core::color::parse_hex_rgba(f.colour.as_deref()?))
+                    .map(|[r, g, b, _]| [r, g, b])
+                    .collect()
+            })
+            .unwrap_or_default();
+        let of = |f: &MyFilament| {
+            material
+                .as_deref()
+                .is_none_or(|m| same_material(&f.material, m))
+        };
+        let all = self.my_filaments.list.iter().filter(|f| of(f)).count();
+        let short: Vec<colour::Mine> = self
+            .my_filaments
+            .short_list(&loaded, usize::MAX)
+            .into_iter()
+            .filter(|f| of(f))
+            .take(SHORT)
             .map(|f| colour::Mine {
                 id: f.id.clone(),
                 title: f.title(),
                 rgba: f.rgba(),
+            })
+            .collect();
+        let more = all - short.len();
+        (short, more, material)
+    }
+
+    /// Every filament as the profile list's My filaments section shows it, recently used
+    /// first.
+    pub(crate) fn my_filament_rows(&self) -> Vec<MenuRow> {
+        let compatible = |p: &str| {
+            self.profiles.materials.iter().any(|m| m == p)
+                && !self
+                    .profiles
+                    .is_incompatible(super::profiles::PresetKind::Filament, p)
+        };
+        self.my_filaments
+            .short_list(&[], usize::MAX)
+            .into_iter()
+            .map(|f| MenuRow {
+                id: f.id.clone(),
+                title: f.title(),
+                material: f.material.clone(),
+                profile: f.profile.clone(),
+                colours: f.all_rgba(),
+                other: f.profile.as_deref().is_some_and(|p| !compatible(p)),
             })
             .collect()
     }
@@ -518,6 +732,8 @@ impl App {
         let Some(f) = self.my_filaments.get(id).cloned() else {
             return;
         };
+        self.my_filaments.touch(id);
+        self.save_my_filaments();
         if let Some(profile) = &f.profile
             && self.profiles.materials.contains(profile)
             && self.profiles.filaments.get(tool) != Some(profile)

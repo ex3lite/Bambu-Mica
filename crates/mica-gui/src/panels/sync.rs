@@ -24,7 +24,7 @@ impl App {
     }
 
     /// Material the project uses on `tool` (`filament_type` of its preset or overlay).
-    fn project_material(&self, tool: usize) -> Option<String> {
+    pub(crate) fn project_material(&self, tool: usize) -> Option<String> {
         self.effective_config()
             .and_then(|c| c.string_at("filament_type", tool))
             .map(|s| s.trim().to_string())
