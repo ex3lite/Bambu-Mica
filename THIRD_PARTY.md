@@ -292,6 +292,15 @@ projects.
 | `crates/mica-core/assets/textures/wicker_2.png` | "Wicker 2" from [BumpMesh](https://github.com/CNCKitchen/stlTexturizer) `textures/wicker_02.png` (`a6d6d6e6df`), originally https://ambientcg.com/view?id=Wicker009A | CC0 1.0 | Resized to at most 512 px (8-bit grey PNG) for Mica |
 | `crates/mica-core/assets/textures/yyy.png` | "YYY" from [BumpMesh](https://github.com/CNCKitchen/stlTexturizer) `textures/hero-yyy.png` (`a6d6d6e6df`), based on [Hero Patterns](https://heropatterns.com) by Steve Schoger | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) | Pattern made into a height map by CNC Kitchen; resized to at most 512 px (8-bit grey PNG) for Mica; credited in the app (`mica_core::texture::catalog::credits`) |
 
+## Filament catalogue (shipped in the app)
+
+"My filaments" (`crates/mica-profiles/src/filament_library.rs`) searches an offline copy of
+SpoolmanDB, the filament database of Spoolman.
+
+| File | Source | License | Notes |
+|---|---|---|---|
+| `crates/mica-profiles/assets/spoolmandb/filaments.json.gz` | `filaments.json` of [Donkie/SpoolmanDB](https://github.com/Donkie/SpoolmanDB), published at donkie.github.io/SpoolmanDB, downloaded 2026-11-10 | MIT, Copyright (c) 2024 Donkie | The 1.75 mm filaments only, without the spool fields (weight, spool weight and type) and the duplicates that leaves (6112 of 9534 entries), gzip-compressed; rebuilt by `scripts/update-spoolmandb.py`. Credited in the app under About › Credits. |
+
 ## Imported data
 
 Printer and filament profiles from upstream slicers are AGPL-3.0 data. Mica does not bundle them: they

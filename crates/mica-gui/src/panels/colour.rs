@@ -188,24 +188,140 @@ fn paint_swatch(ui: &egui::Ui, rect: Rect, colour: impl Into<SwatchColour>, hot:
     );
 }
 
-/// The colour popup under `anchor` (opened and closed by clicking it). Returns the pick of
-/// this frame, if any.
+/// The screenshot tool's `--colour-popup N`: egui temp data (a `usize`, the filament from 0)
+/// under this id opens that filament's colour popup in the Filament card.
+pub(crate) const OPEN_POPUP: &str = "mica-open-colour-popup";
+
+/// A filament of "My filaments" as the popup shows it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mine {
+    pub id: String,
+    /// "Prusament PLA Galaxy Black".
+    pub title: String,
+    pub rgba: [u8; 4],
+}
+
+/// What the popup's filament part offers: the user's filaments, whether the current one is
+/// among them (else "Save as my filament" is offered).
+#[derive(Clone, Copy, Debug)]
+pub struct Library<'a> {
+    pub mine: &'a [Mine],
+    /// The id of the entry the current filament is (accent ring), if any.
+    pub current: Option<&'a str>,
+}
+
+/// What was chosen in the popup.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Choice {
+    /// A colour (palette, recent, custom, hex).
+    Colour(Pick),
+    /// One of My filaments (by id): its profile and colour.
+    Mine(String),
+    /// "Manage…": the My filaments window.
+    Manage,
+    /// "Save as my filament": the current filament (profile and colour) into the library.
+    SaveMine,
+}
+
+/// The colour popup under `anchor` (opened and closed by clicking it). Returns the choice of
+/// this frame, if any. `library` adds the My filaments row above the palette.
 pub fn popup(
     anchor: &egui::Response,
     id: Id,
     title: &str,
     current: [u8; 4],
     recent: &[[u8; 3]],
-) -> Option<Pick> {
+    library: Option<Library<'_>>,
+) -> Option<Choice> {
     egui::Popup::menu(anchor)
         .id(id)
         .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .width(COLUMNS as f32 * (CELL + GAP) - GAP)
-        .show(|ui| picker(ui, id, title, current, recent))
+        .show(|ui| {
+            ui.set_width(COLUMNS as f32 * (CELL + GAP) - GAP);
+            if let Some(lib) = library {
+                let out = my_filaments(ui, title, lib);
+                ui.add_space(2.);
+                ui.label(
+                    egui::RichText::new("Colors")
+                        .font(theme::sans(12.))
+                        .color(theme::of(ui).muted),
+                );
+                picker(ui, id, "", current, recent)
+                    .map(Choice::Colour)
+                    .or(out)
+            } else {
+                picker(ui, id, title, current, recent).map(Choice::Colour)
+            }
+        })
         .and_then(|r| r.inner)
 }
 
-/// The popup's content (also usable inline). `current` carries the alpha the hex field shows
+/// The popup's My filaments part: a title with "Manage…", the filaments as swatches (named
+/// on hover) and "Save as my filament" when the current one is not among them.
+fn my_filaments(ui: &mut egui::Ui, title: &str, lib: Library<'_>) -> Option<Choice> {
+    let p = theme::of(ui);
+    let mut out = None;
+    ui.spacing_mut().item_spacing.y = 6.;
+    ui.label(egui::RichText::new(title).font(theme::semibold(13.)));
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new("My filaments")
+                .font(theme::sans(12.))
+                .color(p.muted),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if widgets::link(ui, "Manage…")
+                .on_hover_text("Add, edit and remove the filaments you own")
+                .clicked()
+            {
+                out = Some(Choice::Manage);
+            }
+        });
+    });
+    if lib.mine.is_empty() {
+        ui.label(
+            egui::RichText::new(
+                "Keep the filaments you own here: one click sets a filament's profile and color.",
+            )
+            .font(theme::sans(12.))
+            .color(p.muted),
+        );
+    }
+    for row in lib.mine.chunks(COLUMNS) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for m in row {
+                let (rect, r) = ui.allocate_exact_size(Vec2::splat(CELL), Sense::click());
+                paint_swatch(ui, rect, m.rgba, r.hovered());
+                if lib.current == Some(m.id.as_str()) {
+                    ui.painter().rect_stroke(
+                        rect.expand(2.),
+                        5.,
+                        Stroke::new(1.5, p.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                if r.hovered() {
+                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+                }
+                if r.on_hover_text(m.title.as_str()).clicked() {
+                    out = Some(Choice::Mine(m.id.clone()));
+                }
+            }
+        });
+    }
+    if lib.current.is_none()
+        && widgets::link(ui, "Save as my filament")
+            .on_hover_text("Keep this filament's profile and color in My filaments")
+            .clicked()
+    {
+        out = Some(Choice::SaveMine);
+    }
+    out
+}
+
+/// The popup's content (also usable inline); an empty `title` shows none. `current` carries the alpha the hex field shows
 /// (`#RRGGBBAA` when it is not 255); every other control keeps it.
 pub fn picker(
     ui: &mut egui::Ui,
@@ -221,7 +337,9 @@ pub fn picker(
     let width = COLUMNS as f32 * (CELL + GAP) - GAP;
     ui.set_width(width);
     ui.spacing_mut().item_spacing.y = 6.;
-    ui.label(egui::RichText::new(title).font(theme::semibold(13.)));
+    if !title.is_empty() {
+        ui.label(egui::RichText::new(title).font(theme::semibold(13.)));
+    }
     let grid = |ui: &mut egui::Ui, colours: &mut dyn Iterator<Item = (String, [u8; 3])>| {
         let mut chosen = None;
         let items: Vec<(String, [u8; 3])> = colours.collect();
@@ -500,13 +618,17 @@ pub fn option_control(
     if !enabled {
         return None;
     }
-    let pick = popup(
+    let Choice::Colour(pick) = popup(
         &response,
         popup_id,
         title,
         current.unwrap_or([0x80, 0x80, 0x80, 255]),
         &recent,
-    )?;
+        None,
+    )?
+    else {
+        return None;
+    };
     if pick.commit {
         ui.data_mut(|d| d.insert_temp(committed_id(), pick.colour));
     }

@@ -5,6 +5,7 @@
 //! and storing Mica's own user profiles.
 
 pub mod features;
+pub mod filament_library;
 pub mod import;
 pub mod ini;
 pub mod orca;

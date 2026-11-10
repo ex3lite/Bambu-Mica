@@ -22,6 +22,7 @@ pub mod library;
 pub mod machine;
 pub mod markdown;
 pub mod mesh_tools;
+pub mod my_filaments;
 pub mod objects;
 pub mod paint;
 pub mod plate_scope;

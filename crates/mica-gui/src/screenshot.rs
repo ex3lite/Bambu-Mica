@@ -76,6 +76,9 @@
 //! `--import-review` opens the review window; `--process NAME` selects a print profile and
 //! `--other-printers` lists the presets made for other printers too; `--visible-filaments
 //! SEARCH` opens T1's filament picker on its visible-filament list (`""`: no search).
+//! `--my-filament QUERY` adds the catalogue's best match to My filaments (repeatable, in
+//! memory); `--my-filaments list|add[:QUERY]|N` opens the My filaments window;
+//! `--colour-popup N` opens filament N's colour popup in the Filament card.
 //! `--preferences` opens the Settings window (`--preferences-tab general|slicing|profiles|files|features`
 //! on that tab); `--toolbar` sets Settings › General › Toolbar size; `--auto-slice` turns
 //! automatic slicing on
@@ -324,6 +327,14 @@ struct Args {
     other_printers: bool,
     /// `--visible-filaments SEARCH`: T1's filament picker open on its visible-filament list.
     visible_filaments: Option<String>,
+    /// `--my-filament QUERY`: the catalogue's best match for QUERY added to My filaments (in
+    /// memory). Repeatable.
+    my_filament: Vec<String>,
+    /// `--my-filaments list|add[:QUERY]|N`: the My filaments window on its list (the first
+    /// filament shown), adding (with QUERY searched), or with filament N (from 1) shown.
+    my_filaments: Option<String>,
+    /// `--colour-popup N`: filament N's (from 1) colour popup in the Filament card, open.
+    colour_popup: Option<usize>,
     /// The texture gallery window.
     texture_gallery: bool,
     /// The Keyboard shortcuts window, with this text in its search field.
@@ -821,6 +832,18 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--import-review" => a.import_review = true,
             "--process" => a.process = Some(value(&mut iter, "--process")?),
             "--other-printers" => a.other_printers = true,
+            "--my-filament" => a.my_filament.push(value(&mut iter, "--my-filament")?),
+            "--my-filaments" => a.my_filaments = Some(value(&mut iter, "--my-filaments")?),
+            "--colour-popup" => {
+                a.colour_popup = Some(
+                    value(&mut iter, "--colour-popup")?
+                        .parse::<usize>()
+                        .ok()
+                        .filter(|n| *n > 0)
+                        .ok_or("--colour-popup needs a filament number from 1")?
+                        - 1,
+                )
+            }
             "--visible-filaments" => {
                 a.visible_filaments = Some(value(&mut iter, "--visible-filaments")?)
             }
@@ -1166,6 +1189,42 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if a.other_printers {
         app.show_presets_for_other_printers(true);
+    }
+    for q in &a.my_filament {
+        let Some(c) = mica_profiles::filament_library::search_catalog(q, 1)
+            .first()
+            .copied()
+        else {
+            return Err(format!("--my-filament {q}: not in the catalogue"));
+        };
+        let mut f = c.to_mine();
+        f.profile = app.suggest_filament_profile(&f.brand, &f.material);
+        app.my_filaments.add(f);
+    }
+    if let Some(how) = &a.my_filaments {
+        app.dialogs.my_filaments = true;
+        let ui = &mut app.my_filaments_ui;
+        match how
+            .split_once(':')
+            .map_or((how.as_str(), ""), |(a, b)| (a, b))
+        {
+            ("list", _) => ui.selected = app.my_filaments.list.first().map(|f| f.id.clone()),
+            ("add", q) => {
+                ui.adding = true;
+                ui.catalog = q.to_string();
+            }
+            (n, _) => {
+                let k = n
+                    .parse::<usize>()
+                    .ok()
+                    .filter(|k| *k > 0)
+                    .ok_or("--my-filaments needs list, add[:QUERY] or a number from 1")?;
+                ui.selected = app.my_filaments.list.get(k - 1).map(|f| f.id.clone());
+            }
+        }
+    }
+    if let Some(n) = a.colour_popup {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique(crate::panels::colour::OPEN_POPUP), n));
     }
     if let Some(search) = &a.visible_filaments {
         ctx.data_mut(|d| {

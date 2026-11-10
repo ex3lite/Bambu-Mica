@@ -3501,6 +3501,7 @@ dependencies = [
 name = "mica-profiles"
 version = "0.0.5"
 dependencies = [
+ "flate2",
  "mica-core",
  "mica-gcode",
  "mica-template",

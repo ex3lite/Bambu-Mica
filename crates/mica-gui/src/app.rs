@@ -134,6 +134,8 @@ pub struct Dialogs {
     pub my_printers: bool,
     /// "Add a printer": found on the network, pick a model, set it up.
     pub add_printer: bool,
+    /// "My filaments": the filaments the user owns.
+    pub my_filaments: bool,
     /// "Save project as": name and format, then the file picker.
     pub save_project: Option<crate::save::SaveProject>,
     /// "Save changes to X?" and what waits for the answer.
@@ -322,6 +324,9 @@ pub struct App {
     pub(crate) sub: Option<scene::Sub>,
     /// Saved part recipes (`intents.rs`), kept next to the preferences.
     pub(crate) recipes: crate::intents::Recipes,
+    /// "My filaments" (`filaments.toml` next to the preferences) and its window's state.
+    pub(crate) my_filaments: mica_profiles::filament_library::Library,
+    pub(crate) my_filaments_ui: crate::panels::my_filaments::State,
     /// The current plate's prime tower is selected (instead of objects).
     pub(crate) tower_selected: bool,
     /// Each plate's prime / wipe tower as drawn, when the plate prints one (see `tower.rs`).
@@ -613,6 +618,13 @@ impl App {
                 .map(crate::intents::Recipes::path_for),
         );
         notices.extend(recipes_warning);
+        let (my_filaments, my_filaments_warning) = mica_profiles::filament_library::Library::load(
+            options
+                .prefs_path
+                .as_deref()
+                .map(mica_profiles::filament_library::Library::path_for),
+        );
+        notices.extend(my_filaments_warning);
         // Orca vendors beyond Snapmaker load lazily; the ones remembered printers name load
         // now so their selection restores.
         let index_cache = options
@@ -726,6 +738,8 @@ impl App {
             multi: Default::default(),
             sub: None,
             recipes,
+            my_filaments,
+            my_filaments_ui: Default::default(),
             tower_selected: false,
             towers: vec![],
             tower_cache: Default::default(),

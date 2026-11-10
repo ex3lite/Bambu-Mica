@@ -514,6 +514,16 @@ pub fn entries(brick_layers: bool) -> Vec<Entry> {
         ),
         entry(
             Printers,
+            "SpoolmanDB",
+            "Donkie and contributors",
+            "MIT",
+            "https://github.com/Donkie/SpoolmanDB",
+            "The filament catalogue My filaments searches: about 6000 filaments with their \
+             names, materials and colors, an offline copy shipped with Mica.",
+            None,
+        ),
+        entry(
+            Printers,
             "Prusa printer profiles",
             "Prusa Research",
             "",

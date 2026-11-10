@@ -663,14 +663,16 @@ pub fn text_field(
         value.to_string()
     };
     frame(ui, rect, focused, enabled);
+    // The text centred in the field, whatever its height.
+    let row = ui.fonts_mut(|f| f.row_height(&body_font()));
+    let my = ((rect.height() - row) / 2.).floor().clamp(2., 12.) as i8;
     let response = ui.put(
         rect,
         egui::TextEdit::singleline(&mut text)
             .id(te_id)
             .font(body_font())
-            .frame(egui::Frame::NONE)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(PAD as i8, my)))
             .interactive(enabled)
-            .margin(egui::Margin::symmetric(PAD as i8, 4))
             .desired_width(rect.width()),
     );
     let out = (response.lost_focus() && text != value).then(|| text.clone());

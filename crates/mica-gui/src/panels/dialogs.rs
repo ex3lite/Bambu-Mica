@@ -35,6 +35,9 @@ impl App {
         if self.dialogs.my_printers {
             self.my_printers_window(ctx);
         }
+        if self.dialogs.my_filaments {
+            self.my_filaments_window(ctx);
+        }
         self.add_printer_window(ctx);
         if self.dialogs.save_project.is_some() {
             self.save_project_dialog(ctx);

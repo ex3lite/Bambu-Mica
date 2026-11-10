@@ -625,7 +625,15 @@ impl App {
         // (tool, action) from a printer swatch's popover.
         let mut popover_action: Option<(usize, PopoverAction)> = None;
         let mut colour_pick: Option<(usize, super::colour::Pick)> = None;
+        let mut library_choice: Option<(usize, super::colour::Choice)> = None;
         let recent = self.recent_colours();
+        let mine = self.my_filaments_for_popup();
+        let mine_of: Vec<Option<String>> = colours
+            .iter()
+            .enumerate()
+            .take(tools)
+            .map(|(t, c)| self.my_filament_of(t, *c))
+            .collect();
         let mut mix_draft = self.mixes.draft.clone();
         let mut mix_acts = Vec::new();
         let mut remap: Option<crate::tool_remap::ToolRemap> = None;
@@ -744,6 +752,15 @@ impl App {
                 }
                 let id = ui.make_persistent_id(("filament-combo", tool));
                 let colour_id = id.with("colour");
+                // The screenshot tool's `--colour-popup N`.
+                if ui.data(|d| d.get_temp::<usize>(egui::Id::unique(super::colour::OPEN_POPUP)))
+                    == Some(tool)
+                {
+                    ui.data_mut(|d| {
+                        d.remove_temp::<usize>(egui::Id::unique(super::colour::OPEN_POPUP))
+                    });
+                    egui::Popup::open_id(ui.ctx(), colour_id);
+                }
                 let colour_open = egui::Popup::is_id_open(ui.ctx(), colour_id);
                 let mut square = None;
                 let printer_id = id.with("printer");
@@ -877,10 +894,26 @@ impl App {
                         } else {
                             "Filament color".to_string()
                         };
-                        if let Some(pick) =
-                            super::colour::popup(square, colour_id, &title, *colour, &recent)
-                        {
-                            colour_pick = Some((tool, pick));
+                        let library = super::colour::Library {
+                            mine: &mine,
+                            current: mine_of[tool].as_deref(),
+                        };
+                        match super::colour::popup(
+                            square,
+                            colour_id,
+                            &title,
+                            *colour,
+                            &recent,
+                            Some(library),
+                        ) {
+                            Some(super::colour::Choice::Colour(pick)) => {
+                                colour_pick = Some((tool, pick));
+                            }
+                            Some(other) => {
+                                egui::Popup::close_id(ui.ctx(), colour_id);
+                                library_choice = Some((tool, other));
+                            }
+                            None => {}
                         }
                     }
                     // The list closes on a pick, not on clicks inside it (the visible-filament
@@ -1054,6 +1087,12 @@ impl App {
         }
         if let Some((tool, pick)) = colour_pick {
             self.set_filament_colour(tool, pick);
+        }
+        match library_choice {
+            Some((tool, super::colour::Choice::Mine(id))) => self.use_my_filament(tool, &id),
+            Some((tool, super::colour::Choice::SaveMine)) => self.save_as_my_filament(tool),
+            Some((_, super::colour::Choice::Manage)) => self.open_my_filaments(),
+            _ => {}
         }
         if let Some((tool, name)) = change
             && self.profiles.filaments[tool] != name

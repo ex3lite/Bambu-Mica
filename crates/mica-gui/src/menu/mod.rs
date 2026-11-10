@@ -38,6 +38,7 @@ pub enum Action {
     /// Export all plates…: one file per plate into a folder.
     ExportAll,
     MyPrinters,
+    MyFilaments,
     AddPrinter,
     AutoSlice,
     DiscardProcessChanges,
@@ -278,6 +279,11 @@ pub fn menus(mac: bool) -> Vec<Menu> {
         item("Print…", A::Act(Act::Print)),
         item("Add printer…", A::AddPrinter),
         item("My printers…", A::MyPrinters),
+        hinted(
+            "My filaments…",
+            A::MyFilaments,
+            "The filaments you own: one click in a filament's color square sets its profile and color",
+        ),
         Sep,
         check(
             "Slice automatically after changes",
@@ -573,6 +579,7 @@ impl App {
             Action::Calibrate(_) => on(self.calibration_supported()),
             Action::Recent(_) => on(!busy),
             Action::MyPrinters
+            | Action::MyFilaments
             | Action::AddPrinter
             | Action::ClearRecent
             | Action::Quit
@@ -642,6 +649,7 @@ impl App {
             },
             Action::ExportAll => self.export_all_dialog(ctx),
             Action::MyPrinters => self.dialogs.my_printers = true,
+            Action::MyFilaments => self.open_my_filaments(),
             Action::AddPrinter => self.open_add_printer(),
             Action::AutoSlice => {
                 self.prefs.auto_slice = !self.prefs.auto_slice;
