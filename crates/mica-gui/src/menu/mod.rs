@@ -65,6 +65,10 @@ pub enum Action {
     WhatsNew,
     /// The quick tour of the main window (`tour.rs`).
     Tour,
+    /// Snap to face (`snap.rs`): the next two clicks pick the faces that meet.
+    SnapToFace,
+    /// Assemble the pieces a project file places together (`assembly.rs`).
+    Assemble,
 }
 
 impl Action {
@@ -318,6 +322,9 @@ pub fn menus(mac: bool) -> Vec<Menu> {
             item("Arrange all plates", A::Act(Act::ArrangeAll)),
             item("Delete", A::Act(Act::Delete)),
             item("Delete all", A::Act(Act::DeleteAll)),
+            Sep,
+            item("Snap to face…", A::SnapToFace),
+            item("Assemble", A::Assemble),
             Sep,
             item("Discard process changes", A::DiscardProcessChanges),
         ],
@@ -588,6 +595,8 @@ impl App {
             | Action::Tour
             | Action::WhatsNew => on(true),
             Action::CheckForUpdates => on(!self.updater.working()),
+            Action::SnapToFace => on(!busy && !doc && has_objects),
+            Action::Assemble => on(!busy && !doc && !self.assembly_groups().is_empty()),
         }
     }
 
@@ -707,6 +716,8 @@ impl App {
             Action::Welcome => self.open_welcome(),
             Action::WhatsNew => self.open_whats_new(),
             Action::Tour => self.start_tour(ctx),
+            Action::SnapToFace => self.run_command(Command::SnapToFace, ctx),
+            Action::Assemble => self.run_command(Command::Assemble, ctx),
         }
     }
 

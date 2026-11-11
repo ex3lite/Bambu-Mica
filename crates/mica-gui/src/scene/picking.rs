@@ -88,6 +88,28 @@ pub fn pick_face(objects: &[Object], origin: Vec3, ray: Vec3) -> Option<Hit> {
     hit
 }
 
+/// The nearest object under the ray, its model parts included: (object, distance). Selection,
+/// hover and the context menu use this, so an assembled piece (a part that sticks out of the
+/// body, the feet seen from under the bed) picks its object; [`pick_face`] stays on the body
+/// mesh, whose face index painting and text placement need.
+pub fn pick_object(objects: &[Object], origin: Vec3, ray: Vec3) -> Option<(usize, f32)> {
+    let mut best: Option<(usize, f32)> = None;
+    for (i, o) in objects.iter().enumerate() {
+        let body = pick_mesh(&o.mesh, o.local_bounds, o.transform(), origin, ray).map(|(_, d)| d);
+        let part = nearest_volume(o, origin, ray, |v| v.kind == crate::scene::PartKind::Model)
+            .map(|(_, d)| d);
+        let d = match (body, part) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        };
+        if let Some(d) = d
+            && best.is_none_or(|(_, b)| d < b)
+        {
+            best = Some((i, d));
+        }
+    }
+    best
+}
 /// The nearest of an object's volumes under the ray: (volume id, distance).
 pub fn pick_volume(o: &Object, origin: Vec3, ray: Vec3) -> Option<(u64, f32)> {
     nearest_volume(o, origin, ray, |_| true)
@@ -126,14 +148,14 @@ pub fn click_target(
     ray: Vec3,
     direct: bool,
 ) -> Option<(usize, Option<u64>)> {
-    let hit = pick_face(objects, origin, ray);
+    let hit = pick_object(objects, origin, ray);
     if direct {
-        if let Some(h) = hit
+        if let Some((object, _)) = hit
             && let Some((id, _)) = objects
-                .get(h.object)
+                .get(object)
                 .and_then(|o| pick_volume(o, origin, ray))
         {
-            return Some((h.object, Some(id)));
+            return Some((object, Some(id)));
         }
         let nearest = objects
             .iter()
@@ -146,14 +168,14 @@ pub fn click_target(
     } else if let Some(s) = selected
         && let Some(o) = objects.get(s)
         && let Some((id, d)) = pick_volume(o, origin, ray)
-        && hit.is_none_or(|h| h.object == s || d <= h.distance + 1e-3)
+        && hit.is_none_or(|(object, distance)| object == s || d <= distance + 1e-3)
     {
         return Some((s, Some(id)));
     }
-    hit.map(|h| (h.object, None))
+    hit.map(|(object, _)| (object, None))
 }
 pub fn pick(objects: &[Object], origin: Vec3, ray: Vec3) -> Option<usize> {
-    pick_face(objects, origin, ray).map(|h| h.object)
+    pick_object(objects, origin, ray).map(|(i, _)| i)
 }
 #[cfg(test)]
 mod tests {

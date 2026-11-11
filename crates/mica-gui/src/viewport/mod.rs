@@ -1345,11 +1345,11 @@ impl Viewport {
                         .update_hover(scene.objects, (origin, dir), &gp_probe, None);
                 }
                 if editing && self.hover_handle.is_none() && self.section.hover.is_none() {
-                    let hit = picking::pick_face(scene.objects, origin, dir);
-                    self.hovered = hit.map(|h| h.object);
+                    let hit = picking::pick_object(scene.objects, origin, dir);
+                    self.hovered = hit.map(|(i, _)| i);
                     if self.paint.is_none()
                         && let Some(d) = pick_tower(&scene, origin, dir)
-                        && hit.is_none_or(|h| d < h.distance)
+                        && hit.is_none_or(|(_, distance)| d < distance)
                     {
                         self.hovered_tower = true;
                         self.hovered = None;
@@ -1927,6 +1927,8 @@ impl Viewport {
                 actions.push(Action::SelectTower);
             } else if editing {
                 let hit = picking::pick_face(scene.objects, origin, dir);
+                // The object clicked, its assembled pieces (model parts) included.
+                let object = picking::pick(scene.objects, origin, dir);
                 // Drill-down: a part of the selected object under the click picks it (its
                 // body again leaves the part); Option-click picks any part directly.
                 let direct = ctx.input(|i| i.modifiers.alt);
@@ -1968,17 +1970,20 @@ impl Viewport {
                             });
                         }
                     }
-                    (Some(h), _) if scene.sub.is_some() && scene.selected == Some(h.object) => {
+                    _ if let Some(i) = object
+                        && scene.sub.is_some()
+                        && scene.selected == Some(i) =>
+                    {
                         actions.push(Action::SelectSub {
-                            index: h.object,
+                            index: i,
                             sub: None,
                         })
                     }
-                    (Some(h), _) => actions.push(Action::Select {
-                        index: Some(h.object),
+                    _ if let Some(i) = object => actions.push(Action::Select {
+                        index: Some(i),
                         toggle,
                     }),
-                    (None, _) => match plate_under() {
+                    _ => match plate_under() {
                         Some(i) if !toggle => actions.push(Action::SelectPlate(i)),
                         _ if toggle => {}
                         _ => actions.push(Action::Select {
@@ -1999,10 +2004,10 @@ impl Viewport {
             && let Some(p) = response.interact_pointer_pos()
         {
             let (origin, dir) = self.camera.ray(uv(rect, p), aspect);
-            let hit = picking::pick_face(scene.objects, origin, dir);
-            self.menu_tower =
-                pick_tower(&scene, origin, dir).is_some_and(|d| hit.is_none_or(|h| d < h.distance));
-            self.menu_target = Some(hit.map(|h| h.object).filter(|_| !self.menu_tower));
+            let hit = picking::pick_object(scene.objects, origin, dir);
+            self.menu_tower = pick_tower(&scene, origin, dir)
+                .is_some_and(|d| hit.is_none_or(|(_, distance)| d < distance));
+            self.menu_target = Some(hit.map(|(i, _)| i).filter(|_| !self.menu_tower));
             if self.menu_tower && !scene.tower_selected {
                 actions.push(Action::SelectTower);
             }
@@ -2125,7 +2130,7 @@ impl Viewport {
                 || {
                     tag_pointer.is_some_and(|p| {
                         let (origin, dir) = camera.ray(uv(rect, p), aspect);
-                        picking::pick_face(scene.objects, origin, dir).is_some()
+                        picking::pick_object(scene.objects, origin, dir).is_some()
                     })
                 },
             );

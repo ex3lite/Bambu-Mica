@@ -197,6 +197,33 @@ fn a_project_with_an_assembly_offers_assemble_and_assembles_in_one_step() {
         near(Vec3::from(b) - Vec3::from(a), Vec3::new(10., 10., 30.)) && (a[2] - 10.).abs() < 1e-3,
         "the post stands on the base: {a:?} {b:?}"
     );
+    // A click on the post alone (from the side, above the base) picks the assembled object,
+    // and so does one from under the bed; painting keeps picking the body mesh only.
+    let mid = (Vec3::from(a) + Vec3::from(b)) / 2.;
+    let side = (mid - Vec3::X * 100., Vec3::X);
+    assert!(crate::scene::picking::pick_face(objects, side.0, side.1).is_none());
+    assert_eq!(
+        crate::scene::picking::pick(objects, side.0, side.1),
+        Some(0)
+    );
+    assert_eq!(
+        crate::scene::picking::click_target(objects, None, side.0, side.1, false),
+        Some((0, None))
+    );
+    // Selected, a click on the post picks the post itself (drill-down); Option-click too.
+    assert_eq!(
+        crate::scene::picking::click_target(objects, Some(0), side.0, side.1, false),
+        Some((0, Some(post.id)))
+    );
+    assert_eq!(
+        crate::scene::picking::click_target(objects, None, side.0, side.1, true),
+        Some((0, Some(post.id)))
+    );
+    let under = (mid.with_z(-50.), Vec3::Z);
+    assert_eq!(
+        crate::scene::picking::pick(objects, under.0, under.1),
+        Some(0)
+    );
     assert!(
         app.status.starts_with("Assembled 2 pieces into 1 object"),
         "{}",
