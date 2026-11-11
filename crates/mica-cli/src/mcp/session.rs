@@ -669,6 +669,7 @@ impl Scene {
                     instances: vec![threemf::Instance {
                         transform: threemf::Transform::IDENTITY,
                         printable: true,
+                        assembly: None,
                         plate,
                     }],
                     settings: Settings::new(),

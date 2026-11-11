@@ -300,6 +300,11 @@ pub struct Object {
     /// The project's mixed colors, set on the copies a slice job gets (`App::slice_job`);
     /// `None` on the plate's own objects.
     pub mixes: Option<Arc<mica_core::full_spectrum::FullSpectrum>>,
+    /// Where `mesh` sits in the assembled model of a Bambu Studio / OrcaSlicer project (its
+    /// assembly view, `<assemble_item>`): the transform from `mesh` coordinates to the
+    /// assembly's, whatever the object's own placement. `None`: no assembly placement, or the
+    /// geometry changed since (a cut piece). See `crate::assembly`.
+    pub assembly: Option<Mat4>,
 }
 /// Objects compare by identity of their shared geometry and by value for everything the
 /// editor changes, which is what undo snapshots need to decide whether a gesture did anything.
@@ -336,6 +341,7 @@ impl PartialEq for Object {
                 _ => false,
             }
             && self.mixes == other.mixes
+            && self.assembly == other.assembly
     }
 }
 /// What a slice job derives from an object's region model (a Settings › Features switch off).
@@ -545,6 +551,7 @@ impl Object {
         volumes.extend(imported.model_volumes);
         let mut parts = o.parts;
         parts.retain(|(_, kind)| kind == "Model");
+        let assembly = crate::assembly::from_source(o.source.as_ref(), o.instance_id);
         let mesh = Arc::new(o.mesh);
         // A text object regenerates its mesh from its source; it saves as its mesh.
         let frame = o
@@ -553,6 +560,7 @@ impl Object {
             .map(|f| ImportFrame::new(mesh.clone(), f));
         Self {
             frame,
+            assembly,
             painting: Arc::new(painting),
             painting_edited: false,
             layer_profile,
@@ -618,6 +626,7 @@ impl Object {
             repair: None,
             emboss: None,
             frame: None,
+            assembly: None,
             bounds_cache: Default::default(),
             hull_cache: Default::default(),
             mixes: None,
@@ -788,6 +797,35 @@ impl Object {
             return FacetPainting::default();
         }
         out
+    }
+
+    /// The model parts that print with a tool of their own (a 3MF part's `extruder`, an
+    /// assembled piece's): `(first face in mesh, faces, tool)`, zero-based tool. The model
+    /// parts' faces are the mesh's in order (as `placed_region` splits the painting).
+    pub fn part_tools(&self) -> Vec<(usize, usize, usize)> {
+        let Some(model) = &self.region else {
+            return vec![];
+        };
+        let own = self.tools.0[0].unwrap_or(0);
+        let mut first = 0;
+        let mut out = vec![];
+        for v in model.volumes.iter().filter(|v| v.kind == PartKind::Model) {
+            let faces = v.mesh.faces.len();
+            if let Some(t) = v
+                .config
+                .raw("extruder")
+                .and_then(|t| t.trim().parse::<usize>().ok())
+                .filter(|&t| t >= 1 && t - 1 != own)
+            {
+                out.push((first, faces, t - 1));
+            }
+            first += faces;
+        }
+        if first == self.mesh.faces.len() {
+            out
+        } else {
+            vec![]
+        }
     }
 
     /// Whether the slicer should see `painting` (something was painted or edited).

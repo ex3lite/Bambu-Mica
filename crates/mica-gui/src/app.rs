@@ -1758,12 +1758,20 @@ impl App {
             h.finish()
         };
         for o in objects {
-            if o.painting.is_empty() {
+            let parts = o.part_tools();
+            if o.painting.is_empty() && parts.is_empty() {
                 self.overlay_cache.remove(&o.id);
                 continue;
             }
             let show = self.paint_show(o.id, selected == Some(o.id), active);
-            let key = scene::paint::overlay_key(o.id, o.painting.fingerprint(), show, colours);
+            let extra = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                colours.hash(&mut h);
+                parts.hash(&mut h);
+                h.finish()
+            };
+            let key = scene::paint::overlay_key(o.id, o.painting.fingerprint(), show, extra);
             let overlay =
                 self.overlay_cache
                     .entry(o.id)
@@ -1773,16 +1781,20 @@ impl App {
                         vertices: Arc::new(vec![]),
                     });
             if overlay.key != key {
+                // Parts in their own tool's colour, the painting over them.
+                let mut vertices =
+                    scene::paint::part_vertices(&o.mesh, &parts, tool_colors, tool_alphas);
+                vertices.extend(scene::paint::overlay_vertices(
+                    &o.mesh,
+                    &o.painting,
+                    show,
+                    tool_colors,
+                    tool_alphas,
+                ));
                 *overlay = scene::paint::PaintOverlay {
                     object: o.id,
                     key,
-                    vertices: Arc::new(scene::paint::overlay_vertices(
-                        &o.mesh,
-                        &o.painting,
-                        show,
-                        tool_colors,
-                        tool_alphas,
-                    )),
+                    vertices: Arc::new(vertices),
                 };
             }
             out.push(overlay.clone());
@@ -2672,6 +2684,7 @@ impl App {
                     self.notify_info(n.clone());
                     self.notices.push(n);
                 }
+                self.offer_assembly();
             }
             Err(e) if e.starts_with("Export failed") => self.notify_error("Export failed", e),
             Err(e) => self.notify_error("Opening failed", e),

@@ -1099,6 +1099,7 @@ impl App {
                     }
                     let info = MenuInfo {
                         move_inside: move_inside.get(i).copied().unwrap_or(false),
+                        assemble: o.assembly.is_some(),
                         tools: choices.len(),
                         tool_labels: choices.iter().map(|c| c.label.clone()).collect(),
                         tool: o.tools.0[0].unwrap_or(0),

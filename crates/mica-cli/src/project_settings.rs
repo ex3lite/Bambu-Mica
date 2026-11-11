@@ -562,6 +562,7 @@ mod tests {
                     instances: vec![Instance {
                         transform: Default::default(),
                         printable: true,
+                        assembly: None,
                         plate: None,
                     }],
                     settings: Settings::from([("extruder".into(), "3".into())]),

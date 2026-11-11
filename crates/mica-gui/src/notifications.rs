@@ -74,6 +74,9 @@ pub enum Action {
         plate: u64,
         object: u64,
     },
+    /// Put every group of touching pieces of the project's assembly together
+    /// (`crate::assembly`).
+    Assemble,
     /// Arrange the current plate.
     Arrange,
     /// Expand the notification to its full text.
@@ -781,6 +784,11 @@ impl App {
                 }
             }
             Action::Arrange => self.arrange(),
+            Action::Assemble => {
+                self.select(None, false);
+                self.assemble();
+                self.notifications.dismiss(id);
+            }
             Action::Details => {}
             Action::OpenMachine(printer) => {
                 self.machine_printer = Some(printer);

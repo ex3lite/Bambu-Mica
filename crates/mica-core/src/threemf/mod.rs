@@ -146,6 +146,10 @@ pub struct Instance {
     pub printable: bool,
     /// Orca plate ID, as stored (usually one-based). A resource can have instances on different plates.
     pub plate: Option<u32>,
+    /// Bambu Studio's / OrcaSlicer's assembly-view placement (`<assemble_item>` in
+    /// `Metadata/model_settings.config`): where this instance sits in the assembled model, a
+    /// transform of the same object coordinates as `transform`. `None`: the file has none.
+    pub assembly: Option<Transform>,
 }
 
 #[derive(Clone, Debug)]

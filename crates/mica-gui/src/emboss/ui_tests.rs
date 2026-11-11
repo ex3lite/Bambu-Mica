@@ -366,6 +366,7 @@ fn menus_add_text_and_svg_parts_to_the_object() {
         locked: false,
         sub: None,
         move_inside: false,
+        assemble: false,
         textures: false,
         text,
     };

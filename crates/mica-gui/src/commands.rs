@@ -75,6 +75,9 @@ pub enum Command {
     AddHeightRange,
     SplitToObjects,
     SplitToParts,
+    /// Puts the pieces of a Bambu Studio / OrcaSlicer project together as one object, where
+    /// its assembly view has them (`crate::assembly`).
+    Assemble,
     ExportStl,
     Rename,
     ObjectSettings,
@@ -127,6 +130,8 @@ pub struct MenuInfo {
     pub textures: bool,
     /// The target is a text (the selected text part, or a text object): "Edit text" is offered.
     pub text: bool,
+    /// The target has an assembly placement (`Object::assembly`): "Assemble" is offered.
+    pub assemble: bool,
 }
 
 fn item(ui: &mut egui::Ui, text: &str, shortcut: &str, enabled: bool) -> bool {
@@ -316,6 +321,18 @@ pub fn object_menu(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
             ui.close();
         }
     });
+    if info.assemble
+        && ui
+            .add_enabled(edit, egui::Button::new("Assemble"))
+            .on_hover_text(
+                "Put the pieces together where the project's assembly has them, as one object \
+                 with a part per piece (each keeps its tool)",
+            )
+            .clicked()
+    {
+        out = Some(Command::Assemble);
+        ui.close();
+    }
     if item(ui, "Cut…", &key(Act::Tool(Tool::Cut)), edit && !many) {
         pick!(Command::Cut);
     }
@@ -871,6 +888,7 @@ impl App {
             Command::AddHeightRange => self.add_height_range(),
             Command::SplitToObjects => self.split(false),
             Command::SplitToParts => self.split(true),
+            Command::Assemble => self.assemble(),
             Command::ExportStl => self.export_stl(ctx),
             Command::BakeTexture => {
                 self.bake_texture();

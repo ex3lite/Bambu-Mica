@@ -1082,6 +1082,7 @@ mod tests {
                 instances: vec![Instance {
                     transform: Transform::IDENTITY,
                     printable: true,
+                    assembly: None,
                     plate: None,
                 }],
                 settings: Settings::new(),
@@ -1157,6 +1158,7 @@ mod tests {
                     [0., 0., 1., -f64::from(min[2])],
                 ]),
                 printable: true,
+                assembly: None,
                 plate: None,
             }],
             settings: Settings::new(),

@@ -11,6 +11,8 @@
 // Changes: picture under the standard name too), Bambu's cover-middle/-small relationships, the `png`
 // Changes: content type, per-plate `thumbnail_file` / `thumbnail_no_light_file`; PNGs stored
 // Changes: uncompressed as Orca adds them, drawn on another thread while the geometry streams.
+// Changes: The `<assemble>` block of `_add_model_config_file_to_archive` (Orca flavour; written only
+// Changes: for instances that have an assembly placement, `offset` = its translation).
 // Upstream attribution (3mf.cpp): Copyright (c) Prusa Research 2018 - 2023
 // Oleksandra Iushchenko, David Kocík, Enrico Turri, Lukáš Matěna, Lukáš Hejl,
 // Filip Sykala, Vojtěch Bubník, Tomáš Mészáros; Copyright (c) 2020 Henner Zeller.
@@ -693,6 +695,36 @@ fn model_config(
             }
             writeln!(w, "</plate>")?;
         }
+        // The assembly view's placements, only for instances that have one (Orca writes an
+        // item for every instance it initialised; it initialises the rest when loading).
+        let items: Vec<_> = p
+            .objects
+            .iter()
+            .enumerate()
+            .flat_map(|(oi, o)| {
+                o.instances
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(ii, i)| i.assembly.map(|t| (oi, ii, t)))
+            })
+            .collect();
+        if !items.is_empty() {
+            writeln!(w, "<assemble>")?;
+            for (oi, ii, t) in items {
+                write!(
+                    w,
+                    "<assemble_item object_id=\"{}\" instance_id=\"{ii}\" transform=\"",
+                    ids[oi]
+                )?;
+                transform(w, t)?;
+                writeln!(
+                    w,
+                    "\" offset=\"{} {} {}\" />",
+                    t.0[0][3], t.0[1][3], t.0[2][3]
+                )?;
+            }
+            writeln!(w, "</assemble>")?;
+        }
     }
     writeln!(w, "</config>")?;
     Ok(())
@@ -865,6 +897,9 @@ pub(super) fn validate(p: &Project) -> Result<(), ThreeMfError> {
         }
         for (ii, i) in o.instances.iter().enumerate() {
             valid_transform(i.transform)?;
+            if let Some(t) = i.assembly {
+                valid_transform(t)?;
+            }
             if i.plate.is_some() && !members.contains(&(oi, ii)) {
                 return Err(invalid("instance missing from its plate"));
             }

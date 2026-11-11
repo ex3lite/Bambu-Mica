@@ -288,6 +288,7 @@ fn project(fs: &FullSpectrum, id: usize, painted: bool) -> Project {
             instances: vec![Instance {
                 transform: Transform::IDENTITY,
                 printable: true,
+                assembly: None,
                 plate: None,
             }],
             settings: BTreeMap::new(),

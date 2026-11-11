@@ -237,9 +237,11 @@ pub(super) fn load(mut reader: impl Read + Seek) -> Result<Project, ThreeMfError
             transform: component.transform,
             printable,
             plate: None,
+            assembly: None,
         });
     }
     super::metadata::assign_plates(&mut project, &root, metadata.plates)?;
+    super::metadata::assign_assembly(&mut project, &root, &metadata.assembly);
     // Embossed SVG shapes keep their source file in the archive (`filepath3mf`).
     for part in project.objects.iter_mut().flat_map(|o| o.parts.iter_mut()) {
         let key = format!("{}filepath3mf", crate::emboss::config::SHAPE_PREFIX);
@@ -603,7 +605,7 @@ fn component(a: &Settings, path: &str, unit: f64) -> Result<Component, ThreeMfEr
     })
 }
 
-fn transform(value: Option<&str>, unit: f64) -> Result<Transform, ThreeMfError> {
+pub(super) fn transform(value: Option<&str>, unit: f64) -> Result<Transform, ThreeMfError> {
     let Some(value) = value else {
         return Ok(Transform::IDENTITY);
     };

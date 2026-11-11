@@ -31,7 +31,9 @@ enforcers/blockers. Unknown types survive as `PartKind::Unknown` and are exclude
 to Z=0. `printable="false"` instances remain in the project but are excluded by these helpers.
 Orca plate IDs are retained on each instance, with index-based membership in `Project.plates`.
 An empty plate list means the archive has no explicit plate metadata. A `None` instance plate means
-unassigned, not necessarily plate 1. Project config is retained as its original INI/JSON text.
+unassigned, not necessarily plate 1. Orca / Bambu assembly-view placements (`<assemble_item>`) are
+retained as `Instance.assembly` and written back in the Orca flavour; see [assembly](assembly.md).
+Project config is retained as its original INI/JSON text.
 
 The parser checks XML completeness, finite coordinates, triangle indices, duplicate resource IDs,
 missing references, cycles, nonsingular transforms and complete/nonoverlapping triangle ranges.

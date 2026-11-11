@@ -3512,6 +3512,7 @@ fn menu_info(scene: &Scene<'_>, target: Option<usize>) -> MenuInfo {
         },
         locked: scene.plates.get(current).is_some_and(|p| p.locked),
         move_inside: target.is_some_and(|i| scene.movable.contains(&i)),
+        assemble: object.is_some_and(|(_, o)| o.assembly.is_some()),
         textures: scene.textures,
         text: object.is_some_and(|(i, o)| {
             let part = match scene.sub {

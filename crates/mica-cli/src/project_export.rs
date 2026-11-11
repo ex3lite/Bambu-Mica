@@ -65,6 +65,7 @@ pub(super) fn build(
                     instances: vec![Instance {
                         transform: Transform::IDENTITY,
                         printable: true,
+                        assembly: None,
                         plate: None,
                     }],
                     parts: vec![Part {

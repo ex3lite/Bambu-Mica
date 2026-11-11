@@ -751,10 +751,15 @@ impl App {
                         && max.x > self.bed.min.x
                         && min.y < self.bed.max.y
                         && max.y > self.bed.min.y;
+                    // Orca's assembly view placement; PrusaSlicer's 3MF has none.
+                    let assembly = (flavour == Flavour::Orca)
+                        .then(|| crate::assembly::saved(o, transform, origin))
+                        .flatten();
                     object.instances.push(Instance {
                         transform,
                         printable: true,
                         plate: on_plate.then_some(id),
+                        assembly,
                     });
                     if on_plate {
                         project.plates[pi].instances.push(PlateInstance {
@@ -1226,6 +1231,7 @@ mod tests {
                 .compose(object.source.as_ref().unwrap().1),
             printable: true,
             plate: None,
+            assembly: None,
         });
         let saved = temp("output.3mf");
         threemf::write(

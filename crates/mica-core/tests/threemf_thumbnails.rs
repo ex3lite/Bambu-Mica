@@ -52,6 +52,7 @@ fn object(name: &str, tool: u32, x: f64, plate: u32) -> Object {
         instances: vec![Instance {
             transform: Transform([[1., 0., 0., x], [0., 1., 0., 0.], [0., 0., 1., 0.]]),
             printable: true,
+            assembly: None,
             plate: Some(plate),
         }],
         parts: vec![Part {

@@ -3,9 +3,10 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/Format/3mf.cpp :: _3MF_Importer::_handle_start_config_metadata
 // Source: prusaslicer@b028299c77 src/libslic3r/Model.cpp :: ModelVolume::type_from_string
 // Source: orca@8500fcdcca src/libslic3r/Format/bbs_3mf.cpp :: _BBS_3MF_Importer::_handle_start_config_metadata
+// Source: orca@8500fcdcca src/libslic3r/Format/bbs_3mf.cpp :: _BBS_3MF_Importer::_handle_start_assemble_item
 // Source: prusaslicer@b028299c77 src/libslic3r/Format/3mf.cpp :: _3MF_Importer::_handle_start_shape_configuration
 // Source: orca@8500fcdcca src/libslic3r/Model.cpp :: ModelVolume::type_from_string
-// Changes: Preserve raw settings and structural metadata; normalize both volume dialects and retain per-instance plates without applying settings; keep a part's `<slic3rpe:text>` / `<slic3rpe:shape>` emboss source as prefixed metadata.
+// Changes: Preserve raw settings and structural metadata; normalize both volume dialects and retain per-instance plates without applying settings; keep Orca's per-instance assembly placement (an unknown object or instance is skipped, not an error); keep a part's `<slic3rpe:text>` / `<slic3rpe:shape>` emboss source as prefixed metadata.
 // Upstream attribution (3mf.cpp):
 // Copyright (c) Prusa Research 2018 - 2023 Oleksandra Iushchenko @YuSanka, David Kocík @kocikdav, Enrico Turri @enricoturri1966, Lukáš Matěna @lukasmatena, Lukáš Hejl @hejllukas, Filip Sykala @Jony01, Vojtěch Bubník @bubnikv, Tomáš Mészáros @tamasmeszaros
 // Copyright (c) 2020 Henner Zeller
@@ -35,6 +36,8 @@ use std::io::BufRead;
 pub(super) struct Metadata {
     pub objects: BTreeMap<u32, ObjectMeta>,
     pub plates: Vec<PlateMeta>,
+    /// `<assemble_item object_id instance_id transform>`: (object, instance, placement).
+    pub assembly: Vec<(u32, usize, super::Transform)>,
 }
 #[derive(Default)]
 pub(super) struct ObjectMeta {
@@ -90,6 +93,16 @@ pub(super) fn parse(
                     });
                 }
                 "plate" => plate = Some(PlateMeta::default()),
+                // A broken item only loses that piece's assembly placement.
+                "assemble_item" => {
+                    if let (Ok(o), Ok(i), Some(Ok(t))) = (
+                        integer(a, "object_id"),
+                        integer(a, "instance_id"),
+                        get(a, "transform").map(|t| super::parse::transform(Some(t), 1.)),
+                    ) {
+                        result.assembly.push((o, i as usize, t));
+                    }
+                }
                 "model_instance" if plate.is_some() => instance = Some(Settings::new()),
                 "metadata" => {
                     if let (Some(k), Some(v)) = (get(a, "key"), get(a, "value")) {
@@ -247,4 +260,23 @@ pub(super) fn assign_plates(
         project.plates.push(plate);
     }
     Ok(())
+}
+
+/// Gives the instances their assembly placement. Orca refuses a file whose assembly names an
+/// unknown object; the assembly is only a view there, so here such an item is skipped.
+pub(super) fn assign_assembly(
+    project: &mut Project,
+    root: &str,
+    items: &[(u32, usize, super::Transform)],
+) {
+    for &(object_id, instance, transform) in items {
+        if let Some(i) = project
+            .objects
+            .iter_mut()
+            .find(|o| o.source.path == root && o.source.id == object_id)
+            .and_then(|o| o.instances.get_mut(instance))
+        {
+            i.assembly = Some(transform);
+        }
+    }
 }

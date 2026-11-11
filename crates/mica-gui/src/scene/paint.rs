@@ -189,6 +189,32 @@ pub fn overlay_vertices(
     out
 }
 
+/// Vertices of the model parts that print with a tool of their own, in that tool's colour
+/// (`Object::part_tools`): drawn under the painting, which wins where both are.
+pub fn part_vertices(
+    mesh: &TriangleMesh,
+    parts: &[(usize, usize, usize)],
+    tool_colors: &[[f32; 3]],
+    tool_alphas: &[f32],
+) -> Vec<PaintVertex> {
+    let mut out = vec![];
+    for &(first, faces, tool) in parts {
+        let c = tool_colors
+            .get(tool)
+            .copied()
+            .unwrap_or_else(|| crate::preview::legend::tool_color(tool));
+        let color = [
+            c[0],
+            c[1],
+            c[2],
+            tool_alphas.get(tool).copied().unwrap_or(1.),
+        ];
+        let facets: Vec<usize> = (first..first + faces).collect();
+        out.extend(facet_vertices(mesh, &facets, color));
+    }
+    out
+}
+
 /// Vertices of whole mesh facets in one solid colour (the overhang highlight).
 pub fn facet_vertices(mesh: &TriangleMesh, facets: &[usize], color: [f32; 4]) -> Vec<PaintVertex> {
     facets

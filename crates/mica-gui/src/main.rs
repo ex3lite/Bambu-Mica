@@ -8,6 +8,9 @@
 #[cfg(test)]
 mod add_printer_tests;
 mod app;
+mod assembly;
+#[cfg(test)]
+mod assembly_tests;
 mod brick_layers;
 mod brim_ears;
 mod builtin;

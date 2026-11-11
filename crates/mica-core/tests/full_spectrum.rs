@@ -95,6 +95,7 @@ fn project(id: usize, painted: bool, object_assignment: bool) -> Project {
             instances: vec![Instance {
                 transform: Transform::IDENTITY,
                 printable: true,
+                assembly: None,
                 plate: None,
             }],
             settings: if !painted && object_assignment {

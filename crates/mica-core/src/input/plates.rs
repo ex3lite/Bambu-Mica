@@ -164,6 +164,7 @@ mod tests {
                             transform,
                             plate,
                             printable: true,
+                            assembly: None,
                         }
                     })
                     .collect(),

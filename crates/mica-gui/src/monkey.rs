@@ -1549,6 +1549,7 @@ impl Monkey {
             Command::AddSupportBlocker(shape),
             Command::AddHeightRange,
             Command::SplitToParts,
+            Command::Assemble,
             Command::Rename,
             Command::ObjectSettings,
             Command::Arrange,

@@ -221,6 +221,7 @@ fn text_and_svg_sources_round_trip_through_3mf() {
             instances: vec![Instance {
                 transform: Transform::IDENTITY,
                 printable: true,
+                assembly: None,
                 plate: None,
             }],
             settings: Default::default(),
