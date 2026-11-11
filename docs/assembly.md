@@ -17,7 +17,7 @@ Code: `crates/mica-gui/src/assembly.rs` (placement, groups, Assemble), the reade
 
 ```xml
 <assemble>
- <assemble_item object_id="10" instance_id="0" transform="1 0 0 0 1 0 0 0 1 -1.59 -4.65 62.34" offset="-1.59 -4.65 -2.58" />
+ <assemble_item object_id="2" instance_id="0" transform="1 0 0 0 1 0 0 0 1 0 0 25" offset="0 0 25" />
  …
 </assemble>
 ```
@@ -41,25 +41,63 @@ translation there. PrusaSlicer's 3MF has no assembly.
 ## Assemble
 
 Right-click a piece › **Assemble**, or **Assemble** on the notice that opening such a project
-shows ("15 pieces can be assembled"). One undo step.
+shows ("N pieces can be assembled"). One undo step.
 
 - **Which pieces**: two or more selected pieces: those. Otherwise the pieces that touch in the
   assembly (their boxes within 0.5 mm, chained), across every plate: the right-clicked piece's
   group, or, from the notice, every group. A piece that touches nothing stays as it is.
-- **The result**, per group: one object named after its biggest piece ("Dale R01 assembly"),
+- **The result**, per group: one object named after its biggest piece ("base assembly" for a `base.stl`),
   standing as the assembly has it, on the bed where the biggest piece was (on that piece's
-  plate). Every model part of every piece becomes a part of it with the piece's tool (its
-  `extruder`, kept when the part had its own); the pieces' painting, modifiers, negative and
-  support volumes come along; object settings are merged, the biggest piece's first (Orca's
-  merge). Height ranges, a variable layer height and brim ears were the pieces' own and do not
-  carry over (the status line says so).
-- The 3D view draws a part that prints with a tool of its own in that tool's colour
-  (`Object::part_tools`, under any painting), so the assembled model looks as it prints.
+  plate). The biggest piece is its body, as it was (its parts, tools and painting); every model
+  part of every other piece becomes a **part** of it (a model volume) printing with that piece's
+  tool (its `extruder`, kept when the part had its own). The parts can be selected (in the
+  object list, or a click on them with the object selected) and moved, turned or snapped like
+  any part, so a piece the file placed wrong is put right afterwards. The pieces' modifiers,
+  negative and support volumes come along; object settings are merged, the biggest piece's
+  first (Orca's merge). Height ranges, a variable layer height, brim ears and the other pieces'
+  painting (painted supports for printing a piece flat, say) do not carry over (the
+  status line says which).
+- Once the pieces are assembled the import's notice goes.
+
+An object's size, footprint (arrange) and lowest point (drop to bed, the bed checks) include
+its model parts (`Object::model_parts`), not only its body: they print.
+
+The 3D view draws a part that prints with a tool of its own solid, in that tool's colour: a
+movable part (`assembly::volume_tool`) like an object, a model part of a 3MF object
+(`Object::part_tools`) as a layer under any painting. So a multi-part model looks as it prints.
 
 Orca's own Assemble (right-click two objects) merges the objects where they lie on the plate;
 putting the pieces where its assembly view has them takes its Assemble tool, face by face.
-Mica's takes the file's placement directly. Face-to-face snapping for pieces without one is not
-built yet.
+Mica's takes the file's placement directly.
+
+## Depth in the 3D view
+
+An assembled model is tall, and zoomed in the eye is often inside its box, where the near plane
+cannot follow the content. The renderer therefore draws with reversed depth
+(`Camera::gpu_matrix`: near → 1, far → 0, tests `GreaterEqual`, cleared to 0, positive depth
+bias for paint), which keeps the bed's layers 0.02 mm apart distinct at any zoom; CPU picking
+and projection keep the ordinary matrix.
+
+## Snap to face
+
+For pieces without an assembly placement (a set of STLs), or a piece the file placed wrong.
+Right-click › **Snap to face…**, then click a flat face of the piece to move (it lights up teal),
+then the flat face it goes against. The piece turns so the faces meet, opposite each other,
+the first face's centre on the second's. Esc drops the first face, again leaves. One undo step.
+
+- **A face** is the flat region around the clicked triangle: neighbours within 1° of its
+  normal and 0.02 mm of its plane (`snap::flat_region`, over an edge adjacency cached per
+  mesh). Its centre is the area-weighted centroid, so a cut face with a socket in it centres on
+  its outline. The face under the pointer is highlighted before the click.
+- **What moves**: a part onto its own object (body or another part) moves. A whole object, or
+  a part of another object, becomes a **part** of the object it snaps to, keeping its tool:
+  an object on its own always rests on the bed, a part can sit anywhere. The object's body
+  cannot move against its own parts (pick the part first).
+- Two faces leave one thing open: the turn about the shared axis. The notice after a snap has
+  **Turn 90° left / right** (each an undo step); finer adjustments with the part's rotate gizmo.
+
+The idea is Orca's Assemble tool ("Face and face assembly", `GLGizmoAssembly`); the code is
+Mica's own (`crates/mica-gui/src/snap.rs`).
 
 ## Headless screenshot
 
@@ -68,4 +106,4 @@ B=./target/release/mica-gui
 $B --screenshot out/work/assembled.png project.3mf --printer 'Snapmaker U1 (0.4 nozzle)' --command assemble
 ```
 
-`--command assemble` runs Assemble on the selection (nothing selected after opening: every group, as the notice does).
+`--command assemble` runs Assemble on the selection (nothing selected after opening: every group, as the notice does); `--command snap` starts Snap to face (then `--click X,Y` twice).

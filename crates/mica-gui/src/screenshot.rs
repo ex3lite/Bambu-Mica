@@ -2605,6 +2605,7 @@ fn run_command(app: &mut App, cmd: &str, ctx: &egui::Context) -> Result<(), Stri
         "split-objects" => Command::SplitToObjects,
         "split-parts" => Command::SplitToParts,
         "assemble" => Command::Assemble,
+        "snap" => Command::SnapToFace,
         "centre" | "center" => Command::Centre,
         "drop" => Command::DropToBed,
         "mirror-x" => Command::Mirror(0),

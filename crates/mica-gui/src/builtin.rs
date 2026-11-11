@@ -200,7 +200,8 @@ impl App {
                 min.z + size.z * 0.5,
             )
         } else {
-            (min + max) * 0.5
+            // In the body's middle (the object's box also holds its parts).
+            o.transform().transform_point3(o.center())
         };
         let local = o.transform().inverse() * Mat4::from_translation(world);
         let (scale, rotation, position) = local.to_scale_rotation_translation();

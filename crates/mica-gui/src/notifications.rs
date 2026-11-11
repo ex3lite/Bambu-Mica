@@ -77,6 +77,8 @@ pub enum Action {
     /// Put every group of touching pieces of the project's assembly together
     /// (`crate::assembly`).
     Assemble,
+    /// Turn the last snapped part this many quarter turns (`crate::snap`).
+    SnapTurn(i32),
     /// Arrange the current plate.
     Arrange,
     /// Expand the notification to its full text.
@@ -784,6 +786,7 @@ impl App {
                 }
             }
             Action::Arrange => self.arrange(),
+            Action::SnapTurn(q) => self.snap_turn(q),
             Action::Assemble => {
                 self.select(None, false);
                 self.assemble();

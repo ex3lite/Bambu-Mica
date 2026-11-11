@@ -78,6 +78,8 @@ pub enum Command {
     /// Puts the pieces of a Bambu Studio / OrcaSlicer project together as one object, where
     /// its assembly view has them (`crate::assembly`).
     Assemble,
+    /// Snap to face: the next two clicks pick the face to move and the face it goes against.
+    SnapToFace,
     ExportStl,
     Rename,
     ObjectSettings,
@@ -321,6 +323,17 @@ pub fn object_menu(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
             ui.close();
         }
     });
+    if ui
+        .add_enabled(edit && !many, egui::Button::new("Snap to face…"))
+        .on_hover_text(
+            "Click a flat face of the piece to move, then the face it goes against: it turns \
+             and moves so they meet, and becomes a part of that object",
+        )
+        .clicked()
+    {
+        out = Some(Command::SnapToFace);
+        ui.close();
+    }
     if info.assemble
         && ui
             .add_enabled(edit, egui::Button::new("Assemble"))
@@ -889,6 +902,10 @@ impl App {
             Command::SplitToObjects => self.split(false),
             Command::SplitToParts => self.split(true),
             Command::Assemble => self.assemble(),
+            Command::SnapToFace => {
+                self.viewport.start_snap();
+                self.status = "Snap to face: click a flat face of the piece to move".into();
+            }
             Command::ExportStl => self.export_stl(ctx),
             Command::BakeTexture => {
                 self.bake_texture();

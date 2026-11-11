@@ -56,12 +56,12 @@ fn pipeline(
         depth_stencil: Some(wgpu::DepthStencilState {
             format: DEPTH_FORMAT,
             depth_write_enabled: Some(!area),
-            depth_compare: Some(wgpu::CompareFunction::LessEqual),
+            depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
             stencil: Default::default(),
             bias: if area {
                 wgpu::DepthBiasState {
-                    constant: -8,
-                    slope_scale: -1.,
+                    constant: 8,
+                    slope_scale: 1.,
                     clamp: 0.,
                 }
             } else {

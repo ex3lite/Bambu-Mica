@@ -44,6 +44,7 @@ mod library_preview;
 mod mcp_live;
 #[cfg(test)]
 mod my_filaments_tests;
+mod snap;
 // Live mode needs a Unix socket (not on Windows yet).
 #[cfg(test)]
 mod first_printer_tests;

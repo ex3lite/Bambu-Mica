@@ -60,7 +60,8 @@ pub struct VolumeDraw {
     /// content (connector shapes, tower footprints) and may come with a fresh `Arc` each frame.
     pub tracked: bool,
     pub transform: Mat4,
-    /// RGBA; the alpha is the translucency.
+    /// RGBA; the alpha is the translucency. Fully opaque draws as a solid lit mesh, with the
+    /// objects (a model part printing with its own tool).
     pub color: [f32; 4],
     /// Draw the grey cut-out stripes (negative volumes).
     pub cutout: bool,
@@ -917,9 +918,10 @@ impl Renderer {
         // Painted facets lie on the face they paint: a depth bias (in depth-buffer steps, so
         // the same on screen at every zoom) lets them win the depth test against that face
         // without moving them in front of nearby geometry, such as raised lettering.
+        // Reversed depth (`Camera::gpu_matrix`): nearer is larger, so the bias is positive.
         let paint_bias = wgpu::DepthBiasState {
-            constant: -8,
-            slope_scale: -1.,
+            constant: 8,
+            slope_scale: 1.,
             clamp: 0.,
         };
         let tri = wgpu::PrimitiveTopology::TriangleList;
@@ -939,7 +941,7 @@ impl Renderer {
             base(
                 include_str!("bed.wgsl"),
                 &positions,
-                Some((true, wgpu::CompareFunction::LessEqual)),
+                Some((true, wgpu::CompareFunction::GreaterEqual)),
                 Some(wgpu::BlendState::ALPHA_BLENDING),
                 tri,
                 "fs",
@@ -951,7 +953,7 @@ impl Renderer {
             base(
                 include_str!("bed.wgsl"),
                 &positions,
-                Some((false, wgpu::CompareFunction::LessEqual)),
+                Some((false, wgpu::CompareFunction::GreaterEqual)),
                 Some(wgpu::BlendState::ALPHA_BLENDING),
                 tri,
                 "fs",
@@ -964,7 +966,7 @@ impl Renderer {
                 ..base(
                     include_str!("texture.wgsl"),
                     &textured,
-                    Some((true, wgpu::CompareFunction::LessEqual)),
+                    Some((true, wgpu::CompareFunction::GreaterEqual)),
                     Some(wgpu::BlendState::ALPHA_BLENDING),
                     tri,
                     "fs",
@@ -978,7 +980,7 @@ impl Renderer {
                 ..base(
                     include_str!("texture.wgsl"),
                     &textured,
-                    Some((false, wgpu::CompareFunction::LessEqual)),
+                    Some((false, wgpu::CompareFunction::GreaterEqual)),
                     Some(wgpu::BlendState::ALPHA_BLENDING),
                     tri,
                     "fs",
@@ -990,7 +992,7 @@ impl Renderer {
             base(
                 include_str!("mesh.wgsl"),
                 &positions,
-                Some((true, wgpu::CompareFunction::LessEqual)),
+                Some((true, wgpu::CompareFunction::GreaterEqual)),
                 None,
                 tri,
                 "fs",
@@ -1024,7 +1026,7 @@ impl Renderer {
                 ..base(
                     include_str!("paint.wgsl"),
                     &paint_layout,
-                    Some((false, wgpu::CompareFunction::LessEqual)),
+                    Some((false, wgpu::CompareFunction::GreaterEqual)),
                     Some(wgpu::BlendState::ALPHA_BLENDING),
                     tri,
                     "fs",
@@ -1043,7 +1045,7 @@ impl Renderer {
                 ..base(
                     include_str!("mesh.wgsl"),
                     &positions,
-                    Some((true, wgpu::CompareFunction::LessEqual)),
+                    Some((true, wgpu::CompareFunction::GreaterEqual)),
                     None,
                     tri,
                     "fs_depth",
@@ -1055,7 +1057,7 @@ impl Renderer {
             base(
                 include_str!("mesh.wgsl"),
                 &positions,
-                Some((false, wgpu::CompareFunction::LessEqual)),
+                Some((false, wgpu::CompareFunction::GreaterEqual)),
                 Some(wgpu::BlendState::ALPHA_BLENDING),
                 tri,
                 "fs",
@@ -1070,7 +1072,7 @@ impl Renderer {
                 ..base(
                     include_str!("paint.wgsl"),
                     &paint_layout,
-                    Some((true, wgpu::CompareFunction::LessEqual)),
+                    Some((true, wgpu::CompareFunction::GreaterEqual)),
                     Some(wgpu::BlendState::ALPHA_BLENDING),
                     tri,
                     "fs_solid",
@@ -1084,7 +1086,7 @@ impl Renderer {
                 ..base(
                     include_str!("paint.wgsl"),
                     &paint_layout,
-                    Some((false, wgpu::CompareFunction::LessEqual)),
+                    Some((false, wgpu::CompareFunction::GreaterEqual)),
                     Some(wgpu::BlendState::ALPHA_BLENDING),
                     tri,
                     "fs_marks",
@@ -1117,7 +1119,7 @@ impl Renderer {
                 ..base(
                     include_str!("mesh.wgsl"),
                     &positions,
-                    Some((true, wgpu::CompareFunction::LessEqual)),
+                    Some((true, wgpu::CompareFunction::GreaterEqual)),
                     None,
                     tri,
                     "fs_mask_outside",
@@ -1129,7 +1131,7 @@ impl Renderer {
             base(
                 include_str!("lines.wgsl"),
                 &lines,
-                Some((false, wgpu::CompareFunction::LessEqual)),
+                Some((false, wgpu::CompareFunction::GreaterEqual)),
                 Some(wgpu::BlendState::ALPHA_BLENDING),
                 wgpu::PrimitiveTopology::LineList,
                 "fs",
@@ -1148,7 +1150,7 @@ impl Renderer {
                     ..base(
                         include_str!("segments.wgsl"),
                         &[],
-                        Some((true, wgpu::CompareFunction::LessEqual)),
+                        Some((true, wgpu::CompareFunction::GreaterEqual)),
                         None,
                         tri,
                         fragment,
@@ -1678,7 +1680,7 @@ impl Renderer {
             .retain(|key, _| frame.caps.iter().any(|c| c.key == *key));
         let clip = frame.clip.unwrap_or(NO_CLIP);
         let camera = &frame.camera;
-        let vp = camera.matrix_for_scene(frame.aspect(), frame.nearest(), frame.reach());
+        let vp = camera.gpu_matrix(frame.aspect(), frame.nearest(), frame.reach());
         // Key light: high, from the viewer's upper left, following the camera so the model never
         // turns into an unlit silhouette.
         let (right, up) = camera.basis();
@@ -1915,6 +1917,25 @@ impl Renderer {
                 let mut flags = 0;
                 if v.hovered {
                     flags |= 1;
+                }
+                if v.color[3] >= 1. {
+                    // Solid, drawn like an object (depth written); the halo marks selection.
+                    items.push(Item {
+                        kind: Kind::Mesh(id),
+                        uniform: Uniform {
+                            model: v.transform.to_cols_array_2d(),
+                            color: v.color,
+                            params: [flags, 0, 0, 0],
+                            clip,
+                            ..base
+                        },
+                    });
+                    if v.selected {
+                        mask_items.push((id, v.transform, 1.));
+                    } else if v.hovered {
+                        mask_items.push((id, v.transform, 0.5));
+                    }
+                    continue;
                 }
                 if v.cutout {
                     flags |= 4;
@@ -2198,7 +2219,7 @@ impl Renderer {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.targets.mask_depth,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.),
+                        load: wgpu::LoadOp::Clear(0.),
                         store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
@@ -2438,7 +2459,7 @@ impl Renderer {
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.targets.id_depth,
                     depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.),
+                        load: wgpu::LoadOp::Clear(0.),
                         store: wgpu::StoreOp::Discard,
                     }),
                     stencil_ops: None,
@@ -2479,7 +2500,7 @@ impl Renderer {
                 view: &self.targets.depth,
                 depth_ops: Some(wgpu::Operations {
                     load: if clear {
-                        wgpu::LoadOp::Clear(1.)
+                        wgpu::LoadOp::Clear(0.)
                     } else {
                         wgpu::LoadOp::Load
                     },

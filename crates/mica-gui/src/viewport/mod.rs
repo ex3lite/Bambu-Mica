@@ -283,6 +283,8 @@ pub enum Action {
     },
     /// Lay the object on one of its flat planes (`flatten`): `normal` is the plane's world
     /// normal when it was clicked.
+    /// Snap to face: put the first face's piece against the second face (`crate::snap`).
+    Snap(Box<crate::snap::Face>, Box<crate::snap::Face>),
     LayOnPlane {
         index: usize,
         normal: Vec3,
@@ -403,6 +405,12 @@ pub struct Viewport {
     pub camera: Camera,
     pub mode: gizmo::Mode,
     pub lay_on_face: bool,
+    /// Snap to face is on (`crate::snap`): the face picked first, the face under the pointer
+    /// and the meshes' adjacency.
+    pub snap: bool,
+    pub snap_first: Option<crate::snap::Face>,
+    snap_hover: Option<crate::snap::Face>,
+    snap_cache: crate::snap::Cache,
     /// The Text / SVG tool is open on a text volume: clicks on a model place the text (set by
     /// the editor).
     pub emboss: bool,
@@ -515,6 +523,10 @@ impl Viewport {
             camera,
             mode: gizmo::Mode::Move,
             lay_on_face: false,
+            snap: false,
+            snap_first: None,
+            snap_hover: None,
+            snap_cache: Default::default(),
             emboss: false,
             emboss_open: false,
             planes: flatten::PlaneCache::default(),
@@ -563,6 +575,13 @@ impl Viewport {
             keys: vec![],
             one_layer: false,
         }
+    }
+    /// Starts Snap to face (the other tools that take clicks close).
+    pub fn start_snap(&mut self) {
+        self.snap = true;
+        self.snap_first = None;
+        self.lay_on_face = false;
+        self.measure_on = false;
     }
     /// The flat plane "Lay on face" would use under a pointer ray (`flatten`).
     fn plane_under(
@@ -717,6 +736,7 @@ impl Viewport {
         if scene.preview.is_some()
             || !scene.editable
             || self.lay_on_face
+            || self.snap
             || self.paint.is_some()
             || self.measure_on
             || self.object_tool.is_some()
@@ -896,8 +916,10 @@ impl Viewport {
                         }
                     }
                     let leave_paint = !matches!(tool, Tool::Paint(_));
-                    // Any other tool closes the measure tool.
+                    // Any other tool closes the measure tool and Snap to face.
                     self.measure_on = false;
+                    self.snap = false;
+                    self.snap_first = None;
                     match tool {
                         Tool::Move | Tool::Rotate | Tool::Scale if has_selection => {
                             let mode = match tool {
@@ -1045,6 +1067,11 @@ impl Viewport {
         } else if self.object_tool.is_some() {
             self.object_tool = None;
             actions.push(Action::ObjectTool(None));
+        } else if self.snap {
+            // Esc drops the first face, then leaves the tool.
+            if self.snap_first.take().is_none() {
+                self.snap = false;
+            }
         } else if self.lay_on_face {
             self.lay_on_face = false;
         } else if matches!(self.mode, gizmo::Mode::Rotate | gizmo::Mode::Scale)
@@ -1163,6 +1190,7 @@ impl Viewport {
             .is_some_and(|p| p.locked);
         !locked
             && !self.lay_on_face
+            && !self.snap
             && !self.measure_on
             && self.paint.is_none()
             && self.object_tool.is_none()
@@ -1242,6 +1270,18 @@ impl Viewport {
         let layout = self.gizmo_layout(&scene, rect.height());
         let pick_radius = self.camera.mm_per_pixel(rect.height()) * 7.;
         self.measure.retain(scene.objects);
+        // Snap to face: the flat face under the pointer.
+        self.snap_hover = None;
+        if self.snap
+            && editing
+            && let Some(p) = pointer
+            && response.hovered()
+        {
+            let (origin, dir) = self.camera.ray(uv(rect, p), aspect);
+            self.snap_cache.retain(scene.objects);
+            self.snap_hover =
+                crate::snap::face_under(scene.objects, &mut self.snap_cache, origin, dir);
+        }
         // Painting: the brush follows the selected object's surface under the pointer.
         self.paint_hover = None;
         let hovered_before = self.paint_hover_hit.take();
@@ -1854,6 +1894,20 @@ impl Viewport {
                 }
             } else if editing && scene.cut.is_some() {
                 // The cut tool keeps its object; clicks elsewhere do nothing.
+            } else if editing && self.snap {
+                let face = self.snap_hover.clone().or_else(|| {
+                    crate::snap::face_under(scene.objects, &mut self.snap_cache, origin, dir)
+                });
+                if let Some(f) = face {
+                    match self.snap_first.take() {
+                        Some(a) if !(a.object == f.object && a.volume == f.volume) => {
+                            actions.push(Action::Snap(Box::new(a), Box::new(f)));
+                            self.snap = false;
+                        }
+                        // The first face, or another face of the same piece: picked again.
+                        _ => self.snap_first = Some(f),
+                    }
+                }
             } else if editing && self.lay_on_face {
                 if let Some(h) =
                     Self::plane_under(&mut self.planes, scene.objects, origin, dir, &ctx)
@@ -2227,6 +2281,30 @@ impl Viewport {
                 }
             }
         }
+        if self.snap && editing {
+            // The face picked first (teal), the one under the pointer (the accent).
+            for (face, colour) in [
+                (self.snap_first.as_ref(), measure::FIRST.gamma_multiply(0.7)),
+                (
+                    self.snap_hover.as_ref(),
+                    theme::ACCENT_BRIGHT.gamma_multiply(0.55),
+                ),
+            ] {
+                let Some(face) = face else { continue };
+                let mut mesh = egui::Mesh::default();
+                for t in face.triangles.iter().take(crate::snap::DRAW_LIMIT) {
+                    let pts: Vec<Pos2> = t.iter().filter_map(|q| gp.project(*q)).collect();
+                    if pts.len() == 3 {
+                        let base = mesh.vertices.len() as u32;
+                        for p in pts {
+                            mesh.colored_vertex(p, colour);
+                        }
+                        mesh.add_triangle(base, base + 1, base + 2);
+                    }
+                }
+                painter.add(egui::Shape::mesh(mesh));
+            }
+        }
         if let (Some(view), Some((hit, normal))) = (scene.paint, self.paint_hover)
             && editing
         {
@@ -2469,7 +2547,16 @@ impl Viewport {
             let primary = scene.selected == Some(i);
             for v in &o.volumes {
                 let selected = primary && scene.sub == Some(Sub::Volume(v.id));
-                let (color, cutout) = render::volume_color(&v.kind, selected);
+                let (mut color, cutout) = render::volume_color(&v.kind, selected);
+                // A part that prints with a tool of its own shows that tool's colour.
+                if let Some(t) = crate::assembly::volume_tool(v) {
+                    let c = scene
+                        .tool_colors
+                        .get(t)
+                        .copied()
+                        .unwrap_or_else(|| crate::preview::legend::tool_color(t));
+                    color = [c[0], c[1], c[2], 1.];
+                }
                 out.push(render::VolumeDraw {
                     mesh: Some((v.id, v.mesh.clone())),
                     // A text's mesh is rebuilt under the same id as it is edited.
@@ -2880,6 +2967,12 @@ impl Viewport {
                 }
             } else if self.emboss {
                 "Text: changes show as you type · click the model to move the text there · Done keeps it · Esc cancels"
+            } else if self.snap {
+                if self.snap_first.is_some() {
+                    "Snap to face: now click the face it goes against · Esc picks the first face again"
+                } else {
+                    "Snap to face: click a flat face of the piece to move · Esc leaves"
+                }
             } else if self.lay_on_face {
                 "Lay on face: click a highlighted flat side to rest it on the bed · Esc cancels"
             } else if self.object_tool == Some(ObjectTool::LayerHeights) {

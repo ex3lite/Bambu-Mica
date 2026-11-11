@@ -124,64 +124,71 @@ fn stem(name: &str) -> String {
 }
 
 /// The pieces as one object in assembly coordinates (position zero), the first piece's
-/// settings first (Orca's merge): a model part per model part of each piece with the piece's
-/// tool, its painting, modifiers and other volumes carried along. Height ranges, a variable
-/// layer height, brim ears and the assembly placement do not carry over (their frames were
-/// the pieces'). The second value says what was dropped.
+/// settings first (Orca's merge). The first piece is the object's body (its model parts, tools
+/// and painting as they were); every other model part of every other piece becomes a part of
+/// it (a model volume) that can be selected and moved on its own, printing with its piece's
+/// tool. The pieces' modifiers, negative and support volumes come along. Height ranges, a
+/// variable layer height, brim ears, the other pieces' painting (say painted supports for
+/// printing them flat) and the assembly placement do not carry over (their frames or meshes were the pieces'). The second value says what was
+/// dropped.
 pub fn combine(pieces: &[&Object]) -> (Object, Vec<&'static str>) {
-    let mut volumes = vec![];
-    let mut names = vec![];
-    let mut painting = mica_core::painting::FacetPainting::default();
-    let mut painted = false;
-    let mut moved = vec![];
+    let first = pieces[0];
+    let body_m = first.assembly.unwrap_or(Mat4::IDENTITY);
     let mut dropped = vec![];
-    let mut faces = 0u32;
     let mut overrides = std::collections::BTreeMap::new();
-    for p in pieces {
+    let mut volumes = vec![];
+    for (k, p) in pieces.iter().enumerate() {
         let m = p.assembly.unwrap_or(Mat4::IDENTITY);
-        let tool = p.tools.0[0].map_or(1, |t| t + 1).to_string();
-        let parts: Vec<(
-            Arc<mica_core::mesh::TriangleMesh>,
-            mica_core::config::Config,
-        )> = match &p.region {
-            Some(r) => r
-                .volumes
-                .iter()
-                .filter(|v| v.kind == PartKind::Model)
-                .map(|v| (Arc::new(v.mesh.clone()), v.config.clone()))
-                .collect(),
-            None => vec![(p.mesh.clone(), mica_core::config::Config::new())],
-        };
-        let count: usize = parts.iter().map(|(m, _)| m.faces.len()).sum();
-        let many = parts.len() > 1;
-        for (k, (mesh, mut config)) in parts.into_iter().enumerate() {
-            if config.raw("extruder").is_none() {
-                let _ = config.set_raw("extruder", &tool);
+        if k > 0 {
+            let tool = p.tools.0[0].map_or(1, |t| t + 1).to_string();
+            let parts: Vec<(&mica_core::mesh::TriangleMesh, Option<String>, String)> =
+                match &p.region {
+                    Some(r) => r
+                        .volumes
+                        .iter()
+                        .filter(|v| v.kind == PartKind::Model)
+                        .enumerate()
+                        .map(|(j, v)| {
+                            let name = match (r.volumes.len() > 1, p.parts.get(j)) {
+                                (true, Some((n, _))) => format!("{} · {n}", p.name),
+                                _ => p.name.clone(),
+                            };
+                            (&v.mesh, v.config.raw("extruder"), name)
+                        })
+                        .collect(),
+                    None => vec![(&*p.mesh, None, p.name.clone())],
+                };
+            for (mesh, own, name) in parts {
+                let placed = scene::transform_mesh(mesh, m);
+                let (a, b) = placed.bounds();
+                let centre = (Vec3::from(a) + Vec3::from(b)) * 0.5;
+                let mut v = scene::Volume::new(
+                    name,
+                    PartKind::Model,
+                    scene::transform_mesh(&placed, Mat4::from_translation(-centre)),
+                );
+                v.position = centre;
+                v.overrides
+                    .insert("extruder".into(), own.unwrap_or_else(|| tool.clone()));
+                volumes.push(v);
             }
-            volumes.push(mica_core::regions::Volume {
-                mesh: scene::transform_mesh(&mesh, m),
-                kind: PartKind::Model,
-                config,
-                painting: Default::default(),
-            });
-            names.push(match (many, p.parts.get(k)) {
-                (true, Some((name, _))) => format!("{} · {name}", p.name),
-                _ => p.name.clone(),
-            });
-        }
-        if !p.painting.is_empty() {
-            if count == p.mesh.faces.len() && painting.append_shifted(&p.painting, faces).is_ok() {
-                painted = true;
-            } else {
-                dropped.push("painting");
+            // Parts carry no painting (`Volume`): say which kind the piece loses.
+            for kind in p.painting.kinds() {
+                use mica_core::painting::PaintKind;
+                dropped.push(match kind {
+                    PaintKind::Supports => "painted supports",
+                    PaintKind::Seam => "painted seams",
+                    PaintKind::Material => "colour painting",
+                    PaintKind::Fuzzy => "fuzzy skin painting",
+                    PaintKind::Texture => "texture painting",
+                });
             }
         }
-        faces += count as u32;
         for v in &p.volumes {
             let mut v = v.fresh();
             let (s, r, t) = (m * v.local_transform()).to_scale_rotation_translation();
             (v.scale, v.rotation, v.position) = (s, r, t);
-            moved.push(v);
+            volumes.push(v);
         }
         if !p.height_ranges.is_empty() {
             dropped.push("height ranges");
@@ -198,24 +205,36 @@ pub fn combine(pieces: &[&Object]) -> (Object, Vec<&'static str>) {
     }
     dropped.sort();
     dropped.dedup();
-    let merged = mica_core::mesh_edit::merge(&volumes.iter().map(|v| &v.mesh).collect::<Vec<_>>());
-    let first = pieces[0];
-    let mut n = Object::from_mesh(format!("{} assembly", stem(&first.name)), merged, first);
-    n.parts = names
-        .into_iter()
-        .map(|s| (s, "Model".to_string()))
-        .collect();
-    n.region = Some(Arc::new(mica_core::regions::RegionModel {
-        volumes,
-        ..Default::default()
-    }));
-    n.volumes = moved;
+    let mut n = Object::from_mesh(
+        format!("{} assembly", stem(&first.name)),
+        scene::transform_mesh(&first.mesh, body_m),
+        first,
+    );
+    n.parts = first.parts.clone();
+    n.region = first.region.as_ref().map(|r| {
+        let mut r = (**r).clone();
+        for v in &mut r.volumes {
+            v.mesh = scene::transform_mesh(&v.mesh, body_m);
+        }
+        Arc::new(r)
+    });
+    n.painting = first.painting.clone();
+    n.painting_edited = first.painting_edited;
+    n.volumes = volumes;
     n.overrides = overrides;
-    if painted {
-        n.painting = Arc::new(painting);
-        n.painting_edited = true;
-    }
     (n, dropped)
+}
+
+/// A model part's own tool (its `extruder`, one based), zero based; `None`: the object's.
+pub fn volume_tool(v: &scene::Volume) -> Option<usize> {
+    if v.kind != PartKind::Model {
+        return None;
+    }
+    v.overrides
+        .get("extruder")
+        .and_then(|t| t.trim().parse::<usize>().ok())
+        .filter(|&t| t >= 1)
+        .map(|t| t - 1)
 }
 
 impl App {
@@ -388,6 +407,10 @@ impl App {
             .map(|(i, _)| i)
             .collect();
         self.select_many(&indices, false);
+        // The import's offer is done.
+        self.notifications
+            .list
+            .retain(|n| !n.title.ends_with("pieces can be assembled"));
         self.changed();
         notes.sort();
         notes.dedup();

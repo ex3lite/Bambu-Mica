@@ -1059,12 +1059,14 @@ impl Object {
     /// XY convex hull of the placed mesh (bed coordinates), for arranging and spacing.
     pub fn footprint_hull(&self) -> Vec<[f64; 2]> {
         let t = self.transform();
-        if let Some((cached, hull)) = &*self.hull_cache.lock().unwrap()
+        let parts = self.model_parts();
+        if parts.is_empty()
+            && let Some((cached, hull)) = &*self.hull_cache.lock().unwrap()
             && *cached == t
         {
             return hull.to_vec();
         }
-        let points: Vec<[f64; 2]> = self
+        let mut points: Vec<[f64; 2]> = self
             .mesh
             .vertices
             .iter()
@@ -1073,9 +1075,28 @@ impl Object {
                 [p.x as f64, p.y as f64]
             })
             .collect();
+        for v in &parts {
+            let m = t * v.local_transform();
+            points.extend(v.mesh.vertices.iter().map(|q| {
+                let p = m.transform_point3(Vec3::from(*q));
+                [p.x as f64, p.y as f64]
+            }));
+        }
         let hull = hull2d(points);
-        *self.hull_cache.lock().unwrap() = Some((t, hull.as_slice().into()));
+        // Parts move without changing the transform: only a body alone is cached.
+        if parts.is_empty() {
+            *self.hull_cache.lock().unwrap() = Some((t, hull.as_slice().into()));
+        }
         hull
+    }
+
+    /// The model parts added to the body (a raised text, an assembled piece): they print, so
+    /// the object's size, footprint and lowest point include them.
+    pub fn model_parts(&self) -> Vec<&Volume> {
+        self.volumes
+            .iter()
+            .filter(|v| v.kind == PartKind::Model)
+            .collect()
     }
     /// World bounding box. Untilted objects use the transformed local box (exact in Z, which
     /// is what the bed checks need); a tilted object's box corners would dip below its real
@@ -1083,21 +1104,30 @@ impl Object {
     pub fn bounds(&self) -> (Vec3, Vec3) {
         let t = self.transform();
         if self.tilt.abs_diff_eq(Quat::IDENTITY, 1e-6) {
-            let (a, b) = self.local_bounds;
             let mut min = Vec3::splat(f32::INFINITY);
             let mut max = -min;
-            for x in [a[0], b[0]] {
-                for y in [a[1], b[1]] {
-                    for z in [a[2], b[2]] {
-                        let p = t.transform_point3(Vec3::new(x, y, z));
-                        min = min.min(p);
-                        max = max.max(p);
+            let parts = self.model_parts();
+            let boxes = std::iter::once((self.local_bounds, t)).chain(
+                parts
+                    .iter()
+                    .map(|v| (v.local_bounds, t * v.local_transform())),
+            );
+            for ((a, b), m) in boxes {
+                for x in [a[0], b[0]] {
+                    for y in [a[1], b[1]] {
+                        for z in [a[2], b[2]] {
+                            let p = m.transform_point3(Vec3::new(x, y, z));
+                            min = min.min(p);
+                            max = max.max(p);
+                        }
                     }
                 }
             }
             return (min, max);
         }
-        if let Some((cached, min, max)) = *self.bounds_cache.lock().unwrap()
+        let parts = self.model_parts();
+        if parts.is_empty()
+            && let Some((cached, min, max)) = *self.bounds_cache.lock().unwrap()
             && cached == t
         {
             return (min, max);
@@ -1109,7 +1139,18 @@ impl Object {
             min = min.min(p);
             max = max.max(p);
         }
-        *self.bounds_cache.lock().unwrap() = Some((t, min, max));
+        for v in &parts {
+            let m = t * v.local_transform();
+            for q in &v.mesh.vertices {
+                let p = m.transform_point3(Vec3::from(*q));
+                min = min.min(p);
+                max = max.max(p);
+            }
+        }
+        // Parts move without changing the transform: only a body alone is cached.
+        if parts.is_empty() {
+            *self.bounds_cache.lock().unwrap() = Some((t, min, max));
+        }
         (min, max)
     }
     /// Radius of the footprint around the pivot: the largest XY distance of any transformed
@@ -1144,12 +1185,22 @@ impl Object {
     }
     /// Exact Z of the lowest transformed vertex (bounding boxes overestimate after tilting).
     pub fn lowest_z(&self) -> f32 {
-        let t = to_threemf(self.transform());
-        self.mesh
+        let world = self.transform();
+        let t = to_threemf(world);
+        let body = self
+            .mesh
             .vertices
             .iter()
             .map(|v| t.apply(*v)[2])
-            .fold(f32::INFINITY, f32::min)
+            .fold(f32::INFINITY, f32::min);
+        self.model_parts().iter().fold(body, |z, v| {
+            let m = to_threemf(world * v.local_transform());
+            v.mesh
+                .vertices
+                .iter()
+                .map(|q| m.apply(*q)[2])
+                .fold(z, f32::min)
+        })
     }
     /// Moves the object down (or up) so it rests on the bed plane.
     pub fn drop_to_bed(&mut self) {

@@ -327,6 +327,9 @@ pub struct App {
     /// "My filaments" (`filaments.toml` next to the preferences) and its window's state.
     pub(crate) my_filaments: mica_profiles::filament_library::Library,
     pub(crate) my_filaments_ui: crate::panels::my_filaments::State,
+    /// The last Snap to face (for its quarter turns) and its notice (`crate::snap`).
+    pub(crate) snap_last: Option<crate::snap::Last>,
+    pub(crate) snap_notice: Option<u64>,
     /// The current plate's prime tower is selected (instead of objects).
     pub(crate) tower_selected: bool,
     /// Each plate's prime / wipe tower as drawn, when the plate prints one (see `tower.rs`).
@@ -740,6 +743,8 @@ impl App {
             recipes,
             my_filaments,
             my_filaments_ui: Default::default(),
+            snap_last: None,
+            snap_notice: None,
             tower_selected: false,
             towers: vec![],
             tower_cache: Default::default(),
@@ -4288,6 +4293,10 @@ impl App {
                     self.selected = Some(oi);
                     self.changed();
                 }
+            }
+            Action::Snap(a, b) if !busy => {
+                self.snap(*a, *b);
+                self.end_gesture();
             }
             Action::LayOnPlane { index, normal } if !busy => {
                 if let Some(oi) = resolve(self, index)

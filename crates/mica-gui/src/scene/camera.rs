@@ -89,20 +89,37 @@ impl Camera {
     /// too little depth precision there, and the bed's layers (sheet, texture, grid) fight in
     /// stripes. A quarter of the nearest distance keeps everything in view.
     pub fn matrix_for_scene(&self, aspect: f32, nearest: f32, reach: f32) -> Mat4 {
+        self.scene_matrix(aspect, nearest, reach, false)
+    }
+    /// [`Self::matrix_for_scene`] with reversed depth (near → 1, far → 0), what the renderer
+    /// draws with: a float depth buffer then keeps about the same relative precision at every
+    /// distance, so layers 0.02 mm apart (the bed's sheet, texture and grid) stay apart however
+    /// near the eye is to a tall model. The depth tests are `Greater`, cleared to 0.
+    pub fn gpu_matrix(&self, aspect: f32, nearest: f32, reach: f32) -> Mat4 {
+        self.scene_matrix(aspect, nearest, reach, true)
+    }
+    fn scene_matrix(&self, aspect: f32, nearest: f32, reach: f32, reversed: bool) -> Mat4 {
         let view = glam::camera::rh::view::look_at_mat4(self.eye(), self.target, self.up());
         let projection = if self.perspective {
             let d = self.distance();
             let far = (d * 40.).max(reach * 1.05);
             let near = (d * 0.02).max(nearest * 0.25).min(far * 0.5);
-            glam::camera::rh::proj::directx::perspective(self.fov, aspect, near, far)
+            // Swapped planes map near to 1 and far to 0.
+            let (a, b) = if reversed { (far, near) } else { (near, far) };
+            glam::camera::rh::proj::directx::perspective(self.fov, aspect, a, b)
         } else {
+            let (a, b) = if reversed {
+                (20000., 0.1)
+            } else {
+                (0.1, 20000.)
+            };
             glam::camera::rh::proj::directx::orthographic(
                 -self.span * aspect / 2.,
                 self.span * aspect / 2.,
                 -self.span / 2.,
                 self.span / 2.,
-                0.1,
-                20000.,
+                a,
+                b,
             )
         };
         projection * view
@@ -372,6 +389,26 @@ mod tests {
         c.pan(Vec2::new(0.3 * 1500., 0.), 1000.);
         let under = c.bed_point(Vec2::new(0.7, 0.6), 1.5).unwrap();
         assert!(under.distance(grabbed) > 10., "the crawl this replaces");
+    }
+
+    #[test]
+    fn reversed_depth_keeps_bed_layers_apart_close_to_a_tall_model() {
+        let c = zoomed_in();
+        let bed = c.bed_point(Vec2::splat(0.5), 1.5).unwrap();
+        let reach = c.eye().distance(bed) * 2.;
+        // The eye inside a tall model's box: no nearer content known (nearest 0).
+        let m = c.gpu_matrix(1.5, 0., reach);
+        let (lo, hi) = (
+            m.project_point3(bed).z,
+            m.project_point3(bed + Vec3::Z * 0.02).z,
+        );
+        // Reversed: nearer is larger, and the gap is many float steps at that depth.
+        assert!(hi > lo, "{lo} {hi}");
+        let steps = (hi - lo) / (lo.abs() * f32::EPSILON);
+        assert!(steps > 50., "{steps} float steps");
+        let near = c.eye() - c.direction() * 0.5 * c.distance();
+        let z = m.project_point3(near).z;
+        assert!((0. ..=1.).contains(&z), "content in front is in range: {z}");
     }
 
     #[test]

@@ -182,14 +182,21 @@ fn a_project_with_an_assembly_offers_assemble_and_assembles_in_one_step() {
         "stands as assembled: {lo} {hi}"
     );
     assert!(lo.z.abs() < 1e-3, "on the bed");
-    let region = o.region.as_ref().expect("a part per piece");
-    let tools: Vec<_> = region
-        .volumes
-        .iter()
-        .map(|v| v.config.raw("extruder").unwrap_or_default())
-        .collect();
-    assert_eq!(tools, ["1", "2"], "each piece keeps its tool");
-    assert_eq!(o.parts.len(), 2);
+    // The biggest piece is the body (tool 1); the other a movable part with its own tool.
+    assert_eq!(o.tools.0[0], Some(0));
+    assert_eq!(o.volumes.len(), 1, "the post is a part");
+    let post = &o.volumes[0];
+    assert_eq!(post.kind, PartKind::Model);
+    assert_eq!(
+        crate::assembly::volume_tool(post),
+        Some(1),
+        "it keeps its tool"
+    );
+    let (a, b) = crate::scene::transform_mesh(&post.mesh, o.volume_transform(post)).bounds();
+    assert!(
+        near(Vec3::from(b) - Vec3::from(a), Vec3::new(10., 10., 30.)) && (a[2] - 10.).abs() < 1e-3,
+        "the post stands on the base: {a:?} {b:?}"
+    );
     assert!(
         app.status.starts_with("Assembled 2 pieces into 1 object"),
         "{}",
@@ -241,4 +248,108 @@ fn the_reader_keeps_the_items_and_the_writer_puts_them_back() {
     threemf::write(&out, &p, Flavour::Orca).unwrap();
     let q = threemf::load_3mf(&out).unwrap();
     assert_eq!(q.objects[1].instances[0].assembly, Some(a));
+}
+
+/// World box of a part of `o`.
+fn part_box(o: &crate::scene::Object, v: &crate::scene::Volume) -> (Vec3, Vec3) {
+    let (a, b) = crate::scene::transform_mesh(&v.mesh, o.volume_transform(v)).bounds();
+    (Vec3::from(a), Vec3::from(b))
+}
+
+#[test]
+fn snap_to_face_stands_a_piece_on_another_and_turns_it() {
+    let ctx = egui::Context::default();
+    let path = dir("snap").join("pieces.3mf");
+    // A 20 × 20 × 10 base (tool 1) and a 10 × 6 × 30 slab (tool 2) lying along Y beside it.
+    let mut lying = moved(140., 100., 3.);
+    lying.0[1] = [0., 0., -1., 100.];
+    lying.0[2] = [0., 1., 0., 3.];
+    let p = Project {
+        objects: vec![
+            piece(
+                1,
+                "base.stl",
+                [20., 20., 10.],
+                1,
+                moved(80., 100., 5.),
+                moved(0., 0., 5.),
+            ),
+            piece(2, "slab.stl", [10., 6., 30.], 2, lying, moved(0., 0., 25.)),
+        ],
+        ..Default::default()
+    };
+    threemf::write(&path, &p, Flavour::Orca).unwrap();
+    let mut app = open(&ctx, &path);
+    let objects = app.plates.current().objects.clone();
+    let (base, slab) = (&objects[0], &objects[1]);
+    let centre = |o: &crate::scene::Object| {
+        let (a, b) = o.bounds();
+        (a + b) * 0.5
+    };
+    let mut cache = crate::snap::Cache::default();
+    // The slab's end (it lies along Y: its +Y end), then the base's top.
+    let end = crate::snap::face_under(
+        &objects,
+        &mut cache,
+        centre(slab) + Vec3::new(0., 100., 0.),
+        -Vec3::Y,
+    )
+    .expect("the slab's end");
+    assert_eq!(end.object, slab.id);
+    assert!((end.normal - Vec3::Y).length() < 1e-4, "{}", end.normal);
+    let top = crate::snap::face_under(
+        &objects,
+        &mut cache,
+        centre(base) + Vec3::new(0., 0., 100.),
+        -Vec3::Z,
+    )
+    .expect("the base's top");
+    assert_eq!(top.object, base.id);
+    assert_eq!(top.triangles.len(), 2, "the whole top, nothing else");
+
+    app.snap(end, top.clone());
+    let objects = &app.plates.current().objects;
+    assert_eq!(
+        objects.len(),
+        1,
+        "the slab became a part of the base: {}",
+        app.status
+    );
+    let o = &objects[0];
+    assert_eq!(o.volumes.len(), 1);
+    let v = &o.volumes[0];
+    assert_eq!(
+        crate::assembly::volume_tool(v),
+        Some(1),
+        "it keeps its tool"
+    );
+    let (a, b) = part_box(o, v);
+    let size = b - a;
+    assert!((size.z - 30.).abs() < 1e-3, "stands upright: {size}");
+    assert!((a.z - 10.).abs() < 1e-3, "on the base's top: {a}");
+    let mid = (a + b) * 0.5;
+    assert!(
+        (mid.truncate() - top.centre.truncate()).length() < 1e-3,
+        "centred on the top: {mid} vs {}",
+        top.centre
+    );
+    assert!(
+        (o.bounds().1.z - 40.).abs() < 1e-3,
+        "the object's height counts the part"
+    );
+
+    // A quarter turn about the faces swaps its width and depth.
+    app.snap_turn(1);
+    let o = &app.plates.current().objects[0];
+    let (a2, b2) = part_box(o, &o.volumes[0]);
+    let size2 = b2 - a2;
+    assert!(
+        (size2.x - size.y).abs() < 1e-3 && (size2.y - size.x).abs() < 1e-3,
+        "{size} turned to {size2}"
+    );
+    assert!((a2.z - 10.).abs() < 1e-3);
+
+    app.undo();
+    app.undo();
+    assert_eq!(app.plates.current().objects.len(), 2, "two undo steps");
 }
