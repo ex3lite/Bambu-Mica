@@ -149,6 +149,9 @@ fn a_project_with_an_assembly_offers_assemble_and_assembles_in_one_step() {
     let path = dir("open").join("pieces.3mf");
     project(&path);
     let mut app = open(&ctx, &path);
+    // The notice outlives the frames after opening (the state-derived ones are re-synced).
+    app.sync_notifications();
+    app.sync_notifications();
     let pieces = assembled(&app);
     assert_eq!(pieces.len(), 2, "both pieces keep their assembly placement");
     assert!(

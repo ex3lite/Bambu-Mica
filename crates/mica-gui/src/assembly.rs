@@ -298,7 +298,7 @@ impl App {
                  them together as {objects}, each piece a part with its own tool, to print in one go."
             ),
         )
-        .keyed("assembly")
+        // Not keyed: keyed notices are state-derived and rebuilt every frame (`sync`).
         .of_project()
         .action("Assemble", crate::notifications::Action::Assemble);
         n.life = None;
