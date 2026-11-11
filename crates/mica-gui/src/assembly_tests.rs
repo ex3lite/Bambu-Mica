@@ -235,6 +235,45 @@ fn a_project_with_an_assembly_offers_assemble_and_assembles_in_one_step() {
 }
 
 #[test]
+fn assembled_pieces_stay_movable_parts_after_a_save_and_reopen() {
+    let ctx = egui::Context::default();
+    let path = dir("movable").join("pieces.3mf");
+    project(&path);
+    let mut app = open(&ctx, &path);
+    app.assemble();
+    let post = |app: &App| {
+        let objects = &app.plates.current().objects;
+        assert_eq!(objects.len(), 1);
+        let o = &objects[0];
+        let v = o
+            .volumes
+            .first()
+            .expect("the post is still a part of its own");
+        assert_eq!(v.kind, PartKind::Model);
+        (
+            crate::assembly::volume_tool(v),
+            part_box(o, v),
+            o.mesh.faces.len(),
+        )
+    };
+    let before = post(&app);
+    for (name, flavour) in [("orca", Flavour::Orca), ("prusa", Flavour::Prusa)] {
+        let saved = dir(&format!("movable-{name}")).join("saved.3mf");
+        app.save_project_to(&saved, flavour).unwrap();
+        let again = open(&ctx, &saved);
+        let after = post(&again);
+        assert_eq!(after.0, before.0, "{name}: it keeps its tool");
+        assert_eq!(after.2, before.2, "{name}: the body is not merged with it");
+        assert!(
+            near(after.1.0, before.1.0) && near(after.1.1, before.1.1),
+            "{name}: {:?} became {:?}",
+            before.1,
+            after.1
+        );
+    }
+}
+
+#[test]
 fn the_assembly_survives_moving_a_piece_and_an_orca_save_and_not_a_prusa_one() {
     let ctx = egui::Context::default();
     let path = dir("save").join("pieces.3mf");

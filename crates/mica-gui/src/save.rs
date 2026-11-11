@@ -394,6 +394,7 @@ fn convert_object(
     // retained part's metadata from the source).
     for (p, v) in parts[first_volume..].iter_mut().zip(&o.volumes) {
         p.metadata.remove(crate::tree::GROUP_KEY);
+        p.metadata.remove(crate::tree::MOVABLE_KEY);
         p.metadata.extend(crate::tree::volume_metadata(v));
     }
     let mut object = ProjectObject {

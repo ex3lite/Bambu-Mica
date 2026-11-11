@@ -210,7 +210,8 @@ pub fn from_part(part: &mica_core::threemf::Part, placement: Transform) -> Optio
 }
 
 /// What an imported object's parts carry for the tool: the emboss of each non-model volume
-/// (in the import's volume order), embossed model parts pulled out as editable volumes, and
+/// (in the import's volume order), embossed and movable ([`crate::tree::MOVABLE_KEY`]) model
+/// parts pulled out as editable volumes, and
 /// the object's own emboss when its only model part is a text.
 #[derive(Default)]
 pub struct Imported {
@@ -262,14 +263,26 @@ pub fn take_imported(o: &mut mica_core::input::InputObject) -> Imported {
         .copied()
         .filter(|&i| embosses[i].is_some())
         .collect();
+    let movable = |i: usize| parts[i].1.metadata.contains_key(crate::tree::MOVABLE_KEY);
+    // Pulled out: the texts and the movable parts; the first other model part stays the body.
+    let pulled: Vec<usize> = models
+        .iter()
+        .copied()
+        .filter(|&i| embosses[i].is_some() || movable(i))
+        .collect();
     if models.len() == 1 && embossed.len() == 1 {
         out.object = embosses[embossed[0]].clone().map(Arc::new);
-    } else if !embossed.is_empty() && embossed.len() < models.len() {
-        for &i in embossed.iter().rev() {
+    } else if !pulled.is_empty() && pulled.len() < models.len() {
+        for &i in pulled.iter().rev() {
             let v = region.volumes.remove(i);
             let (src_index, part) = parts[i];
+            let emboss = embosses[i].clone().map(Arc::new);
             let mut vol = crate::scene::Volume::new(part.name.clone(), PartKind::Model, v.mesh);
-            vol.emboss = embosses[i].clone().map(Arc::new);
+            if emboss.is_none() {
+                // Its own settings, the tool among them.
+                vol.overrides = crate::scene::overrides_from(&v.config);
+            }
+            vol.emboss = emboss;
             out.model_volumes.insert(0, vol);
             if src_index < o.parts.len() {
                 o.parts.remove(src_index);

@@ -20,6 +20,10 @@ use std::collections::BTreeMap;
 
 /// Part metadata with the volume's user group (Mica's sidecar only).
 pub const GROUP_KEY: &str = "mica_group";
+/// Part metadata marking a movable model part (an assembled piece, a part snapped onto the
+/// body): a reload keeps it a part of its own instead of merging it into the body (Mica's
+/// sidecar only).
+pub const MOVABLE_KEY: &str = "mica_movable";
 /// Object metadata with the height ranges' user groups, one line per saved range.
 pub const RANGE_GROUPS_KEY: &str = "mica_range_groups";
 
@@ -406,9 +410,17 @@ pub fn part_name(o: &Object, sub: Sub) -> String {
     }
 }
 
-/// The volume's group as part metadata for a saved project.
-pub fn volume_metadata(v: &Volume) -> Option<(String, String)> {
-    (!v.group.is_empty()).then(|| (GROUP_KEY.to_string(), v.group.clone()))
+/// The volume's group (and, for a movable model part, [`MOVABLE_KEY`]) as part metadata for
+/// a saved project.
+pub fn volume_metadata(v: &Volume) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if !v.group.is_empty() {
+        out.push((GROUP_KEY.to_string(), v.group.clone()));
+    }
+    if v.kind == PartKind::Model && v.emboss.is_none() {
+        out.push((MOVABLE_KEY.to_string(), "1".to_string()));
+    }
+    out
 }
 
 /// The ranges' groups as object metadata, one line per range in `ranges` (saved order);
