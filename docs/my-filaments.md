@@ -10,7 +10,7 @@ filament, saving one), the colour popup in `crates/mica-gui/src/panels/colour.rs
 
 ## Where it shows
 
-- **File › My filaments…**: the window. The list on the left (search, a row per filament: its
+- **Printer › My filaments…**: the window. The list on the left (search, a row per filament: its
   colours, brand and name, material and profile); on the right the selected filament's details,
   each change saved at once, or **+ Add filament**.
 - **The filament's profile list** (the arrow next to its profile): a My filaments section above

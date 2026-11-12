@@ -192,7 +192,7 @@ pub fn menu_section(
                 let text = match (material, all, words.is_empty()) {
                     (_, _, false) => "No filament matches".to_string(),
                     (Some(m), false, true) => format!("None of your filaments is {m}"),
-                    _ => "None yet: File › My filaments… adds them".into(),
+                    _ => "None yet: Printer › My filaments… adds them".into(),
                 };
                 ui.label(
                     egui::RichText::new(text)

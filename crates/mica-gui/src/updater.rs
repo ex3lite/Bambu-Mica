@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: original
 
-//! "Check for Updates…" and the quiet daily check at start, on top of `mica-update`. All
+//! "Check for updates…" and the quiet daily check at start, on top of `mica-update`. All
 //! network and disk work runs on a worker thread; the UI is a notification in the 3D view's
 //! corner ("Mica Slicer 0.x is available — What's new / Install / Later"), a "What's new"
 //! window, and progress while the package downloads. Every failure is shown. Installing puts
@@ -341,7 +341,7 @@ impl App {
         self.updater.check(false, ctx);
     }
 
-    /// "Check for Updates…".
+    /// "Check for updates…".
     pub(crate) fn check_for_updates(&mut self, ctx: &egui::Context) {
         self.prefs.last_update_check = now_secs();
         self.prefs_dirty = true;
