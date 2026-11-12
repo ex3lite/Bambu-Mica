@@ -268,8 +268,8 @@ fn the_scope_bar_switches_with_a_click_and_edits_land_at_its_scope() {
     settle(&ctx, &mut a);
     a.select(Some(0), false);
     frame(&ctx, &mut a, vec![]);
-    // Selecting an object puts the sidebar on it.
-    assert_eq!(a.scope_segment(), Segment::Object);
+    // Selecting an object keeps the profile scope (UX C1); adding a part goes to the part.
+    assert_eq!(a.scope_segment(), Segment::Profile);
     a.add_intent(Intent::Stronger);
     frame(&ctx, &mut a, vec![]);
     assert_eq!(a.scope_segment(), Segment::Part);
@@ -357,6 +357,37 @@ fn the_scope_bar_switches_with_a_click_and_edits_land_at_its_scope() {
     assert_eq!(a.scope_segment(), Segment::Profile);
     assert!(a.scope_env().is_none());
     assert!(a.selected.is_some());
+}
+
+#[test]
+fn selection_never_changes_the_scope_and_a_chosen_object_scope_sticks_until_deselect() {
+    let (ctx, mut a) = app(&["cube20.stl", "hole_block.stl"]);
+    settle(&ctx, &mut a);
+    a.select(Some(0), false);
+    frame(&ctx, &mut a, vec![]);
+    assert_eq!(a.scope_segment(), Segment::Profile);
+    assert!(a.scope_env().is_none(), "an edit goes to the profile");
+    // Choosing the object segment sticks, also when another object is clicked.
+    let segments = a.editor.scope_probe.clone();
+    let at = |s: Segment| segments.iter().find(|(k, _)| *k == s).unwrap().1.center();
+    click(&ctx, &mut a, at(Segment::Object));
+    assert_eq!(a.scope_segment(), Segment::Object);
+    a.select(Some(1), false);
+    frame(&ctx, &mut a, vec![]);
+    assert_eq!(a.scope_segment(), Segment::Object);
+    // A profile choice sticks as well.
+    a.set_scope(Segment::Profile);
+    a.select(Some(0), false);
+    frame(&ctx, &mut a, vec![]);
+    assert_eq!(a.scope_segment(), Segment::Profile);
+    // Deselecting ends the object scope: the next selection starts at the profile.
+    a.set_scope(Segment::Object);
+    frame(&ctx, &mut a, vec![]);
+    a.select(None, false);
+    frame(&ctx, &mut a, vec![]);
+    a.select(Some(1), false);
+    frame(&ctx, &mut a, vec![]);
+    assert_eq!(a.scope_segment(), Segment::Profile);
 }
 
 #[test]

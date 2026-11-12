@@ -1172,7 +1172,7 @@ impl App {
         let mut save_as = false;
         let mut discard = false;
         let show_all = self.prefs.advanced;
-        // A new selection puts the scope bar on its deepest level.
+        // The scope follows the selection only to leave object scope on deselect (UX C1).
         self.follow_selection_scope();
         let tower = self.editor.tower_mode && self.tower().is_some();
         // With a selection the scope bar (Profile | object | part) replaces the scope line;

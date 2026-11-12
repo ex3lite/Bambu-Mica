@@ -3,8 +3,9 @@
 
 //! Override by editing: with an object, a part or a height range selected, the process card
 //! shows the same topic rail and sections as the profile, under a scope bar
-//! `[Profile | 3DBenchy · 3 | Hull infill · 2]` (a segment per level the selection has, with
-//! its override count). At an object or part scope the rows show the inherited value muted
+//! `[Profile | 3DBenchy only · 3 | Hull infill · 2]` (a segment per level the selection has,
+//! with its override count). Selecting an object never changes the scope (UX C1); at an object
+//! or part scope a tinted strip names it ("Overrides for 3DBenchy", Back to profile). At an object or part scope the rows show the inherited value muted
 //! behind a dashed outline; editing one makes an override at that scope, shown with the
 //! changed marker and `3DBenchy · profile: 2` (a part: `was 2`) under its label, and ↺
 //! removes it. Only the settings that level can change are listed (`settings::scope_allows`)
@@ -101,7 +102,11 @@ impl App {
         }
     }
 
-    /// A new selection puts the sidebar at its deepest level (the part, else the object).
+    /// Follows the selection without changing what the list edits (UX C1): clicking an object
+    /// keeps the profile scope, the object segment is only an offer. An object or part scope
+    /// that was chosen (the scope bar, "Object settings…", selecting a part in the tree or the
+    /// 3D view, adding a part) sticks across selections until nothing is selected; a new part
+    /// selection at that scope goes to the part.
     pub(crate) fn follow_selection_scope(&mut self) {
         let now = self
             .selected
@@ -109,8 +114,9 @@ impl App {
             .map(|o| (o.id, self.sub));
         if now != self.editor.scope_seen {
             if now.is_some() {
-                self.editor.object_mode = true;
                 self.editor.plate_mode = false;
+            } else {
+                self.editor.object_mode = false;
             }
             self.editor.object_over_part = false;
             self.editor.scope_seen = now;
@@ -195,7 +201,7 @@ impl App {
             (Segment::Profile, "Profile".to_string(), 1.),
             (
                 Segment::Object,
-                format!("{object} · {}", o.overrides.len()),
+                format!("{object} only · {}", o.overrides.len()),
                 1.3,
             ),
         ];
@@ -261,26 +267,76 @@ impl App {
             self.set_scope(s);
         }
         ui.add_space(6.);
-        let note = match self.scope_segment() {
-            Segment::Profile => format!(
-                "Settings for every object. {object} changes {}.",
-                plural(own, "setting")
-            ),
-            Segment::Object => format!(
-                "Gray values come from the profile; change one to override it for {object}."
-            ),
-            Segment::Part => match &part {
-                Some((name, _)) => {
-                    format!("Gray values come from {object}; a change applies inside {name}.")
-                }
-                None => String::new(),
-            },
-        };
-        ui.label(
-            egui::RichText::new(note)
+        let segment = self.scope_segment();
+        if segment == Segment::Profile {
+            ui.label(
+                egui::RichText::new(format!(
+                    "Editing the profile: applies to all objects. {object} changes {}.",
+                    plural(own, "setting")
+                ))
                 .font(theme::sans(11.5))
                 .color(p.scope_text),
-        );
+            );
+        } else {
+            // Object or part scope: a tinted strip names what the edits land on (UX C1).
+            let target = match (&part, segment) {
+                (Some((name, _)), Segment::Part) => format!("{name} in {object}"),
+                _ => object.clone(),
+            };
+            let detail = if segment == Segment::Part {
+                format!("Gray values come from {object}; a change applies inside this part.")
+            } else {
+                "Gray values come from the profile; a change applies to this object only."
+                    .to_string()
+            };
+            let mut back = false;
+            let frame = egui::Frame::new()
+                .fill(p.accent_surface)
+                .corner_radius(6.)
+                .inner_margin(egui::Margin {
+                    left: 10,
+                    right: 8,
+                    top: 5,
+                    bottom: 5,
+                })
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("Overrides for {target}"))
+                                .font(theme::medium(12.))
+                                .color(p.mark_fg),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if widgets::link(ui, "Back to profile")
+                                .on_hover_text("Edit the profile again: every object prints with it")
+                                .clicked()
+                            {
+                                back = true;
+                            }
+                        });
+                    });
+                    ui.label(
+                        egui::RichText::new(detail)
+                            .font(theme::sans(11.5))
+                            .color(p.scope_text),
+                    );
+                });
+            let r = frame.response.rect;
+            ui.painter().rect_filled(
+                Rect::from_min_size(r.min, Vec2::new(3., r.height())),
+                egui::CornerRadius {
+                    nw: 6,
+                    sw: 6,
+                    ne: 0,
+                    se: 0,
+                },
+                p.accent,
+            );
+            if back {
+                self.set_scope(Segment::Profile);
+            }
+        }
         if self.scope_segment() == Segment::Part {
             self.part_header(ui);
         }
