@@ -2581,6 +2581,11 @@ fn run_command(app: &mut App, cmd: &str, ctx: &egui::Context) -> Result<(), Stri
             );
             return Ok(());
         }
+        // A filament beyond the printer's tools (the Filaments card's "Add filament").
+        "add-filament" => {
+            app.add_filament();
+            return Ok(());
+        }
         _ => {}
     }
     let command = match name {

@@ -645,10 +645,12 @@ impl App {
         let physical = self.profiles.tool_count();
         let beyond = self.filaments_beyond_tools();
         let labels: Vec<String> = (0..tools).map(|f| self.filament_label(f)).collect();
-        let on_tool: Vec<Option<usize>> = (0..tools)
-            .map(|f| self.tool_of(self.plates.current, f))
-            .collect();
-        let used = self.plate_filaments(self.plates.current, true);
+        // The tool each filament prints on for this plate: a chip of its own (UX A4/C4).
+        let on_tools: Vec<crate::loading_plan::OnTool> = if beyond {
+            (0..tools).map(|f| self.on_tool(f)).collect()
+        } else {
+            vec![]
+        };
         let pins = self.plates.current().filament_tools.clone();
         let removable: Vec<bool> = (0..tools)
             .map(|f| f >= physical && !self.filament_in_use(f))
@@ -657,6 +659,16 @@ impl App {
         let mut remove: Option<usize> = None;
         let mut add = false;
         let mut switch_act = None;
+        let mut row_act: Option<crate::loading_plan::RowAct> = None;
+        let menu = crate::loading_plan::RowMenu {
+            filaments: tools,
+            beyond,
+            physical,
+            pins: &pins,
+            colours: &colours,
+            labels: &labels,
+            removable: &removable,
+        };
         card(ui, |ui| {
             widgets::card_header(ui, if tools > 1 { "Filaments" } else { "Filament" }, |ui| {
                 if tools == 1
@@ -723,6 +735,19 @@ impl App {
             if !summary.is_empty() {
                 ui.add_space(4.);
             }
+            // More filaments than tools: one line states the rule (UX A4).
+            if beyond {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{tools} filaments, {physical} tool{} on this printer. Each plate prints \
+                         the filaments it uses on the tools; “later” marks one loaded at a pause.",
+                        if physical == 1 { "" } else { "s" }
+                    ))
+                    .font(theme::sans(11.5))
+                    .color(p.muted),
+                );
+                ui.add_space(6.);
+            }
             for (tool, colour) in colours.iter().enumerate().take(tools) {
                 if tool > 0 {
                     ui.add_space(6.);
@@ -772,8 +797,14 @@ impl App {
                 let mut printer_square: Option<egui::Response> = None;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
+                    // Pencil and ⋯ (and the tool chip with more filaments than tools).
                     let combo_w = if tools > 1 {
-                        ui.available_width() - widgets::ICON_BUTTON - 6.
+                        let chip = if beyond {
+                            crate::loading_plan::CHIP_W + 4.
+                        } else {
+                            0.
+                        };
+                        ui.available_width() - 2. * widgets::ICON_BUTTON - 10. - chip
                     } else {
                         ui.available_width()
                     };
@@ -787,15 +818,10 @@ impl App {
                                     id,
                                     |ui| {
                                         if tools > 1 {
-                                            // `F6→T2`: the tool it prints on for this plate.
-                                            let text = match on_tool[tool] {
-                                                Some(t) if beyond && used.contains(&tool) => {
-                                                    format!("{}→T{}", labels[tool], t + 1)
-                                                }
-                                                _ => labels[tool].clone(),
-                                            };
+                                            // The filament's number; the tool is the chip
+                                            // after the combo.
                                             ui.label(
-                                                egui::RichText::new(text)
+                                                egui::RichText::new(labels[tool].clone())
                                                     .font(theme::mono(12.))
                                                     .color(p.muted),
                                             );
@@ -831,67 +857,32 @@ impl App {
                         Some(full) => response.on_hover_text(full),
                         None => response,
                     };
-                    // Right-click: what prints with this filament moves to another one; with
-                    // more filaments than tools, the tool it prints on for this plate.
+                    // Right-click or ⋯: what prints with this filament moves to another one;
+                    // with more filaments than tools, the tool it prints on for this plate
+                    // (also the tool chip). UX C8.
                     if tools > 1 {
                         response.context_menu(|ui| {
-                            use crate::tool_remap::ToolRemap;
-                            if beyond {
-                                ui.menu_button("Print on this plate with", |ui| {
-                                    let auto = !pins.contains_key(&tool);
-                                    if ui.selectable_label(auto, "Any free tool").clicked() {
-                                        pin = Some((tool, None));
-                                        ui.close();
-                                    }
-                                    for t in 0..physical {
-                                        let chosen = pins.get(&tool) == Some(&t);
-                                        if ui
-                                            .selectable_label(chosen, format!("T{}", t + 1))
-                                            .clicked()
-                                        {
-                                            pin = Some((tool, Some(t)));
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                            }
-                            for (title, make) in [
-                                (
-                                    "Swap with",
-                                    ToolRemap::Swap as fn(usize, usize) -> ToolRemap,
-                                ),
-                                ("Move everything to", ToolRemap::Move),
-                            ] {
-                                ui.menu_button(title, |ui| {
-                                    for (t, c) in colours.iter().enumerate().take(tools) {
-                                        if t == tool {
-                                            continue;
-                                        }
-                                        let clicked = ui
-                                            .horizontal(|ui| {
-                                                swatch(ui, *c, 12.);
-                                                ui.button(labels[t].clone())
-                                            })
-                                            .inner
-                                            .clicked();
-                                        if clicked {
-                                            remap = Some(make(tool, t));
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                            }
-                            if removable[tool] && ui.button("Remove filament").clicked() {
-                                remove = Some(tool);
-                                ui.close();
+                            if let Some(a) = crate::loading_plan::row_menu(ui, tool, &menu) {
+                                row_act = Some(a);
                             }
                         });
+                    }
+                    if beyond
+                        && let Some(a) =
+                            crate::loading_plan::tool_chip(ui, tool, on_tools[tool], &menu)
+                    {
+                        row_act = Some(a);
                     }
                     if tools > 1
                         && widgets::icon_button(ui, Glyph::Pencil, "Filament settings", true)
                             .clicked()
                     {
                         edit = Some(tool);
+                    }
+                    if tools > 1
+                        && let Some(a) = crate::loading_plan::more_button(ui, tool, &menu)
+                    {
+                        row_act = Some(a);
                     }
                     if let Some(square) = &square {
                         let title = if tools > 1 {
@@ -1091,6 +1082,8 @@ impl App {
                     add = true;
                 }
             }
+            // Which filament goes on which tool, and where the print pauses (UX C4).
+            self.loading_plan_box(ui);
             // ColorMix can be switched off in Settings › Features.
             if self.prefs.features.color_mix {
                 self.mixed_colors_section(ui, &mut mix_draft, &mut mix_acts);
@@ -1098,6 +1091,12 @@ impl App {
         });
         self.mixes.draft = mix_draft;
         self.apply_mix_acts(mix_acts);
+        match row_act {
+            Some(crate::loading_plan::RowAct::Pin(f, t)) => pin = Some((f, t)),
+            Some(crate::loading_plan::RowAct::Remap(r)) => remap = Some(r),
+            Some(crate::loading_plan::RowAct::Remove(f)) => remove = Some(f),
+            None => {}
+        }
         if let Some(r) = remap
             && let Err(e) = self.remap_tool(r, None)
         {

@@ -41,6 +41,7 @@ mod library_drop;
 #[cfg(test)]
 mod library_drop_tests;
 mod library_preview;
+mod loading_plan;
 mod mcp_live;
 #[cfg(test)]
 mod my_filaments_tests;
