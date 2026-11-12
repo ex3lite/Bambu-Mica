@@ -95,7 +95,9 @@ incremental (snapped increments when Shift is held), so the editor can record th
 - `M`/`R`/`S` pick the move/rotate/scale gizmo, `F` toggles lay-on-face, `Esc` deselects.
   Shift snaps to 1 mm / 5° / 5 %. The gizmo shows live numbers next to the pointer.
 - The axis triad in the corner is clickable (positive and negative tips snap to the six views).
-- A hint line above the plate bar explains the current mode.
+- A hint line above the plate bar explains the current mode. Notifications stack in the
+  bottom-right corner above the hint row (so neither covers the other), most important first;
+  beyond two cards the rest fold into "▸ N more notices" (a focused card always shows).
 - The plate bar (`viewport/plate_bar.rs`): `‹ name  2 of 3 › ⋯ | +`. Clicking the name (or F2,
   or "Rename plate…") edits it in place: Enter or clicking elsewhere keeps it, Esc cancels,
   an empty name is `Plate N` again (unnamed plates follow their position and are saved with

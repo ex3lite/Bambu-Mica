@@ -224,10 +224,16 @@ fn a_project_with_an_assembly_offers_assemble_and_assembles_in_one_step() {
         crate::scene::picking::pick(objects, under.0, under.1),
         Some(0)
     );
+    let card = app
+        .notifications
+        .list
+        .iter()
+        .find(|n| n.title.starts_with("Assembled 2 pieces into 1 object"))
+        .expect("the result as a card");
     assert!(
-        app.status.starts_with("Assembled 2 pieces into 1 object"),
-        "{}",
-        app.status
+        card.actions
+            .iter()
+            .any(|(l, a)| l == "Undo" && *a == crate::notifications::Action::Undo)
     );
 
     app.undo();

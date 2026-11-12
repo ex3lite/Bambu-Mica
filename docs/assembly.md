@@ -5,7 +5,9 @@ its plate to print, and where it sits in the assembled model (their assembly vie
 split into pieces for gluing (one colour per piece, for printers without a filament changer)
 therefore knows how the pieces go together. Mica reads that placement, keeps it, saves it, and
 **Assemble** puts the pieces together as one object, each piece a part with its own tool: the
-whole model in one print on a tool changer.
+whole model in one print on a tool changer. The result comes as a card with *Undo* ("Assembled
+15 pieces into 2 objects"); when something is not carried over (painted supports) the card
+says so and stays until closed.
 
 Code: `crates/mica-gui/src/assembly.rs` (placement, groups, Assemble), the reader and writer in
 `crates/mica-core/src/threemf/metadata.rs` and `write.rs`. Assemble is adapted from Orca's

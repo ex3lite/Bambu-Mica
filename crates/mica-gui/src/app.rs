@@ -4706,11 +4706,17 @@ impl App {
             self.gcode_chip(&ctx);
         }
         self.dialogs(&ctx);
-        // The 3D view's corner, above the totals card (Prepare) or the legend's foot.
+        // The 3D view's corner, above the totals card and the hint row (Prepare) or the
+        // legend's foot.
         let r = self.viewport_rect;
         let corner = egui::pos2(
             r.right() - 14.,
-            r.bottom() - if self.preview { 40. } else { 74. },
+            r.bottom()
+                - if self.preview {
+                    40.
+                } else {
+                    crate::notifications::prepare_bottom(&ctx)
+                },
         );
         self.notifications_ui(&ctx, corner, true);
         self.sync_recent_colours(&ctx);

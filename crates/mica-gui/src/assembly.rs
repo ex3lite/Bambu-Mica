@@ -414,16 +414,24 @@ impl App {
         self.changed();
         notes.sort();
         notes.dedup();
-        self.status = format!(
-            "Assembled {pieces_total} pieces into {} {}{}",
+        // A card, not the hint line: it says what was lost and can be undone; with losses it
+        // stays until closed.
+        let title = format!(
+            "Assembled {pieces_total} pieces into {} {}",
             ids.len(),
             if ids.len() == 1 { "object" } else { "objects" },
-            if notes.is_empty() {
-                String::new()
-            } else {
-                format!(" (not carried over: {})", notes.join(", "))
-            }
         );
+        use crate::notifications::{Action, Level, Notification};
+        let n = if notes.is_empty() {
+            Notification::new(Level::Info, title.clone(), title)
+        } else {
+            Notification::new(
+                Level::Warning,
+                title,
+                format!("Not carried over: {}.", notes.join(", ")),
+            )
+        };
+        self.notify(n.action("Undo", Action::Undo));
     }
 }
 

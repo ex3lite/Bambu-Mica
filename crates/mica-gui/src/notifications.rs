@@ -28,8 +28,8 @@ use std::time::{Duration, Instant};
 pub const INFO_LIFE: Duration = Duration::from_secs(6);
 /// A notification from a printer (a job finished) stays longer.
 pub const PRINTER_LIFE: Duration = Duration::from_secs(20);
-/// At most this many cards are stacked; the rest are counted.
-const SHOWN_MAX: usize = 5;
+/// At most this many cards are stacked; the rest fold into "N more notices".
+const SHOWN_MAX: usize = 2;
 const WIDTH: f32 = 360.;
 /// A notification text up to this many characters (about two lines of the card) is shown
 /// whole, without "Show details".
@@ -108,6 +108,8 @@ pub enum Action {
     Reveal(std::path::PathBuf),
     /// Download the Prusa printer profiles (again, after a failure).
     PrusaProfilesDownload,
+    /// Undo the last step (a one-off result's card: Assemble).
+    Undo,
 }
 
 #[derive(Clone, Debug)]
@@ -183,6 +185,8 @@ pub struct Notifications {
     focus: Option<(u64, Instant)>,
     /// A focus request for a notification the next sync brings back.
     pending_focus: Option<(Option<u64>, String)>,
+    /// "N more notices" was opened: every card shows.
+    show_all: bool,
 }
 
 impl Notifications {
@@ -354,7 +358,21 @@ impl Notifications {
         if shown.is_empty() {
             return Vec::new();
         }
-        let hidden = shown.len().saturating_sub(SHOWN_MAX);
+        // The most important first; the rest fold into one line until it is opened (a
+        // focused card always shows).
+        if shown.len() <= SHOWN_MAX {
+            self.show_all = false;
+        }
+        let focused_index = self
+            .focus
+            .and_then(|(id, _)| shown.iter().position(|n| n.id == id));
+        let hidden = if self.show_all || focused_index.is_some_and(|i| i >= SHOWN_MAX) {
+            0
+        } else {
+            shown.len().saturating_sub(SHOWN_MAX)
+        };
+        let folded = shown.len() > SHOWN_MAX;
+        let mut fold_toggle = false;
         let mut actions = Vec::new();
         let mut close = None;
         let mut toggle = None;
@@ -370,14 +388,7 @@ impl Notifications {
                 let p = theme::of(ui);
                 ui.set_width(WIDTH);
                 ui.spacing_mut().item_spacing.y = 8.;
-                if hidden > 0 {
-                    ui.label(
-                        egui::RichText::new(format!("{hidden} more notification(s)"))
-                            .font(theme::sans(11.))
-                            .color(p.muted_alt),
-                    );
-                }
-                for n in shown.iter().skip(hidden) {
+                for n in shown.iter().take(shown.len() - hidden) {
                     let expanded = self.expanded.contains(&n.id);
                     let fade = n.life.map_or(1., |l| {
                         let left = l.as_secs_f32() - n.born.elapsed().as_secs_f32();
@@ -502,7 +513,31 @@ impl Notifications {
                         colour.gamma_multiply(fade),
                     );
                 }
+                if folded {
+                    let text = if hidden > 0 {
+                        format!(
+                            "▸ {hidden} more {}",
+                            if hidden == 1 { "notice" } else { "notices" }
+                        )
+                    } else {
+                        "▾ Show fewer".to_string()
+                    };
+                    egui::Frame::new()
+                        .fill(p.panel)
+                        .stroke(Stroke::new(1., p.border_raised))
+                        .corner_radius(8.)
+                        .inner_margin(egui::Margin::symmetric(12, 6))
+                        .show(ui, |ui| {
+                            ui.set_width(WIDTH - 24.);
+                            if crate::panels::widgets::link(ui, &text).clicked() {
+                                fold_toggle = true;
+                            }
+                        });
+                }
             });
+        if fold_toggle {
+            self.show_all = hidden > 0;
+        }
         for (id, a) in &actions {
             if *a == Action::Details {
                 toggle = Some(*id);
@@ -885,6 +920,10 @@ impl App {
             }
             Action::DismissImports => self.answer_import_offer(id),
             Action::PrusaProfilesDownload => self.retry_prusa_download(ctx),
+            Action::Undo => {
+                self.undo();
+                self.notifications.dismiss(id);
+            }
             Action::Reveal(path) => {
                 if let Err(e) = crate::library::reveal(&path) {
                     self.notify_error(
@@ -1101,6 +1140,13 @@ fn is_outside_warning(w: &str, name: &str) -> bool {
         rest.starts_with(" sticks out ")
             || rest.starts_with(" reaches into an excluded area of the bed")
     })
+}
+
+/// Where the notification stack's bottom sits above the 3D view's bottom edge in Prepare:
+/// over the hint row (which sits over the plate bar), so neither covers the other.
+pub fn prepare_bottom(ctx: &egui::Context) -> f32 {
+    // The hint pill's centre is 14 + bar + 6 + 8 up (`viewport::hint`), about 12 px tall.
+    14. + crate::viewport::icons::metrics(ctx).bar_height() + 6. + 8. + 12. + 8.
 }
 
 /// The key of a plate's failed-slice notification.
