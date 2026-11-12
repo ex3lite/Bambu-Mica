@@ -332,7 +332,14 @@ fn a_folded_section_hides_its_rows_but_search_and_the_filter_reveal_them() {
     // Unfold.
     w.click_header("Quality/Seam");
     assert!(w.keys().contains(&"seam_position"));
-    assert!(w.app.prefs.collapsed_sections.is_empty());
+    // (The folded cards share the list, UX C5.)
+    assert!(
+        w.app
+            .prefs
+            .collapsed_sections
+            .iter()
+            .all(|s| s.starts_with("card:"))
+    );
 }
 
 #[test]
@@ -494,4 +501,21 @@ fn cooling_folds_the_tools_the_plate_does_not_use() {
     w.app.prefs.collapsed_sections.push(folded.to_string());
     w.frames(2);
     assert_eq!(w.keys().iter().filter(|k| **k == "temperature").count(), 2);
+}
+
+/// Picking a topic folds the Printer and Filaments cards to one line each, and the folded
+/// lines open them again (UX C5).
+#[test]
+fn picking_a_topic_folds_the_printer_and_filament_cards() {
+    use crate::card_fold::{FILAMENTS, PRINTER};
+    let mut w = Window::new();
+    assert!(!w.app.card_folded(PRINTER) && !w.app.card_folded(FILAMENTS));
+    let rail_top = w.probe().rail[0].1.top();
+    w.click_topic("Quality");
+    assert!(w.app.card_folded(PRINTER) && w.app.card_folded(FILAMENTS));
+    // The rail moved up by the cards' height.
+    assert!(w.probe().rail[0].1.top() < rail_top - 40.);
+    w.app.set_card_folded(PRINTER, false);
+    w.frames(2);
+    assert!(!w.app.card_folded(PRINTER));
 }

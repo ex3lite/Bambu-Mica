@@ -15,6 +15,7 @@ mod brick_layers;
 mod brim_ears;
 mod builtin;
 mod calibration;
+mod card_fold;
 mod checks;
 #[cfg(test)]
 mod cli_parity_tests;

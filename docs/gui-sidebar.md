@@ -40,6 +40,21 @@ opens the filament editor; models in the 3D view use the swatch colour), Process
 saves into a user profile, or on a system preset opens *Save as*; ⋯ holds *Save as*, *Discard
 changes* and *Show all settings*).
 
+**Folding the cards** (UX C5, `card_fold.rs`). The Printer and Filaments cards fold to one line
+each: `▸ Snapmaker U1 · 0.4 nozzle ✎` and `▸ T1■ T2■ T3■ T4■ Generic PLA ×4 · M1■`. The ⌃ in a
+card's header folds it, a click on the line opens it again, and both fold by themselves when a
+settings topic is picked or the settings search takes the keyboard, so on a laptop the topic
+rail and the first settings start near the top. The state is remembered (as the folded
+sections are, `card:printer` and `card:filaments`).
+
+**Searching beyond the process** (UX C9, `panels/search_more.rs`). "Search all topics" also
+looks through the printer's and the filament's settings: matches the process topics do not
+list appear under "Printer settings · Snapmaker U1" and "Filament · T1 Generic PLA" (the first
+filament the plate prints), each with its value and *Open ›*, which opens that editor searching
+for the same words. "retract" now finds the retraction settings instead of "0 results". A
+process row found only by its help text shows the matching phrase under it ("…applies a scarf
+to the seam only on…").
+
 **Switching a preset with edits** (UX C3, `preset_switch.rs`). Picking another process or
 filament preset is one undo step (the undo snapshot holds the selected presets, so ⌘Z brings
 the old preset back with its edits). The edits made on the old preset are set aside and a small

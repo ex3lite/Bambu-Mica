@@ -403,6 +403,8 @@ struct Actions {
     fold: Vec<String>,
     more: Option<&'static str>,
     pick: Option<&'static str>,
+    /// *Open ›* on a printer or filament setting the search found (UX C9).
+    open_other: Option<(crate::settings::Tab, usize)>,
 }
 
 impl App {
@@ -506,6 +508,7 @@ impl App {
         let scroll_to_topic = std::mem::take(&mut self.editor.topic_picked);
         let mut search = self.editor.search.clone();
         let mut changed_only = self.editor.changed_only;
+        let mut fold_cards = false;
 
         let full = ui.available_rect_before_wrap();
         let compact = full.width() < COMPACT_BELOW;
@@ -582,6 +585,13 @@ impl App {
                 }
                 ui.scope_builder(egui::UiBuilder::new().max_rect(field), |ui| {
                     widgets::search_field(ui, search_id, &mut search, "Search all topics", "");
+                    // The search taking the keyboard folds the cards above (UX C5).
+                    let focused = ui.memory(|m| m.has_focus(search_id.with("search")));
+                    let had = search_id.with("had-focus");
+                    if focused && !ui.data(|d| d.get_temp::<bool>(had).unwrap_or(false)) {
+                        fold_cards = true;
+                    }
+                    ui.data_mut(|d| d.insert_temp(had, focused));
                 });
                 let chip_response =
                     ui.interact(chip, ui.make_persistent_id("changed-chip"), Sense::click());
@@ -711,13 +721,27 @@ impl App {
                         topic_marks.push((i, row_count(sections)));
                     }
                     draw_results(ui, &env, &topics, &plans, &mut drawn);
+                    // The printer's and the filaments' settings too, under their own
+                    // headings (UX C9).
+                    let others = if env.searching() {
+                        let skip: std::collections::BTreeSet<&str> = topics
+                            .iter()
+                            .flat_map(|t| t.groups.iter().chain(&t.more))
+                            .flat_map(|g| g.rows.iter().map(|r| r.key))
+                            .collect();
+                        env.app.other_search_groups(env.search, &skip)
+                    } else {
+                        vec![]
+                    };
                     if total == 0 {
                         ui.add_space(14.);
                         ui.horizontal(|ui| {
                             ui.add_space(LEFT);
                             ui.label(
-                                egui::RichText::new(if env.searching() {
-                                    "No setting matches the search."
+                                egui::RichText::new(if env.searching() && !others.is_empty() {
+                                    "No process setting matches; the printer and filament settings below do."
+                                } else if env.searching() {
+                                    "No setting matches the search, also among the printer and filament settings."
                                 } else {
                                     "Every setting is as the preset has it."
                                 })
@@ -726,6 +750,10 @@ impl App {
                             );
                         });
                     }
+                    if let Some(open) = super::search_more::draw(ui, &others, env.search) {
+                        drawn.actions.open_other = Some(open);
+                    }
+                    let total = total + others.iter().map(|g| g.hits.len()).sum::<usize>();
                     (
                         if env.searching() {
                             "Search results".to_string()
@@ -951,9 +979,19 @@ impl App {
         }
 
         // Apply what the frame asked for.
+        if let Some((tab, tool)) = actions.open_other {
+            self.open_search_hit(tab, tool, &search);
+        }
         self.editor.search = search;
         self.editor.changed_only = changed_only;
+        if fold_cards && !preview_rail {
+            self.fold_cards();
+        }
         if let Some(topic) = actions.pick {
+            // Picking a topic folds the Printer and Filaments cards (UX C5).
+            if !preview_rail {
+                self.fold_cards();
+            }
             // A topic shows that topic: search and filter end.
             self.editor.search.clear();
             self.editor.changed_only = false;
@@ -1138,6 +1176,12 @@ fn draw_rows(ui: &mut egui::Ui, env: &Env<'_>, section: &PlanSection<'_>, st: &m
                 editor::long_text(ui, r.key, &ctx, &mut e);
             } else {
                 editor::row(ui, r.key, Some(&r.label), &ctx, &mut e);
+            }
+            // Found by its help text only: the phrase that matched (UX C9).
+            if env.searching()
+                && let Some(s) = super::search_more::help_snippet(&r.label, r.key, env.search)
+            {
+                super::search_more::snippet_line(ui, &s);
             }
             st.probe.rows.push(ProbeRow {
                 topic: section.topic,

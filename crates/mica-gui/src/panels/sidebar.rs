@@ -104,9 +104,18 @@ impl App {
                             card.response.rect,
                         );
                     } else {
+                        // Each card folds to one line (UX C5, `card_fold.rs`).
                         let cards = ui.scope(|ui| {
-                            self.printer_card(ui);
-                            self.filament_card(ui);
+                            if self.card_folded(crate::card_fold::PRINTER) {
+                                self.printer_line(ui);
+                            } else {
+                                self.printer_card(ui);
+                            }
+                            if self.card_folded(crate::card_fold::FILAMENTS) {
+                                self.filaments_line(ui);
+                            } else {
+                                self.filament_card(ui);
+                            }
                         });
                         crate::tour::anchor(
                             ui,
@@ -407,8 +416,10 @@ impl App {
             .map(mica_core::rules::Rules::of)
             .unwrap_or_else(|| self.profiles.profile_rules());
         let mut rules_clicked = false;
+        let mut fold = false;
         card(ui, |ui| {
             widgets::card_header(ui, "Printer", |ui| {
+                fold = Self::fold_button(ui);
                 let badge = widgets::badge(
                     ui,
                     crate::settings::rules_badge(rules),
@@ -589,6 +600,9 @@ impl App {
         if open_add {
             self.open_add_printer();
         }
+        if fold {
+            self.set_card_folded(crate::card_fold::PRINTER, true);
+        }
         if edit {
             self.dialogs.printer_editor = !self.dialogs.printer_editor;
         }
@@ -669,8 +683,10 @@ impl App {
             labels: &labels,
             removable: &removable,
         };
+        let mut fold = false;
         card(ui, |ui| {
             widgets::card_header(ui, if tools > 1 { "Filaments" } else { "Filament" }, |ui| {
+                fold = Self::fold_button(ui);
                 if tools == 1
                     && widgets::icon_button(
                         ui,
@@ -1115,6 +1131,9 @@ impl App {
         }
         if let Some(act) = switch_act {
             self.preset_switch_act(act);
+        }
+        if fold {
+            self.set_card_folded(crate::card_fold::FILAMENTS, true);
         }
         if let Some((tool, action)) = popover_action {
             let id = ui
