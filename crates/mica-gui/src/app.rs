@@ -347,6 +347,9 @@ pub struct App {
     /// What each plate names ([`crate::filaments`]), by plate id, epoch, configuration
     /// generation and with/without settings: read every frame by the Filaments card.
     pub(crate) filament_refs: std::cell::RefCell<crate::filaments::RefCache>,
+    /// Where each plate prints each filament (`tool_sharing`), by plate id, epoch and
+    /// configuration generation.
+    pub(crate) span_cache: std::cell::RefCell<crate::tool_sharing::SpanCache>,
     /// The native file dialog on screen (a sheet on macOS) and what its answer does.
     pub(crate) file_dialog: Option<crate::file_dialog::Pending>,
     /// Completed slices by what determines their G-code (see `slice_cache`).
@@ -751,6 +754,7 @@ impl App {
             config_generation: 0,
             bed_configs: Default::default(),
             filament_refs: Default::default(),
+            span_cache: Default::default(),
             file_dialog: None,
             slice_cache: Default::default(),
             job_inputs: None,
@@ -1304,6 +1308,33 @@ impl App {
                             }
                         }
                     }
+                    // A shared tool: the print pauses where its next filament begins, saying
+                    // what to load (Orca's pause does not show its message: Mica's own G-code).
+                    let colours = self.tool_colours_rgba();
+                    let pause = self
+                        .effective_config()
+                        .and_then(|c| c.string("pause_print_gcode").map(str::to_string))
+                        .unwrap_or_default();
+                    for s in &tools.swaps {
+                        let colour = colours
+                            .get(s.filament)
+                            .map(|c| {
+                                format!(" ({})", crate::mixes::colour_name([c[0], c[1], c[2]]))
+                            })
+                            .unwrap_or_default();
+                        let mut item = mica_core::custom_gcode::Item::new(
+                            f64::from(s.z),
+                            mica_core::custom_gcode::Kind::Custom,
+                            s.tool + 1,
+                        );
+                        item.extra = format!(
+                            "M117 Load F{}{colour} on tool {}\n{pause}",
+                            s.filament + 1,
+                            s.tool + 1
+                        );
+                        custom_gcode.items.push(item);
+                    }
+                    custom_gcode.sort();
                 }
                 crate::slice_cache::Job::Objects(objects, custom_gcode)
             }

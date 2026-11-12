@@ -90,12 +90,24 @@ pub fn resize(c: &mut Config, n: usize, dialect: Option<orca::Dialect>) {
 
 /// Which filament each tool of a plate prints (zero-based), and the plate's renumbering from
 /// one-based filament (and mixed color) numbers to tool numbers.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ToolMap {
-    /// `slots[tool]` = the filament on that tool.
+    /// `slots[tool]` = the filament on that tool (at the start, with [`Self::swaps`]).
     pub slots: Vec<usize>,
     /// One-based filament (or mixed color) -> tool, where they differ.
     pub map: BTreeMap<usize, usize>,
+    /// Tools that change filament on the way up (more filaments than tools, at heights that
+    /// do not overlap: `crate::tool_sharing`), bottom to top.
+    pub swaps: Vec<Swap>,
+}
+
+/// From height `z` (mm) tool `tool` prints filament `filament` (zero-based): the print pauses
+/// there to load it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swap {
+    pub z: f32,
+    pub tool: usize,
+    pub filament: usize,
 }
 
 impl ToolMap {
@@ -171,7 +183,11 @@ pub fn assign(
             map.insert(id, id - filaments + tools);
         }
     }
-    Ok(ToolMap { slots, map })
+    Ok(ToolMap {
+        slots,
+        map,
+        swaps: vec![],
+    })
 }
 
 /// The configuration of a plate's tools: tool t takes the per-filament values of filament
@@ -236,8 +252,40 @@ impl App {
         found
     }
 
+    /// The tools plate `i`'s settings print with (one-based): the plate's own tool settings and
+    /// the print's where they print something (support tools with supports or a raft, the
+    /// tower's tool with a tower).
+    pub(crate) fn setting_tools(&self, i: usize) -> BTreeSet<usize> {
+        let mut used = BTreeSet::new();
+        let plate = self.plates.plate(i);
+        for k in crate::mixes::TOOL_KEYS {
+            if let Some(t) = plate.overrides.get(k).and_then(|v| v.trim().parse().ok()) {
+                used.insert(t);
+            }
+        }
+        if let Some(c) = self.effective_config() {
+            let supports = c.bool("support_material").unwrap_or(false)
+                || c.int("raft_layers").unwrap_or(0) > 0;
+            for k in crate::mixes::TOOL_KEYS {
+                let applies = match k {
+                    "support_material_extruder" | "support_material_interface_extruder" => supports,
+                    "wipe_tower_extruder" => c.bool("wipe_tower").unwrap_or(false),
+                    _ => true,
+                };
+                if applies && let Some(t) = c.raw(k).and_then(|v| v.trim().parse().ok()) {
+                    used.insert(t);
+                }
+            }
+        }
+        used.remove(&0);
+        used
+    }
+
     fn find_references(&self, i: usize, settings: bool) -> BTreeSet<usize> {
         let mut used: BTreeSet<usize> = BTreeSet::new();
+        if settings {
+            used.extend(self.setting_tools(i));
+        }
         let mut add = |t: usize| {
             if t > 0 {
                 used.insert(t);
@@ -250,27 +298,6 @@ impl App {
                 .filter_map(|k| o.get(*k)?.trim().parse().ok())
                 .collect()
         };
-        if settings {
-            for t in tool_settings(&plate.overrides) {
-                add(t);
-            }
-            if let Some(c) = self.effective_config() {
-                let supports = c.bool("support_material").unwrap_or(false)
-                    || c.int("raft_layers").unwrap_or(0) > 0;
-                for k in crate::mixes::TOOL_KEYS {
-                    let applies = match k {
-                        "support_material_extruder" | "support_material_interface_extruder" => {
-                            supports
-                        }
-                        "wipe_tower_extruder" => c.bool("wipe_tower").unwrap_or(false),
-                        _ => true,
-                    };
-                    if applies && let Some(t) = c.raw(k).and_then(|v| v.trim().parse().ok()) {
-                        add(t);
-                    }
-                }
-            }
-        }
         for o in &plate.objects {
             for t in o.tools.0.iter().flatten() {
                 add(t + 1);
@@ -382,28 +409,98 @@ impl App {
         FullSpectrum::new(list, count).ok()
     }
 
-    /// Plate `i`'s filaments on the printer's tools ([`assign`]), or why they do not fit.
+    /// Plate `i`'s filaments on the printer's tools ([`assign`]); with more than it has tools,
+    /// shared by height ([`crate::tool_sharing`]); or why they do not fit.
     pub(crate) fn plate_tools(&self, i: usize) -> Result<ToolMap, String> {
         let tools = self.profiles.tool_count();
         let filaments = self.filament_count();
         let used = self.plate_filaments(i, true);
-        assign(
-            &used,
-            filaments,
-            tools,
-            &self.mixes.list.iter().map(|m| m.id).collect::<Vec<_>>(),
-            &self.plates.plate(i).filament_tools,
-        )
-        .map_err(|_| {
-            let names: Vec<String> = used.iter().map(|f| format!("F{}", f + 1)).collect();
-            format!(
-                "{} uses {} filaments ({}), the printer has {tools} tools; move some to \
-                 another plate, or print some parts with the same filament",
-                self.plates.plate(i).name,
-                used.len(),
-                names.join(", ")
-            )
-        })
+        let mixes: Vec<usize> = self.mixes.list.iter().map(|m| m.id).collect();
+        let pins = &self.plates.plate(i).filament_tools;
+        if let Ok(m) = assign(&used, filaments, tools, &mixes, pins) {
+            return Ok(m);
+        }
+        let name = &self.plates.plate(i).name;
+        let mut spans = self.cached_filament_spans(i);
+        // A filament the plate names without a place it prints: every height.
+        let top = spans.values().map(|s| s.1).fold(0f32, f32::max);
+        for &f in &used {
+            spans.entry(f).or_insert((0., top));
+        }
+        spans.retain(|f, _| used.contains(f));
+        // Two layers between one filament's end and the next one's start on a tool.
+        let layer = self
+            .effective_config()
+            .and_then(|c| c.float("layer_height"))
+            .unwrap_or(0.2) as f32;
+        match crate::tool_sharing::share(&spans, filaments, tools, &mixes, pins, layer * 2.) {
+            Ok(m) => {
+                // A tool keeps its temperatures and flow: only filaments of one type share it.
+                let c = self.effective_config();
+                let pauses = c
+                    .as_ref()
+                    .and_then(|c| c.string("pause_print_gcode"))
+                    .is_some_and(|g| !g.trim().is_empty());
+                if !m.swaps.is_empty() && !pauses {
+                    return Err(format!(
+                        "{name} needs {} filaments on {tools} tools: a tool would change \
+                         filament on the way up, but the printer has no pause G-code \
+                         (Printer settings › Custom G-code)",
+                        used.len()
+                    ));
+                }
+                let kind = |f: usize| {
+                    c.as_ref()
+                        .and_then(|c| c.string_at("filament_type", f))
+                        .unwrap_or("")
+                        .to_string()
+                };
+                for s in &m.swaps {
+                    let first = m.slots[s.tool];
+                    if kind(first) != kind(s.filament) {
+                        return Err(format!(
+                            "{name}: F{} ({}) would follow F{} ({}) on tool {}; a tool only \
+                             changes to a filament of the same type",
+                            s.filament + 1,
+                            kind(s.filament),
+                            first + 1,
+                            kind(first),
+                            s.tool + 1
+                        ));
+                    }
+                }
+                Ok(m)
+            }
+            Err(o) => {
+                let names: Vec<String> =
+                    o.filaments.iter().map(|f| format!("F{}", f + 1)).collect();
+                Err(format!(
+                    "{name} prints {} filaments at once between {:.1} and {:.1} mm ({}), the \
+                     printer has {tools} tools; print a part there with another filament, or \
+                     move it to another plate",
+                    o.filaments.len(),
+                    o.from,
+                    o.to,
+                    names.join(", ")
+                ))
+            }
+        }
+    }
+
+    /// [`Self::filament_spans`], kept per plate edit and configuration.
+    fn cached_filament_spans(&self, i: usize) -> BTreeMap<usize, crate::tool_sharing::Span> {
+        let plate = self.plates.plate(i);
+        let key = (plate.id, plate.epoch, self.config_generation);
+        if let Some(hit) = self.span_cache.borrow().get(&key) {
+            return hit.clone();
+        }
+        let spans = self.filament_spans(i);
+        let mut cache = self.span_cache.borrow_mut();
+        if cache.len() > 16 {
+            cache.clear();
+        }
+        cache.insert(key, spans.clone());
+        spans
     }
 }
 
@@ -413,7 +510,13 @@ impl App {
     /// slice (more filaments than tools) keeps filament n on tool n.
     pub(crate) fn tool_of(&self, plate: usize, filament: usize) -> Option<usize> {
         match self.plate_tools(plate) {
-            Ok(m) => m.slots.iter().position(|&f| f == filament),
+            Ok(m) => m.slots.iter().position(|&f| f == filament).or_else(|| {
+                // A filament loaded on the way up (a shared tool).
+                m.swaps
+                    .iter()
+                    .find(|s| s.filament == filament)
+                    .map(|s| s.tool)
+            }),
             Err(_) => (filament < self.profiles.tool_count()).then_some(filament),
         }
     }

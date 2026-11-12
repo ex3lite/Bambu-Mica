@@ -98,6 +98,7 @@ mod state;
 mod textures;
 mod theme;
 mod tool_remap;
+mod tool_sharing;
 mod tour;
 #[cfg(test)]
 mod tour_tests;

@@ -105,7 +105,17 @@ backend protocol logic stays in `mica-printhost` and is registered there.
   tools: a filament stays on its own tool when the printer has it, the others take the free
   tools; right-click a row › *Print on this plate with* ▸ T1… pins it (saved with the plate,
   `mica_filament_tools` in its metadata). A plate that uses more filaments than there are
-  tools does not slice and names them. *Remove filament* is offered for a filament beyond the
+  tools shares tools by height (`tool_sharing.rs`): where each filament prints is measured
+  (bodies face by face with a model part's own tool on its faces, painted areas by their
+  leaves, parts, modifiers and height ranges by their extent, mixed colors as their
+  components; supports, the tower and the plate's tool settings at every height), and a
+  filament that starts at least two layers above where another ends takes that tool after it
+  (an empty tool first, else the one freed last). At its first height the print stops with
+  `M117 Load F6 (blue) on tool 4` and the printer's pause G-code (a custom G-code item: Orca's
+  pause shows no message), and the tool carries on with it. Only filaments of one type share
+  a tool (it keeps its temperatures); a printer without pause G-code cannot share. Where more
+  filaments print at the same height than there are tools, the plate does not slice and says
+  where ("prints 5 filaments at once between 58.3 and 74.1 mm (F1, F2, F3, F4, F5)"). *Remove filament* is offered for a filament beyond the
   tools that nothing uses; the later ones move down. Sync and the printer comparison work per
   tool of the current plate: the spool on T3 is compared with (and synced into) the filament
   the plate prints there. Design: [project-conversion.md](project-conversion.md#filaments-and-tools-built-first).

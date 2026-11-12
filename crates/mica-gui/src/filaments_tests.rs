@@ -116,9 +116,103 @@ fn a_plate_with_more_filaments_than_tools_does_not_slice() {
         .insert("solid_infill_extruder".into(), "5".into());
     app.changed();
     let e = app.job_config(0).unwrap_err();
+    // Both cubes print every height: no tool can be shared.
     assert!(
-        e.contains("uses 5 filaments") && e.contains("4 tools"),
+        e.contains("prints 5 filaments at once between 0.0 and 20.0 mm") && e.contains("4 tools"),
         "{e}"
+    );
+}
+
+/// Five filaments on the U1's four tools, two of them at separate heights (height ranges of
+/// one cube): they share a tool, the print pausing where the upper one begins.
+#[test]
+fn filaments_at_separate_heights_share_a_tool_with_a_pause() {
+    let ctx = egui::Context::default();
+    let Some(mut app) = u1_six(&ctx) else {
+        return;
+    };
+    let p = &mut app.plates.current_mut().objects[0];
+    p.set_tool(0);
+    p.tools.0[1] = Some(2);
+    let q = &mut app.plates.current_mut().objects[1];
+    q.set_tool(1);
+    for (lo, hi, f) in [(0., 10., "5"), (10.6, 20., "6")] {
+        let mut r = crate::scene::HeightRange::new(lo, hi);
+        r.overrides.insert("extruder".into(), f.into());
+        q.height_ranges.push(r);
+    }
+    app.changed();
+    let tools = app.plate_tools(0).unwrap();
+    assert_eq!(tools.slots, vec![0, 1, 2, 4], "F5 starts on the free T4");
+    assert_eq!(
+        tools.swaps,
+        vec![crate::filaments::Swap {
+            z: 10.6,
+            tool: 3,
+            filament: 5
+        }],
+        "F6 follows it on T4 from 10.6 mm"
+    );
+    assert_eq!(app.tool_of(0, 5), Some(3));
+    let crate::slice_cache::Job::Objects(o, custom) = app.slice_job(0) else {
+        panic!("an ordinary plate");
+    };
+    let ranges: Vec<_> = o[1]
+        .height_ranges
+        .iter()
+        .map(|r| r.overrides["extruder"].clone())
+        .collect();
+    assert_eq!(ranges, ["4", "4"], "both print as T4");
+    let pause = custom
+        .items
+        .iter()
+        .find(|i| i.extra.starts_with("M117 Load F6 ("))
+        .expect("a pause");
+    assert!((pause.print_z - 10.6).abs() < 1e-4);
+    // Sliced: the message and the printer's pause G-code once, on the layer at 10.6 mm, with
+    // T4 printing on both sides of it.
+    let inputs = app.slice_inputs(0).unwrap();
+    let crate::slice_cache::Job::Objects(objects, custom) = &inputs.job else {
+        panic!("an ordinary plate");
+    };
+    let f = crate::worker::slice_with_custom_gcode(
+        objects.clone(),
+        custom.clone(),
+        inputs.config.clone(),
+        &std::sync::atomic::AtomicBool::new(false),
+        &|_| {},
+    )
+    .unwrap();
+    let gcode = std::fs::read_to_string(f.preview.job.path.join("print.gcode")).unwrap();
+    let pause_gcode = inputs
+        .config
+        .string("pause_print_gcode")
+        .unwrap()
+        .to_string();
+    let message = "\nM117 Load F6 (Blue) on tool 4\n";
+    let pause = gcode.find(message).expect("the message");
+    assert_eq!(gcode.matches(message).count(), 1, "one pause");
+    assert!(
+        gcode[pause + message.len()..].starts_with(&pause_gcode),
+        "the printer's pause G-code ({pause_gcode}) follows"
+    );
+    let before = &gcode[..pause];
+    let z = before
+        .rfind(";Z:")
+        .map(|k| {
+            before[k + 3..]
+                .lines()
+                .next()
+                .unwrap()
+                .trim()
+                .parse::<f64>()
+                .unwrap()
+        })
+        .expect("a layer before the pause");
+    assert!((10.4..=10.8).contains(&z), "the pause is at {z} mm");
+    assert!(
+        before.contains("\nT3") && gcode[pause..].contains("\nT3"),
+        "T4 on both sides"
     );
 }
 
