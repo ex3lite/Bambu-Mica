@@ -89,6 +89,14 @@ the first face's centre on the second's. Esc drops the first face, again leaves.
   normal and 0.02 mm of its plane (`snap::flat_region`, over an edge adjacency cached per
   mesh). Its centre is the area-weighted centroid, so a cut face with a socket in it centres on
   its outline. The face under the pointer is highlighted before the click.
+- **Its match**: after the first click Mica looks for the face it most likely goes against
+  (`snap::find_mate`): a flat face of another piece on the plate, of a similar area (half to
+  twice), not already taken (no other piece's face lies on it, opposite), whose outline
+  matches within 0.5 mm on average at the best turn; a smaller area difference breaks ties.
+  The two sides of a cut share their outline, so on a split model this is the socket the
+  piece came out of; on a sculpted figure, the small glue tabs, not the large visible flats.
+  It is lit magenta and **Enter** snaps there; clicking any other face still works. The
+  regions are found once per mesh and cached (about 0.1 s for a 400k-triangle figure).
 - **What moves**: a part onto its own object (body or another part) moves. A whole object, or
   a part of another object, becomes a **part** of the object it snaps to, keeping its tool:
   an object on its own always rests on the bed, a part can sit anywhere. The object's body

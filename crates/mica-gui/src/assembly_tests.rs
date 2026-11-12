@@ -428,3 +428,65 @@ fn snap_to_face_stands_a_piece_on_another_and_turns_it() {
     app.undo();
     assert_eq!(app.plates.current().objects.len(), 2, "two undo steps");
 }
+
+/// A 30 × 20 base on a small foot, and a loose 30 × 20 × 40 block: the block's end finds the
+/// base's free top (its bottom is taken by the foot; no other face is the same shape).
+#[test]
+fn snap_finds_the_free_face_with_the_same_outline() {
+    let ctx = egui::Context::default();
+    let path = dir("mate").join("pieces.3mf");
+    let p = Project {
+        objects: vec![
+            piece(
+                1,
+                "base.stl",
+                [30., 20., 10.],
+                1,
+                moved(80., 100., 5.),
+                moved(0., 0., 5.),
+            ),
+            piece(
+                2,
+                "foot.stl",
+                [10., 10., 2.],
+                1,
+                moved(40., 100., 1.),
+                moved(0., 0., -1.),
+            ),
+            piece(
+                3,
+                "block.stl",
+                [30., 20., 40.],
+                2,
+                moved(160., 100., 20.),
+                moved(300., 0., 20.),
+            ),
+        ],
+        ..Default::default()
+    };
+    threemf::write(&path, &p, Flavour::Orca).unwrap();
+    let mut app = open(&ctx, &path);
+    app.assemble();
+    let objects = app.plates.current().objects.clone();
+    assert_eq!(objects.len(), 2, "base and foot assembled, the block apart");
+    let by_name = |n: &str| objects.iter().find(|o| o.name == n).unwrap();
+    let (base, block) = (by_name("base assembly"), by_name("block.stl"));
+    let mut cache = crate::snap::Cache::default();
+    let (lo, hi) = block.bounds();
+    let top = crate::snap::face_under(
+        &objects,
+        &mut cache,
+        (lo + hi) / 2. + Vec3::Z * 100.,
+        -Vec3::Z,
+    )
+    .expect("the block's top");
+    let mate = crate::snap::find_mate(&objects, &mut cache, &top).expect("a match");
+    assert_eq!((mate.object, mate.volume), (base.id, None), "on the base");
+    assert!(
+        mate.normal.z > 0.99,
+        "its top, not its bottom: {}",
+        mate.normal
+    );
+    let (_, base_hi) = base.bounds();
+    assert!((mate.centre.z - base_hi.z).abs() < 1e-3);
+}

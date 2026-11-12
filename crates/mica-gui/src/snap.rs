@@ -10,8 +10,9 @@
 //! a part snapped onto another object, becomes a part of the object it snaps to (an object on
 //! its own always rests on the bed, a part can sit anywhere). The turn about the shared axis,
 //! the one thing two faces leave open, is the one where the faces' outlines match best (the two
-//! sides of a cut have the same outline); the notice's quarter turns change it. See
-//! `docs/assembly.md`.
+//! sides of a cut have the same outline); the notice's quarter turns change it. After the first
+//! click the face it most likely goes against (the free face of another piece with the same
+//! outline, [`find_mate`]) is lit, and Enter snaps there. See `docs/assembly.md`.
 
 use crate::app::App;
 use crate::scene::{self, Object, Volume, picking};
@@ -82,10 +83,49 @@ impl Adjacency {
     }
 }
 
-/// Adjacency per mesh (by its `Arc`), kept while the mesh lives in the scene.
+/// A flat region of a mesh in its own coordinates (see [`Cache::regions`]).
+pub struct LocalRegion {
+    seed: usize,
+    triangles: Vec<[Vec3; 3]>,
+}
+
+impl LocalRegion {
+    /// The region placed by `m` as a face of `object` (and its part `volume`).
+    fn placed(&self, m: Mat4, object: u64, volume: Option<u64>) -> Face {
+        let flip = m.determinant() < 0.;
+        let triangles: Vec<[Vec3; 3]> = self
+            .triangles
+            .iter()
+            .map(|t| t.map(|p| m.transform_point3(p)))
+            .collect();
+        let (mut sum, mut centre, mut normal) = (0f32, Vec3::ZERO, Vec3::ZERO);
+        for t in &triangles {
+            let n = (t[1] - t[0]).cross(t[2] - t[0]);
+            let n = if flip { -n } else { n };
+            let a = n.length() * 0.5;
+            sum += a;
+            centre += (t[0] + t[1] + t[2]) / 3. * a;
+            normal += n;
+        }
+        Face {
+            object,
+            volume,
+            normal: normal.normalize_or_zero(),
+            centre: if sum > 0. { centre / sum } else { Vec3::ZERO },
+            triangles: Arc::new(triangles),
+            seed: self.seed,
+        }
+    }
+}
+
+/// Flat regions smaller than this (mm²) are not offered as matches.
+const MIN_MATCH_AREA: f32 = 5.;
+
+/// Adjacency and flat regions per mesh (by its `Arc`), kept while the mesh lives in the scene.
 #[derive(Default)]
 pub struct Cache {
     entries: HashMap<usize, (Arc<TriangleMesh>, Arc<Adjacency>)>,
+    regions: HashMap<usize, (Arc<TriangleMesh>, Arc<Vec<LocalRegion>>)>,
 }
 
 impl Cache {
@@ -100,13 +140,41 @@ impl Cache {
         self.entries.insert(key, (mesh.clone(), a.clone()));
         a
     }
+    /// Every flat region of `mesh` of at least [`MIN_MATCH_AREA`], in its own coordinates.
+    fn regions(&mut self, mesh: &Arc<TriangleMesh>) -> Arc<Vec<LocalRegion>> {
+        let key = Arc::as_ptr(mesh) as usize;
+        if let Some((m, r)) = self.regions.get(&key)
+            && Arc::ptr_eq(m, mesh)
+        {
+            return r.clone();
+        }
+        let adjacency = self.get(mesh);
+        let mut seen = vec![false; mesh.faces.len()];
+        let mut out = vec![];
+        for f in 0..mesh.faces.len() {
+            if !seen[f] {
+                let r = flood(mesh, &adjacency, Mat4::IDENTITY, f, &mut seen);
+                if r.area >= MIN_MATCH_AREA {
+                    out.push(LocalRegion {
+                        seed: f,
+                        triangles: r.triangles,
+                    });
+                }
+            }
+        }
+        let out = Arc::new(out);
+        self.regions.insert(key, (mesh.clone(), out.clone()));
+        out
+    }
     /// Drops meshes no longer in `objects`.
     pub fn retain(&mut self, objects: &[Object]) {
-        self.entries.retain(|_, (m, _)| {
+        let live = |m: &Arc<TriangleMesh>| {
             objects.iter().any(|o| {
                 Arc::ptr_eq(&o.mesh, m) || o.volumes.iter().any(|v| Arc::ptr_eq(&v.mesh, m))
             })
-        });
+        };
+        self.entries.retain(|_, (m, _)| live(m));
+        self.regions.retain(|_, (m, _)| live(m));
     }
 }
 
@@ -119,25 +187,8 @@ pub fn flat_region(
     face: usize,
 ) -> (Vec3, Vec3, Vec<[Vec3; 3]>) {
     let mut seen = vec![false; mesh.faces.len()];
-    let r = flood(mesh, adjacency, m, face, &mut seen, Tolerance::FLAT);
+    let r = flood(mesh, adjacency, m, face, &mut seen);
     (r.normal, r.centre, r.triangles)
-}
-
-/// How far a flat region reaches: neighbours within `angle` (degrees) of the clicked
-/// triangle's normal, `plane` mm of its plane and `reach` mm of it.
-#[derive(Clone, Copy)]
-struct Tolerance {
-    angle: f32,
-    plane: f32,
-    reach: f32,
-}
-
-impl Tolerance {
-    const FLAT: Self = Self {
-        angle: ANGLE,
-        plane: PLANE,
-        reach: f32::INFINITY,
-    };
 }
 
 /// A flat region found by [`flood`].
@@ -148,15 +199,14 @@ struct Region {
     triangles: Vec<[Vec3; 3]>,
 }
 
-/// The flat region around `face` (see [`flat_region`]) within `tolerance`; marks its faces
-/// in `seen`.
+/// The flat region around `face` (see [`flat_region`]); marks its faces in `seen`, which the
+/// flood does not cross, so one buffer walks every region of a mesh once ([`Cache::regions`]).
 fn flood(
     mesh: &TriangleMesh,
     adjacency: &Adjacency,
     m: Mat4,
     face: usize,
     seen: &mut [bool],
-    tolerance: Tolerance,
 ) -> Region {
     let flip = m.determinant() < 0.;
     let world =
@@ -167,7 +217,7 @@ fn flood(
     };
     let seed = world(face);
     let n0 = normal_of(&seed).normalize_or_zero();
-    let cos = tolerance.angle.to_radians().cos();
+    let cos = ANGLE.to_radians().cos();
     let mut stack = vec![face];
     seen[face] = true;
     let mut tris = vec![];
@@ -187,12 +237,7 @@ fn flood(
             }
             let u = world(g);
             let ng = normal_of(&u).normalize_or_zero();
-            if ng.dot(n0) >= cos
-                && u.iter().all(|p| {
-                    n0.dot(*p - seed[0]).abs() <= tolerance.plane
-                        && p.distance(seed[0]) <= tolerance.reach
-                })
-            {
+            if ng.dot(n0) >= cos && u.iter().all(|p| n0.dot(*p - seed[0]).abs() <= PLANE) {
                 seen[g] = true;
                 stack.push(g);
             }
@@ -257,32 +302,6 @@ fn area(triangles: &[[Vec3; 3]]) -> f32 {
         .sum()
 }
 
-/// `face` grown until its area reaches about `want` mm²: a socket exported as two or three
-/// facets a few degrees apart is one face to snap against. Looser steps up to 8° and 1 mm off
-/// the clicked triangle's plane, within `reach` mm of it; `None` when no step gets close
-/// (a smaller face is then just smaller).
-fn grown(mesh: &TriangleMesh, m: Mat4, face: &Face, want: f32, reach: f32) -> Option<Face> {
-    let adjacency = Adjacency::new(mesh);
-    for (angle, plane) in [(2., 0.1), (4., 0.3), (6., 0.6), (8., 1.)] {
-        let mut seen = vec![false; mesh.faces.len()];
-        let tolerance = Tolerance {
-            angle,
-            plane,
-            reach,
-        };
-        let r = flood(mesh, &adjacency, m, face.seed, &mut seen, tolerance);
-        if r.area >= want * 0.9 {
-            return (r.area <= want * 1.3).then(|| Face {
-                normal: r.normal,
-                centre: r.centre,
-                triangles: Arc::new(r.triangles),
-                ..face.clone()
-            });
-        }
-    }
-    None
-}
-
 /// Points along a flat region's outline (the edges only one of its triangles has), relative to
 /// `centre`; every corner when the region has no open edge.
 fn outline(triangles: &[[Vec3; 3]], centre: Vec3) -> Vec<Vec3> {
@@ -322,9 +341,9 @@ fn outline(triangles: &[[Vec3; 3]], centre: Vec3) -> Vec<Vec3> {
 /// The turn (radians) about `axis` that best lays outline `a` onto outline `b` (both about
 /// their centres, in the plane across `axis`): the smallest mean distance from each point of
 /// `a` to the nearest of `b`, searched in 2° steps, then refined to 0.1°.
-fn best_turn(a: &[Vec3], b: &[Vec3], axis: Vec3) -> f32 {
+fn best_turn(a: &[Vec3], b: &[Vec3], axis: Vec3) -> (f32, f32) {
     if a.is_empty() || b.is_empty() {
-        return 0.;
+        return (0., f32::INFINITY);
     }
     // At most ~200 points each: the search stays a few milliseconds.
     let thin = |v: &[Vec3]| -> Vec<Vec3> {
@@ -357,17 +376,23 @@ fn best_turn(a: &[Vec3], b: &[Vec3], axis: Vec3) -> f32 {
         best
     };
     let coarse = search(0., 358f32.to_radians(), 2f32.to_radians(), (0., cost(0.)));
-    search(
+    let (angle, total) = search(
         coarse.0 - 2f32.to_radians(),
         coarse.0 + 2f32.to_radians(),
         0.1f32.to_radians(),
         coarse,
-    )
-    .0
+    );
+    (angle, total / a.len() as f32)
 }
 
 /// [`snap_transform`] turned about the shared axis so the faces' outlines match best.
 pub fn fitted_transform(a: &Face, b: &Face) -> Mat4 {
+    fit(a, b).0
+}
+
+/// [`fitted_transform`] and how well the outlines then match: the mean distance (mm) from a
+/// point of `a`'s outline to the nearest of `b`'s.
+fn fit(a: &Face, b: &Face) -> (Mat4, f32) {
     let s = snap_transform(a, b);
     let r = Quat::from_rotation_arc(a.normal, -b.normal);
     let pa: Vec<Vec3> = outline(&a.triangles, a.centre)
@@ -375,11 +400,59 @@ pub fn fitted_transform(a: &Face, b: &Face) -> Mat4 {
         .map(|p| r * p)
         .collect();
     let pb = outline(&b.triangles, b.centre);
-    let turn = best_turn(&pa, &pb, b.normal);
-    Mat4::from_translation(b.centre)
+    let (turn, error) = best_turn(&pa, &pb, b.normal);
+    let m = Mat4::from_translation(b.centre)
         * Mat4::from_axis_angle(b.normal, turn)
         * Mat4::from_translation(-b.centre)
-        * s
+        * s;
+    (m, error)
+}
+
+/// A face whose outline matches within this mean distance (mm) is a match.
+const MATCH: f32 = 0.5;
+
+/// The face `a` most likely goes against: a free flat face of another piece (one no other
+/// piece already sits on) of a similar area whose outline matches `a`'s best. The two sides
+/// of a cut share their outline, so this finds the socket a split piece came out of.
+pub fn find_mate(objects: &[Object], cache: &mut Cache, a: &Face) -> Option<Face> {
+    let mut faces: Vec<Face> = vec![];
+    for o in objects {
+        let mut pieces = vec![(&o.mesh, o.transform(), None)];
+        for v in o.volumes.iter().filter(|v| v.kind == PartKind::Model) {
+            pieces.push((&v.mesh, o.volume_transform(v), Some(v.id)));
+        }
+        for (mesh, m, volume) in pieces {
+            for r in cache.regions(mesh).iter() {
+                faces.push(r.placed(m, o.id, volume));
+            }
+        }
+    }
+    let area_a = area(&a.triangles);
+    // Taken: another piece's face lies on it, opposite.
+    let taken = |f: &Face| {
+        faces.iter().any(|g| {
+            !g.same_piece(f) && g.centre.distance(f.centre) < 0.3 && g.normal.dot(f.normal) < -0.98
+        })
+    };
+    let mut best: Option<(f32, &Face)> = None;
+    for b in &faces {
+        if b.same_piece(a) {
+            continue;
+        }
+        let ratio = area(&b.triangles) / area_a;
+        if !(0.5..=2.).contains(&ratio) || taken(b) {
+            continue;
+        }
+        let (_, error) = fit(a, b);
+        if error > MATCH {
+            continue;
+        }
+        let score = error * (1. + ratio.ln().abs());
+        if best.is_none_or(|(s, _)| score < s) {
+            best = Some((score, b));
+        }
+    }
+    best.map(|(_, f)| f.clone())
 }
 
 /// The world transform that puts face `a` against face `b`: `a`'s normal turned to oppose
@@ -426,27 +499,6 @@ impl App {
         if a.same_piece(&b) {
             self.status = "Snap to face: pick a face of another piece".into();
             return;
-        }
-        // The two sides of a cut have the same area: the smaller face, split into facets a few
-        // degrees apart, grows to the other's size.
-        let (area_a, area_b) = (area(&a.triangles), area(&b.triangles));
-        let reach = |f: &Face| {
-            f.triangles
-                .iter()
-                .flatten()
-                .map(|p| p.distance(f.centre))
-                .fold(0., f32::max)
-                * 2.5
-                + 1.
-        };
-        if area_b < area_a * 0.9 {
-            if let Some(g) = self.grow_face(&b, area_a, reach(&a)) {
-                b = g;
-            }
-        } else if area_a < area_b * 0.9
-            && let Some(g) = self.grow_face(&a, area_b, reach(&b))
-        {
-            a = g;
         }
         if self.plate_locked() {
             return;
@@ -563,23 +615,6 @@ impl App {
         self.snap_notice = Some(self.notify(n));
     }
 
-    /// [`grown`] on the mesh `face` lies on (plate coordinates).
-    fn grow_face(&self, face: &Face, want: f32, reach: f32) -> Option<Face> {
-        let o = self
-            .plates
-            .current()
-            .objects
-            .iter()
-            .find(|o| o.id == face.object)?;
-        match face.volume {
-            Some(id) => {
-                let v = o.volume(id)?;
-                grown(&v.mesh, o.volume_transform(v), face, want, reach)
-            }
-            None => grown(&o.mesh, o.transform(), face, want, reach),
-        }
-    }
-
     /// Turns the last snapped part a quarter turn (`quarters`, counter-clockwise looking at
     /// the face it sits on) about the axis through the faces' centre. One undo step.
     pub(crate) fn snap_turn(&mut self, quarters: i32) {
@@ -694,43 +729,6 @@ mod tests {
                 assert!(d < 0.05, "corner {q} is {d} mm from the L's corners");
             }
         }
-    }
-
-    /// A socket exported as two facets 4° apart (5 × 8 mm each): the 1° region is one facet;
-    /// grown to the other face's 80 mm² it is both, its normal between theirs.
-    #[test]
-    fn a_socket_split_into_facets_grows_to_the_other_face() {
-        let tilt = 4f32.to_radians();
-        let far = Vec3::new(5. + 5. * tilt.cos(), 0., 5. * tilt.sin());
-        let mesh = TriangleMesh {
-            vertices: vec![
-                [0., 0., 0.],
-                [5., 0., 0.],
-                [5., 8., 0.],
-                [0., 8., 0.],
-                [far.x, 0., far.z],
-                [far.x, 8., far.z],
-            ],
-            faces: vec![[0, 1, 2], [0, 2, 3], [1, 4, 5], [1, 5, 2]],
-        };
-        let adjacency = Adjacency::new(&mesh);
-        let (n, c, tris) = flat_region(&mesh, &adjacency, Mat4::IDENTITY, 0);
-        assert_eq!(tris.len(), 2, "one facet at 1°");
-        let face = Face {
-            object: 0,
-            volume: None,
-            normal: n,
-            centre: c,
-            triangles: Arc::new(tris),
-            seed: 0,
-        };
-        let g = grown(&mesh, Mat4::IDENTITY, &face, 80., 30.).expect("grows");
-        assert_eq!(g.triangles.len(), 4);
-        assert!((area(&g.triangles) - 80.).abs() < 0.1);
-        let between = g.normal.angle_between(Vec3::Z).to_degrees();
-        assert!((between - 2.).abs() < 0.2, "{between}°");
-        // A face that is just smaller stays as it is.
-        assert!(grown(&mesh, Mat4::IDENTITY, &face, 300., 30.).is_none());
     }
 
     #[test]

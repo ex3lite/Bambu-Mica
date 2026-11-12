@@ -410,6 +410,8 @@ pub struct Viewport {
     pub snap: bool,
     pub snap_first: Option<crate::snap::Face>,
     snap_hover: Option<crate::snap::Face>,
+    /// The face the first one most likely goes against (`snap::find_mate`); Enter snaps there.
+    snap_match: Option<crate::snap::Face>,
     snap_cache: crate::snap::Cache,
     /// The Text / SVG tool is open on a text volume: clicks on a model place the text (set by
     /// the editor).
@@ -526,6 +528,7 @@ impl Viewport {
             snap: false,
             snap_first: None,
             snap_hover: None,
+            snap_match: None,
             snap_cache: Default::default(),
             emboss: false,
             emboss_open: false,
@@ -580,6 +583,7 @@ impl Viewport {
     pub fn start_snap(&mut self) {
         self.snap = true;
         self.snap_first = None;
+        self.snap_match = None;
         self.lay_on_face = false;
         self.measure_on = false;
     }
@@ -1069,6 +1073,7 @@ impl Viewport {
             actions.push(Action::ObjectTool(None));
         } else if self.snap {
             // Esc drops the first face, then leaves the tool.
+            self.snap_match = None;
             if self.snap_first.take().is_none() {
                 self.snap = false;
             }
@@ -1281,6 +1286,15 @@ impl Viewport {
             self.snap_cache.retain(scene.objects);
             self.snap_hover =
                 crate::snap::face_under(scene.objects, &mut self.snap_cache, origin, dir);
+        }
+        // Enter snaps the first face onto its match.
+        if self.snap
+            && editing
+            && ctx.input(|i| i.key_pressed(Key::Enter))
+            && let (Some(a), Some(b)) = (self.snap_first.take(), self.snap_match.take())
+        {
+            actions.push(Action::Snap(Box::new(a), Box::new(b)));
+            self.snap = false;
         }
         // Painting: the brush follows the selected object's surface under the pointer.
         self.paint_hover = None;
@@ -1903,9 +1917,17 @@ impl Viewport {
                         Some(a) if !(a.object == f.object && a.volume == f.volume) => {
                             actions.push(Action::Snap(Box::new(a), Box::new(f)));
                             self.snap = false;
+                            self.snap_match = None;
                         }
-                        // The first face, or another face of the same piece: picked again.
-                        _ => self.snap_first = Some(f),
+                        // The first face, or another face of the same piece: picked again,
+                        // and its match looked for among this plate's pieces.
+                        _ => {
+                            let here =
+                                &scene.objects[..scene.plate_objects.min(scene.objects.len())];
+                            self.snap_match =
+                                crate::snap::find_mate(here, &mut self.snap_cache, &f);
+                            self.snap_first = Some(f);
+                        }
                     }
                 }
             } else if editing && self.lay_on_face {
@@ -2290,6 +2312,10 @@ impl Viewport {
             // The face picked first (teal), the one under the pointer (the accent).
             for (face, colour) in [
                 (self.snap_first.as_ref(), measure::FIRST.gamma_multiply(0.7)),
+                (
+                    self.snap_match.as_ref(),
+                    measure::SECOND.gamma_multiply(0.7),
+                ),
                 (
                     self.snap_hover.as_ref(),
                     theme::ACCENT_BRIGHT.gamma_multiply(0.55),
@@ -2973,8 +2999,10 @@ impl Viewport {
             } else if self.emboss {
                 "Text: changes show as you type · click the model to move the text there · Done keeps it · Esc cancels"
             } else if self.snap {
-                if self.snap_first.is_some() {
-                    "Snap to face: now click the face it goes against · Esc picks the first face again"
+                if self.snap_first.is_some() && self.snap_match.is_some() {
+                    "Snap to face: its matching face is lit · Enter snaps it there, or click the face it goes against · Esc picks the first face again"
+                } else if self.snap_first.is_some() {
+                    "Snap to face: no matching face found · click the face it goes against · Esc picks the first face again"
                 } else {
                     "Snap to face: click a flat face of the piece to move · Esc leaves"
                 }
