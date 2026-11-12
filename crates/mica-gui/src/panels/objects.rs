@@ -30,7 +30,12 @@ const MIN_SCALE: f32 = 0.001;
 /// same factors over the mesh's untransformed size (`base`), so they can never disagree.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Transform {
+    /// The stored offset (`Object::position`): from where the file's mesh was put on the bed.
     pub position: Vec3,
+    /// What the Position fields show and take, in bed millimetres: the bounding box's centre
+    /// in X and Y and its lowest point in Z (PrusaSlicer's and Orca's convention). A typed
+    /// value moves `position` by the difference, so the stored offset keeps its meaning.
+    pub place: Vec3,
     /// Euler angles (X, Y, Z) in degrees.
     pub rotation: Vec3,
     pub scale: Vec3,
@@ -44,8 +49,10 @@ impl Transform {
     pub fn of(o: &Object) -> Self {
         let (bmin, bmax) = o.local_bounds;
         let e = o.euler();
+        let (lo, hi) = o.bounds();
         Self {
             position: o.position,
+            place: Vec3::new((lo.x + hi.x) * 0.5, (lo.y + hi.y) * 0.5, lo.z),
             rotation: Vec3::new(e.x.to_degrees(), e.y.to_degrees(), e.z.to_degrees()),
             scale: o.scale,
             mirror: o.mirror,
@@ -77,8 +84,10 @@ impl Transform {
         self.scale * 100.
     }
 
+    /// Puts the object at `mm` on the bed along `axis` (see [`Transform::place`]).
     pub fn set_position(&mut self, axis: usize, mm: f32) {
-        self.position[axis] = mm;
+        self.position[axis] += mm - self.place[axis];
+        self.place[axis] = mm;
     }
 
     pub fn set_rotation_degrees(&mut self, axis: usize, degrees: f32) {
@@ -212,9 +221,9 @@ impl App {
         let mode = self.viewport.mode;
         let lay_on_face = self.viewport.lay_on_face;
         let (title, show_pos, show_rot, show_scale) = match mode {
-            Mode::Move => (format!("{name} · Move"), true, false, false),
-            Mode::Rotate => (format!("{name} · Rotate"), false, true, false),
-            Mode::Scale => (format!("{name} · Scale"), false, false, true),
+            Mode::Move => (format!("Move · {name}"), true, false, false),
+            Mode::Rotate => (format!("Rotate · {name}"), false, true, false),
+            Mode::Scale => (format!("Scale · {name}"), false, false, true),
             Mode::None => (name.clone(), true, true, true),
         };
         let card_w = if show_rot { 404. } else { CARD_W };
@@ -248,11 +257,6 @@ impl App {
                         ui.set_width(card_w - 24.);
                         ui.spacing_mut().item_spacing = Vec2::new(4., 4.);
                         ui.horizontal(|ui| {
-                            ui.label(
-                                egui::RichText::new(widgets::spaced_upper(&title))
-                                    .font(theme::semibold(11.))
-                                    .color(p.muted),
-                            );
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 if tools > 1 {
                                     egui::ComboBox::from_id_salt("object-card-tool")
@@ -274,6 +278,20 @@ impl App {
                                             }
                                         });
                                 }
+                                // The title takes the room the picker leaves, elided (the mode
+                                // word first, so it always shows).
+                                let room = ui.available_width();
+                                ui.add_sized(
+                                    Vec2::new(room, 18.),
+                                    egui::Label::new(
+                                        egui::RichText::new(widgets::spaced_upper(&title))
+                                            .font(theme::semibold(11.))
+                                            .color(p.muted),
+                                    )
+                                    .truncate()
+                                    .halign(egui::Align::Min),
+                                )
+                                .on_hover_text(&title);
                             });
                         });
                         ui.add_space(4.);
@@ -378,7 +396,7 @@ impl App {
                         };
                         if show_pos
                             && let (Some((k, v)), _) =
-                                fields(ui, "Position mm", "pos", t.position, 1, -1e6, 0.5, false)
+                                fields(ui, "Position mm", "pos", t.place, 1, -1e6, 0.5, false)
                         {
                             t.set_position(k, v);
                         }
@@ -650,13 +668,18 @@ mod tests {
     fn edits_apply_to_the_object_and_read_back() {
         let mut o = benchy_box();
         let mut t = Transform::of(&o);
+        let (start, was) = (o.position, t.place);
         t.set_position(0, 12.5);
         t.set_position(2, 3.);
         t.set_rotation_degrees(2, 90.);
         t.set_size(0, 120., true);
         t.toggle_mirror(1);
         t.apply_to(&mut o);
-        assert_eq!(o.position, Vec3::new(12.5, 0., 3.));
+        // The stored offset moved by what the bed position changed.
+        assert!(close(
+            o.position - start,
+            Vec3::new(12.5 - was.x, 0., 3. - was.z)
+        ));
         assert!((o.angle - std::f32::consts::FRAC_PI_2).abs() < 1e-5);
         assert!(close(o.scale, Vec3::splat(2.)));
         assert_eq!(o.mirror, Vec3::new(1., -1., 1.));
@@ -680,7 +703,45 @@ mod tests {
         u.set_position(1, 40.);
         u.apply_to(&mut o);
         assert_eq!(o.tilt, tilt);
-        assert_eq!(o.position.y, 40.);
+        assert!((Transform::of(&o).place.y - 40.).abs() < 1e-3);
+    }
+
+    /// The Position fields are bed coordinates: the box's centre in X and Y, its lowest point
+    /// in Z. A typed value lands there and reads back the same, at any turn or scale, and only
+    /// the stored offset changes by the difference.
+    #[test]
+    fn position_is_the_box_centre_on_the_bed() {
+        let mut o = benchy_box();
+        o.drop_to_bed();
+        let (lo, hi) = o.bounds();
+        o.position += Vec3::new(125., 110., 0.) - ((lo + hi) * 0.5).with_z(0.);
+        let t = Transform::of(&o);
+        assert!(close(t.place, Vec3::new(125., 110., 0.)), "{}", t.place);
+        // Turned and scaled: typing X 20, Y 20 puts the box centre there, its bottom stays.
+        o.set_euler(Vec3::new(0., 0., 0.7));
+        o.scale = Vec3::splat(1.5);
+        o.drop_to_bed();
+        let before = o.position;
+        let mut t = Transform::of(&o);
+        let was = t.place;
+        t.set_position(0, 20.);
+        t.set_position(1, 20.);
+        t.apply_to(&mut o);
+        let (lo, hi) = o.bounds();
+        assert!(close(
+            ((lo + hi) * 0.5).with_z(lo.z),
+            Vec3::new(20., 20., was.z)
+        ));
+        assert!(close(Transform::of(&o).place, Vec3::new(20., 20., was.z)));
+        assert!(close(
+            o.position - before,
+            Vec3::new(20. - was.x, 20. - was.y, 0.)
+        ));
+        // Z is the lowest point: 5 lifts the bottom 5 mm off the bed.
+        let mut t = Transform::of(&o);
+        t.set_position(2, 5.);
+        t.apply_to(&mut o);
+        assert!((o.lowest_z() - 5.).abs() < 1e-3);
     }
 
     #[test]
@@ -693,10 +754,11 @@ mod tests {
         t.set_scale_percent(1, 300., false);
         t.toggle_mirror(0);
         t.apply_to(&mut o);
+        let kept = o.position;
         let mut r = Transform::of(&o);
         r.reset();
         r.apply_to(&mut o);
-        assert_eq!(o.position.x, 50.);
+        assert_eq!(o.position, kept);
         assert!(o.angle.abs() < 1e-6);
         assert!(close(Transform::of(&o).rotation, Vec3::ZERO));
         assert_eq!(o.scale, Vec3::ONE);

@@ -9,7 +9,7 @@
 //! as the object's tool card in `objects.rs`; one typed value or one slider drag is one
 //! undo entry.
 
-use super::widgets::{self, Glyph, NumberSpec};
+use super::widgets::{self, NumberSpec};
 use crate::app::App;
 use crate::cut::Keep;
 use crate::scene::{Sub, Volume};
@@ -152,6 +152,17 @@ pub(super) fn card(
     title: &str,
     body: impl FnOnce(&mut egui::Ui),
 ) {
+    card_with(ctx, viewport, title, |_| {}, body);
+}
+
+/// [`card`] with something at the right of its title row (a part's filament picker).
+pub(super) fn card_with(
+    ctx: &egui::Context,
+    viewport: egui::Rect,
+    title: &str,
+    header: impl FnOnce(&mut egui::Ui),
+    body: impl FnOnce(&mut egui::Ui),
+) {
     egui::Area::new(egui::Id::unique("object-card"))
         .order(egui::Order::Middle)
         .fixed_pos(viewport.right_top() + egui::vec2(-14. - CARD_W, 14.))
@@ -162,11 +173,30 @@ pub(super) fn card(
                 .show(ui, |ui| {
                     ui.set_width(CARD_W - 24.);
                     ui.spacing_mut().item_spacing = Vec2::new(4., 4.);
-                    ui.label(
-                        egui::RichText::new(widgets::spaced_upper(title))
-                            .font(theme::semibold(11.))
-                            .color(p.muted),
-                    );
+                    ui.horizontal(|ui| {
+                        // The title gives way to the picker (elided, full text on hover).
+                        let right = ui.scope(|ui| {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    header(ui);
+                                    let room = ui.available_width();
+                                    ui.add_sized(
+                                        Vec2::new(room, 18.),
+                                        egui::Label::new(
+                                            egui::RichText::new(widgets::spaced_upper(title))
+                                                .font(theme::semibold(11.))
+                                                .color(p.muted),
+                                        )
+                                        .truncate()
+                                        .halign(egui::Align::Min),
+                                    )
+                                    .on_hover_text(title);
+                                },
+                            );
+                        });
+                        let _ = right;
+                    });
                     ui.add_space(4.);
                     body(ui);
                 });
@@ -184,7 +214,15 @@ impl App {
             self.sub = None;
             return;
         };
-        let title = format!("{} · {}", v.name, v.kind_label());
+        // The kind first, so a long name never hides what is selected.
+        let title = format!("{} · {}", v.kind_label(), v.name);
+        let kind_label = v.kind_label();
+        let model_part = v.kind == mica_core::threemf::PartKind::Model;
+        let own_tool = crate::assembly::volume_tool(v);
+        let object_tool = o.tools.0[0].unwrap_or(0);
+        let tools = self.filament_count();
+        let choices = self.tool_choices();
+        let mut new_tool: Option<Option<usize>> = None;
         let (bmin, bmax) = v.local_bounds;
         let base = Vec3::from(bmax) - Vec3::from(bmin);
         let (x, y, z) = v.rotation.to_euler(glam::EulerRot::XYZ);
@@ -203,7 +241,46 @@ impl App {
         // Uniform scaling (as for objects): on unless switched off, remembered for the session.
         let uniform_id = egui::Id::unique("volume-uniform-scale");
         let mut uniform = ctx.data(|d| d.get_temp::<bool>(uniform_id)).unwrap_or(true);
-        card(ctx, viewport, &title, |ui| {
+        let picker = |ui: &mut egui::Ui| {
+            if !model_part || tools < 2 {
+                return;
+            }
+            let label = |t: usize| {
+                choices
+                    .get(t)
+                    .map_or(format!("Filament {}", t + 1), |c| c.label.clone())
+            };
+            egui::ComboBox::from_id_salt("part-card-tool")
+                .width(96.)
+                .selected_text(match own_tool {
+                    Some(t) => label(t),
+                    None => format!("= {}", label(object_tool)),
+                })
+                .show_ui(ui, |ui| {
+                    if ui
+                        .selectable_label(
+                            own_tool.is_none(),
+                            format!("Same as object ({})", label(object_tool)),
+                        )
+                        .clicked()
+                    {
+                        new_tool = Some(None);
+                    }
+                    ui.separator();
+                    for c in &choices {
+                        let row = ui.horizontal(|ui| {
+                            super::swatch(ui, c.rgba(), 12.);
+                            ui.selectable_label(own_tool == Some(c.tool), &c.label)
+                        });
+                        if row.inner.clicked() {
+                            new_tool = Some(Some(c.tool));
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("This part's filament (1–9 set it too)");
+        };
+        card_with(ctx, viewport, &title, picker, |ui| {
             let p = theme::of(ui);
             if let Some((k, val)) = triple(ui, "Position mm", "vpos", position, 1, -1e6, 0.5) {
                 new_position = Some((k, val));
@@ -251,8 +328,18 @@ impl App {
                     .color(p.muted),
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::icon_button_sized(ui, Glyph::Close, "Delete this volume", true, 24.)
-                        .clicked()
+                    // A labelled button: a lone ✕ here read as "close the card".
+                    if widgets::styled_button(
+                        ui,
+                        &format!("Delete {}", kind_label.to_lowercase()),
+                        true,
+                        false,
+                        24.,
+                    )
+                    .on_hover_text(crate::keymap::localise(
+                        "Delete it from the object (Del) · Cmd+Z brings it back",
+                    ))
+                    .clicked()
                     {
                         delete = true;
                     }
@@ -302,6 +389,9 @@ impl App {
             }
             self.sync_instances(i);
             self.changed();
+        }
+        if let Some(t) = new_tool {
+            self.set_part_tool(i, id, t);
         }
         if delete {
             self.delete_sub();
@@ -364,7 +454,10 @@ impl App {
                     settings = true;
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if widgets::icon_button_sized(ui, Glyph::Close, "Delete this range", true, 24.)
+                    if widgets::styled_button(ui, "Delete range", true, false, 24.)
+                        .on_hover_text(crate::keymap::localise(
+                            "Delete this height range (Del) · Cmd+Z brings it back",
+                        ))
                         .clicked()
                     {
                         delete = true;

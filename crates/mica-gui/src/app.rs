@@ -2684,6 +2684,8 @@ impl App {
                     self.changed();
                     if had_plates {
                         self.fit_current_plate(false);
+                    } else if !project && let Some((_, start)) = first {
+                        self.spread_out_new(start);
                     }
                 }
                 // Objects that name filaments beyond the project's (a file for a printer
@@ -3818,9 +3820,7 @@ impl App {
         status.is_empty()
             || matches!(
                 status,
-                "Ready to slice"
-                    | "Open an STL or 3MF to begin"
-                    | "Slice complete"
+                "Ready to slice" | "Open an STL or 3MF to begin" | "Slice complete"
             )
             || [
                 "Preparing",

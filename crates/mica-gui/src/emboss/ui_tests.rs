@@ -364,7 +364,7 @@ fn menus_add_text_and_svg_parts_to_the_object() {
         can_paste: false,
         selection: 1,
         locked: false,
-        sub: None,
+        part: None,
         move_inside: false,
         assemble: false,
         textures: false,
@@ -374,8 +374,11 @@ fn menus_add_text_and_svg_parts_to_the_object() {
         let labels = menu_labels(|ui| {
             crate::commands::object_menu(ui, &info(text));
         });
-        assert!(labels.contains(&"Add text…".to_string()), "{labels:?}");
-        assert!(labels.contains(&"Add SVG…".to_string()), "{labels:?}");
+        // Text… and SVG… sit in its "Add part / text" submenu.
+        assert!(
+            labels.contains(&"Add part / text".to_string()),
+            "{labels:?}"
+        );
         assert_eq!(
             labels.contains(&"Edit text".to_string()),
             text,

@@ -39,6 +39,8 @@ pub struct TreeState {
     pub folded: HashSet<String>,
     /// A user group being renamed: object index, kind, old name, the text typed.
     pub renaming: Option<(usize, Kind, String, String)>,
+    /// A part being renamed: object index, part id, the text typed.
+    pub part_renaming: Option<(usize, u64, String)>,
     /// The selection the tree last scrolled to.
     seen: Option<(Option<usize>, Option<Sub>)>,
     /// The list folded to its header.
@@ -122,6 +124,10 @@ enum Act {
     Select(usize, bool),
     SelectSub(usize, Sub),
     SetTool(usize, usize),
+    /// A model part's own filament (`None`: the object's).
+    PartTool(usize, u64, Option<usize>),
+    StartPartRename(usize, u64),
+    PartRenameDone(usize, u64, Option<String>),
     Command(usize, Command),
     RenameDone(usize, Option<String>),
     ToggleOpen(u64, bool),
@@ -612,6 +618,7 @@ impl App {
         let can_paste = !self.clipboard.is_empty();
         let mut renaming = self.renaming.take();
         let mut group_renaming = self.editor.tree.renaming.take();
+        let mut part_renaming = self.editor.tree.part_renaming.take();
         let scroll_to = {
             let now = (selected, sub);
             let changed = self.editor.tree.seen != Some(now);
@@ -830,15 +837,13 @@ impl App {
                     );
                     let a = alphas.get(t).copied().unwrap_or(255);
                     super::colour::paint_colour(ui.painter(), sw, 3., [c[0], c[1], c[2], a]);
-                    if a < 255 {
-                        // The checker's light half needs an edge on a light panel.
-                        ui.painter().rect_stroke(
-                            sw,
-                            3.,
-                            egui::Stroke::new(1., p.border_raised),
-                            egui::StrokeKind::Inside,
-                        );
-                    }
+                    // An edge, so black (or the checker's light half) never melts into the panel.
+                    ui.painter().rect_stroke(
+                        sw,
+                        3.,
+                        egui::Stroke::new(1., p.border_raised),
+                        egui::StrokeKind::Inside,
+                    );
                     label = if object_row {
                         short_name(&o.name)
                     } else {
@@ -962,7 +967,9 @@ impl App {
                             ));
                             right -= 20.;
                         }
-                        if is_selected || response.hovered() || selected == Some(i) {
+                        // The instance buttons only on hover: the name needs the room.
+                        let hovered = ui.rect_contains_pointer(rect);
+                        if hovered {
                             let instances = objects
                                 .iter()
                                 .filter(|q| q.object_id == o.object_id)
@@ -1000,7 +1007,15 @@ impl App {
                                 right -= 22.;
                             }
                         }
-                        // What the object's own overrides change.
+                        // What the object's own overrides change. The name comes first: the
+                        // chips take only the room it leaves (at most 140 px of it kept).
+                        let name_w = ui
+                            .painter()
+                            .layout_no_wrap(short_name(&o.name), theme::medium(13.), p.text)
+                            .size()
+                            .x
+                            .min(140.);
+                        let name_end = x0 + 30. + name_w + 8.;
                         let s = model::summary(&o.overrides);
                         if s.is_empty() {
                             let g = ui.painter().layout_no_wrap(
@@ -1009,7 +1024,7 @@ impl App {
                                 p.muted,
                             );
                             let w = g.size().x;
-                            if right - w > x0 + 90. {
+                            if right - w > name_end {
                                 ui.painter().galley(
                                     Pos2::new(right - w, cy - g.size().y / 2.),
                                     g,
@@ -1019,18 +1034,43 @@ impl App {
                             }
                             detail = "profile settings".into();
                         } else {
-                            let more = s.len() - 1;
-                            let mut left = right;
-                            if more > 0 {
-                                left = chip(ui.painter(), left, cy, &format!("+{more}"), p) - 4.;
-                            }
+                            // The first override as a chip when it fits beside the name, the
+                            // rest (or all) as "+N"; the full list on hover.
                             let g = ui.painter().layout_no_wrap(
                                 s[0].clone(),
                                 theme::sans(11.),
                                 p.mark_fg,
                             );
-                            if left - g.size().x - 14. > x0 + 80. {
+                            let plus = |n: usize| {
+                                ui.painter()
+                                    .layout_no_wrap(format!("+{n}"), theme::sans(11.), p.mark_fg)
+                                    .size()
+                                    .x
+                                    + 18.
+                            };
+                            let first_fits = right
+                                - g.size().x
+                                - 18.
+                                - if s.len() > 1 { plus(s.len() - 1) } else { 0. }
+                                > name_end;
+                            let mut left = right;
+                            let rest = if first_fits { s.len() - 1 } else { s.len() };
+                            if rest > 0 && (right - plus(rest) > name_end || !first_fits) {
+                                left = chip(ui.painter(), left, cy, &format!("+{rest}"), p) - 4.;
+                            }
+                            if first_fits {
                                 left = chip(ui.painter(), left, cy, &s[0], p) - 4.;
+                            }
+                            if left < right {
+                                ui.interact(
+                                    Rect::from_min_max(
+                                        Pos2::new(left, cy - 9.),
+                                        Pos2::new(right, cy + 9.),
+                                    ),
+                                    ui.make_persistent_id(("override-chips", o.id)),
+                                    Sense::hover(),
+                                )
+                                .on_hover_text(s.join("\n"));
                             }
                             right = left - 4.;
                             detail = s.join(" · ");
@@ -1116,7 +1156,7 @@ impl App {
                             1
                         },
                         locked,
-                        sub: None,
+                        part: None,
                         textures: self.prefs.features.textures,
                         text: o.emboss.is_some(),
                     };
@@ -1286,6 +1326,118 @@ impl App {
                     label = model::part_name(o, s);
                     let (text, changes) = model::part_text(o, s);
                     detail = text.clone();
+                    // A model part's filament: the same chip as an object's, muted while it
+                    // follows the object's.
+                    let model_part = match s {
+                        Sub::Volume(id) => o
+                            .volume(id)
+                            .filter(|v| v.kind == mica_core::threemf::PartKind::Model),
+                        Sub::Range(_) => None,
+                    };
+                    if let (Some(v), true) = (model_part, tools > 1) {
+                        let own = crate::assembly::volume_tool(v);
+                        let object_tool = o.tools.0[0].unwrap_or(0);
+                        let tool = own.unwrap_or(object_tool);
+                        let chip_r = Rect::from_min_size(
+                            Pos2::new(right - 40., cy - 9.),
+                            Vec2::new(40., 18.),
+                        );
+                        let r = ui.interact(
+                            chip_r,
+                            ui.make_persistent_id(("tree-part-tool", o.id, v.id)),
+                            Sense::click(),
+                        );
+                        ui.painter().rect_filled(chip_r, 4., p.field);
+                        ui.painter().rect_stroke(
+                            chip_r,
+                            4.,
+                            Stroke::new(
+                                1.,
+                                if r.hovered() {
+                                    p.accent
+                                } else {
+                                    p.field_border
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(
+                            Pos2::new(chip_r.left() + 6., cy),
+                            Align2::LEFT_CENTER,
+                            choices
+                                .get(tool)
+                                .map_or(format!("T{}", tool + 1), |c| c.short.clone()),
+                            theme::mono(11.),
+                            if own.is_some() { p.text } else { p.muted },
+                        );
+                        widgets::chevron(
+                            ui.painter(),
+                            Pos2::new(chip_r.right() - 8., cy),
+                            true,
+                            p.muted,
+                        );
+                        let id = v.id;
+                        let r = r.on_hover_text(if own.is_some() {
+                            "This part's own filament"
+                        } else {
+                            "Prints with the object's filament"
+                        });
+                        egui::Popup::menu(&r).show(|ui| {
+                            let same = choices
+                                .get(object_tool)
+                                .map_or(format!("Tool {}", object_tool + 1), |c| c.label.clone());
+                            if ui
+                                .selectable_label(own.is_none(), format!("Same as object ({same})"))
+                                .clicked()
+                            {
+                                acts.push(Act::PartTool(i, id, None));
+                                ui.close();
+                            }
+                            ui.separator();
+                            for c in &choices {
+                                let row = ui.horizontal(|ui| {
+                                    super::swatch(ui, c.rgba(), 12.);
+                                    ui.selectable_label(own == Some(c.tool), &c.label)
+                                });
+                                if row.inner.clicked() {
+                                    acts.push(Act::PartTool(i, id, Some(c.tool)));
+                                    ui.close();
+                                }
+                            }
+                        });
+                        right = chip_r.left() - 6.;
+                    }
+                    let renaming_part = match (s, part_renaming.as_mut()) {
+                        (Sub::Volume(id), Some((ri, rid, text))) if *ri == i && *rid == id => {
+                            Some((id, text))
+                        }
+                        _ => None,
+                    };
+                    if let Some((id, text)) = renaming_part {
+                        let field = Rect::from_min_max(
+                            Pos2::new(x0 + 10., inner.top() + 2.),
+                            Pos2::new(right, inner.bottom() - 2.),
+                        );
+                        let resp = ui.put(
+                            field,
+                            egui::TextEdit::singleline(text)
+                                .id(ui.make_persistent_id(("part-rename", o.id, id)))
+                                .font(theme::sans(12.5))
+                                .margin(egui::Margin::symmetric(4, 1)),
+                        );
+                        resp.request_focus();
+                        let (enter, escape) = ui.input(|i| {
+                            (
+                                i.key_pressed(egui::Key::Enter),
+                                i.key_pressed(egui::Key::Escape),
+                            )
+                        });
+                        if escape {
+                            acts.push(Act::PartRenameDone(i, id, None));
+                        } else if enter || resp.lost_focus() {
+                            acts.push(Act::PartRenameDone(i, id, Some(text.clone())));
+                        }
+                    }
                     // The marker: the volume's colour (striped for negatives), a band for ranges.
                     let sw = Rect::from_center_size(Pos2::new(x0 + 4., cy), Vec2::splat(8.));
                     match s {
@@ -1319,17 +1471,26 @@ impl App {
                         ))
                         .galley(Pos2::new(right - w, cy - g.size().y / 2.), g, color);
                     right -= w + 8.;
-                    text_clipped(
-                        ui,
-                        &label,
-                        x0 + 14.,
-                        right,
-                        inner,
-                        theme::sans(12.5),
-                        if is_selected { p.text } else { p.label },
-                    );
+                    let renaming_this = matches!((s, part_renaming.as_ref()),
+                        (Sub::Volume(id), Some((ri, rid, _))) if *ri == i && *rid == id);
+                    if !renaming_this {
+                        text_clipped(
+                            ui,
+                            &label,
+                            x0 + 14.,
+                            right,
+                            inner,
+                            theme::sans(12.5),
+                            if is_selected { p.text } else { p.label },
+                        );
+                    }
                     if response.clicked() {
                         acts.push(Act::SelectSub(i, s));
+                    }
+                    if response.double_clicked()
+                        && let Sub::Volume(id) = s
+                    {
+                        acts.push(Act::StartPartRename(i, id));
                     }
                     if response.drag_started() || response.dragged() {
                         response.dnd_set_drag_payload(PartDrag { object: i, sub: s });
@@ -1379,10 +1540,49 @@ impl App {
                         Sub::Volume(id) => o.volume(id).is_some_and(|v| v.emboss.is_some()),
                         Sub::Range(_) => false,
                     };
+                    let part_tool = model_part.map(crate::assembly::volume_tool);
+                    let object_tool = o.tools.0[0].unwrap_or(0);
                     response.context_menu(|ui| {
                         ui.set_min_width(200.);
                         if is_text && ui.button("Edit text").clicked() {
                             acts.push(Act::SelectSub(i, s));
+                            ui.close();
+                        }
+                        if let (Some(own), Sub::Volume(id), true) = (part_tool, s, tools > 1) {
+                            ui.menu_button("Filament", |ui| {
+                                let same = choices
+                                    .get(object_tool)
+                                    .map_or(format!("Tool {}", object_tool + 1), |c| {
+                                        c.label.clone()
+                                    });
+                                if ui
+                                    .selectable_label(
+                                        own.is_none(),
+                                        format!("Same as object ({same})"),
+                                    )
+                                    .clicked()
+                                {
+                                    acts.push(Act::PartTool(i, id, None));
+                                    ui.close();
+                                }
+                                ui.separator();
+                                for c in &choices {
+                                    if ui.selectable_label(own == Some(c.tool), &c.label).clicked()
+                                    {
+                                        acts.push(Act::PartTool(i, id, Some(c.tool)));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                        }
+                        if let Sub::Volume(id) = s
+                            && ui
+                                .add(egui::Button::new("Rename").shortcut_text(
+                                    crate::keymap::shortcut_text(crate::keymap::Act::Rename),
+                                ))
+                                .clicked()
+                        {
+                            acts.push(Act::StartPartRename(i, id));
                             ui.close();
                         }
                         if ui.button("Settings").clicked() {
@@ -1474,6 +1674,7 @@ impl App {
         }
         self.renaming = renaming;
         self.editor.tree.renaming = group_renaming;
+        self.editor.tree.part_renaming = part_renaming;
         // The plate's prime tower: not an object, selected like one.
         if let Some(t) = self.tower() {
             let is_selected = self.tower_selected && selected.is_none();
@@ -1563,6 +1764,24 @@ impl App {
                     // sidebar's scope bar).
                     self.edit_text(i, Some(s));
                 }
+                Act::PartTool(i, id, t) => self.set_part_tool(i, id, t),
+                Act::StartPartRename(i, id) => {
+                    if let Some(v) = self
+                        .plates
+                        .current()
+                        .objects
+                        .get(i)
+                        .and_then(|o| o.volume(id))
+                    {
+                        self.editor.tree.part_renaming = Some((i, id, v.name.clone()));
+                    }
+                }
+                Act::PartRenameDone(i, id, name) => {
+                    self.editor.tree.part_renaming = None;
+                    if let Some(name) = name {
+                        self.rename_part(i, id, &name);
+                    }
+                }
                 Act::SetTool(i, t) => {
                     self.record("Change tool");
                     self.plates.current_mut().objects[i].set_tool(t);
@@ -1573,6 +1792,9 @@ impl App {
                     if !self.selection().contains(&i) {
                         self.select(Some(i), false);
                     }
+                    // The object row's menu and buttons are the object's, even with one of its
+                    // parts selected.
+                    self.sub = None;
                     self.run_command(cmd, ctx);
                 }
                 Act::RenameDone(i, result) => {

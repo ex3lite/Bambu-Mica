@@ -123,6 +123,27 @@ fn stem(name: &str) -> String {
         .map_or(name.to_string(), |s| s.to_string_lossy().into_owned())
 }
 
+/// A piece's name as a part's: without the model file's extension that Bambu Studio and Orca
+/// keep in object names (`Dale R01.stl_5` → `Dale R01 · 5`, `Hat.STL` → `Hat`).
+pub fn tidy_name(name: &str) -> String {
+    let lower = name.to_ascii_lowercase();
+    for ext in [".stl", ".obj", ".3mf", ".step", ".stp", ".amf"] {
+        if let Some(at) = lower.rfind(ext) {
+            let (stem, rest) = (&name[..at], &name[at + ext.len()..]);
+            if rest.is_empty() {
+                return stem.trim_end().to_string();
+            }
+            if let Some(n) = rest.strip_prefix('_')
+                && !n.is_empty()
+                && n.chars().all(|c| c.is_ascii_digit())
+            {
+                return format!("{} · {n}", stem.trim_end());
+            }
+        }
+    }
+    name.to_string()
+}
+
 /// The pieces as one object in assembly coordinates (position zero), the first piece's
 /// settings first (Orca's merge). The first piece is the object's body (its model parts, tools
 /// and painting as they were); every other model part of every other piece becomes a part of
@@ -150,13 +171,15 @@ pub fn combine(pieces: &[&Object]) -> (Object, Vec<&'static str>) {
                         .enumerate()
                         .map(|(j, v)| {
                             let name = match (r.volumes.len() > 1, p.parts.get(j)) {
-                                (true, Some((n, _))) => format!("{} · {n}", p.name),
-                                _ => p.name.clone(),
+                                (true, Some((n, _))) => {
+                                    format!("{} · {}", tidy_name(&p.name), tidy_name(n))
+                                }
+                                _ => tidy_name(&p.name),
                             };
                             (&v.mesh, v.config.raw("extruder"), name)
                         })
                         .collect(),
-                    None => vec![(&*p.mesh, None, p.name.clone())],
+                    None => vec![(&*p.mesh, None, tidy_name(&p.name))],
                 };
             for (mesh, own, name) in parts {
                 let placed = scene::transform_mesh(mesh, m);

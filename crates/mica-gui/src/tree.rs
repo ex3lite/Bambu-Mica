@@ -354,11 +354,23 @@ pub fn short_override(key: &str, raw: &str) -> String {
         "ironing" => if v == "1" { "ironing" } else { "no ironing" }.into(),
         "support_material" => if v == "1" { "supports" } else { "no supports" }.into(),
         "seam_position" => format!("seam {}", pretty().to_lowercase()),
-        _ => format!(
-            "{} {}",
-            crate::settings::label(key).to_lowercase(),
-            pretty()
-        ),
+        _ => {
+            // An enum value without a label in the settings text ("brim_ears") reads as
+            // words, without the key's own word ("ears" for `brim_type`).
+            let mut value = pretty();
+            if value == v
+                && v.contains('_')
+                && v.chars().all(|c| c.is_ascii_lowercase() || c == '_')
+            {
+                let head = key.split('_').next().unwrap_or("");
+                value = v
+                    .strip_prefix(head)
+                    .and_then(|r| r.strip_prefix('_'))
+                    .unwrap_or(v)
+                    .replace('_', " ");
+            }
+            format!("{}: {value}", crate::settings::label(key).to_lowercase())
+        }
     }
 }
 
@@ -381,8 +393,15 @@ pub fn summary(overrides: &BTreeMap<String, String>) -> Vec<String> {
 
 /// What a part row says: its overrides, or its kind.
 pub fn part_text(o: &Object, sub: Sub) -> (String, bool) {
+    let mut own;
     let (overrides, kind) = match sub {
         Sub::Volume(id) => match o.volume(id) {
+            // A model part's filament shows as its chip, not as an override.
+            Some(v) if v.kind == PartKind::Model && v.overrides.contains_key("extruder") => {
+                own = v.overrides.clone();
+                own.remove("extruder");
+                (&own, v.kind_label())
+            }
             Some(v) => (&v.overrides, v.kind_label()),
             None => return (String::new(), false),
         },
@@ -624,5 +643,9 @@ mod tests {
         v.overrides.insert("perimeters".into(), "4".into());
         assert_eq!(part_text(&o, a), ("infill 40 % · gyroid".to_string(), true));
         assert_eq!(short_override("layer_height", "0.12"), "0.12 mm layers");
+        // An enum value is a word, never the raw value.
+        let brim = short_override("brim_type", "brim_ears");
+        assert!(brim.ends_with(": ears"), "{brim}");
+        assert!(!brim.contains('_'), "{brim}");
     }
 }

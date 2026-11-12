@@ -3,7 +3,18 @@
 Copy / paste / duplicate, instances, multi-selection, the right-click menus, modifiers,
 negative volumes, support volumes and height ranges in the 3D view, a packing arrange, a real
 auto-orient and the cut tool, on top of [gui-sidebar.md](gui-sidebar.md) and
-[gui-painting.md](gui-painting.md). Every action is one undo entry; nothing is modal.
+[gui-painting.md](gui-painting.md). Every action is one undo entry; nothing is modal. The
+object card's **Position** is where the object is on the bed (as in PrusaSlicer and Orca):
+X and Y its bounding box's centre, Z its lowest point, in bed millimetres; typing X 20, Y 20
+puts it there. Only the display converts (`Transform::place`): the stored offset
+(`Object::position`, saved in projects) moves by the difference. The card's title puts the
+tool first ("MOVE · DALE R01 ASSE…") and elides the name before the filament picker; the
+object list keeps room for the name, folds override chips into "+N" (all of them on hover),
+shows − / + only on hover, writes enum values as words ("brim type: ears") and edges every
+filament swatch so black shows on the dark panel. Plain models opened onto a plate that
+already has objects (or whose footprints overlap) are put side by side at the nearest free
+spots, one undo step of their own ("Spread out models") so ⌘Z keeps the files' positions;
+a project (3MF) keeps its layout.
 
 Previously a multi-plate project also flagged objects on the other plates as "Outside
 the printable area": the viewport and the renderer guessed an object's plate from its
@@ -146,20 +157,37 @@ Tab, the tree's rows and folding, scope bar clicks and edits at each scope, hove
   (`App::sync_instances`). "−" removes the highest instance, never the last. Slicing prepares
   each instance as a `PrintObject` with its `instance_id`; the engine has no shared
   preparation across placements yet, so each is prepared on its own (in parallel).
-- **Right-click menu** (`commands.rs`), in the viewport and the object list: Copy, Paste,
-  Duplicate, Delete, Add / Remove instance, Centre on plate, Drop to bed, Rotate 90°,
-  Auto-orient, Mirror X/Y/Z, Change tool (multi-tool printers), Move to plate (existing or
-  new), Add modifier / negative volume / support enforcer / blocker (box, cylinder, sphere,
-  slab), Add height range, Split to objects / to parts, Cut…, Export as STL…, Rename (inline,
-  also on double-click), Object settings…. On empty bed: Paste, Add model…, Arrange plate,
-  Arrange all plates, Select all. The same commands sit behind the Edit menu and shortcuts.
+- **Right-click menu** (`commands.rs`), in the viewport and the object list, about twenty
+  rows so it fits a laptop screen (a window too short for it scrolls the menu): Copy, Paste,
+  Duplicate, Delete, Add instance (Remove instance with more than one), Center on plate, Drop
+  to bed, Rotate 90°, Auto-orient, Mirror ▸, Filament ▸ (multi-tool printers), Move to plate ▸
+  (existing or new), **Add part / text ▸** (Text…, SVG…, modifier / negative volume / support
+  enforcer / blocker shapes, height range), Split ▸ (to objects / to parts), Snap to face… (J),
+  Assemble (when the file has an assembly), **Mesh ▸** (Cut…, Make it big…, Mesh boolean…,
+  Simplify…, Repair mesh, Bake texture), Export as STL…, Rename (inline, also on
+  double-click), Object settings…. With a part of the object selected the menu is the
+  **part's**: its name, Filament ▸ (with "Same as object"), Rename, Snap to face…, Part /
+  Modifier settings…, **Delete part** (the only row with Del), and **Whole object ▸** (select
+  the object, its filament, Duplicate, Object settings…, Delete object), so Del never takes the
+  whole assembly by accident. On empty bed: Paste, Add model…, Arrange plate, Arrange all
+  plates, Select all. The same commands sit behind the Edit menu and shortcuts.
+- **A model part's filament** (an assembled or snapped piece, a part dropped on an object):
+  its own `extruder`. With the part selected, 1–9 and Filament ▸ set it (not the object's), the
+  part card has a filament picker in its title row, and its row in the object list has the
+  same `T2 ▾` chip as an object (muted while it follows the object's). "Same as object" takes
+  the part's own away. One undo step each ("Change part filament"). Parts can be renamed
+  (Space, double-click the row, or the part menu). The part card's delete is a labelled
+  **Delete part** button (a lone ✕ there read as "close the card"); the hint line names the
+  kind ("Part selected: … 1–9 set its filament"). Assembled parts' names drop the model
+  file's extension Bambu Studio and Orca keep (`Dale R01.stl_5` → `Dale R01 · 5`).
 - **Modifiers, negative volumes, support volumes** (`scene::Volume`): drawn translucent
   with an x-ray depth test so a volume inside its object stays visible: amber modifiers, grey
   striped negatives ("material taken away"), the support-paint colours for enforcers and
   blockers. Clicking one on the selected object selects it (`Sub::Volume`): the gizmos move,
   turn and scale it *relative to the object* (`Object::apply_to_volume` takes world deltas
   into the object's frame), the tool card edits its position, rotation and size in the
-  object's millimetres, and the sidebar's scope bar moves to the part (see above).
+  object's millimetres (a part's position is in its object; an object's Position fields are
+  bed millimetres, see below), and the sidebar's scope bar moves to the part (see above).
   New modifiers start with *Infill density 100 %* so they do something; Esc or "← Object" goes
   back. A 3MF's modifiers, negatives and support volumes import as editable volumes; its
   model parts stay in the regions model.

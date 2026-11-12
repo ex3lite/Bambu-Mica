@@ -43,7 +43,7 @@ Ctrl+0–6, and plain digits set the filament.
   lay on face. In colour painting, H picks the height-range brush. Fuzzy-skin painting has no
   brush keys.
 - **Digits.** With objects selected on a printer with more than one tool, 1–9 set the
-  filament (Orca). Otherwise 0–6 are the camera views (PrusaSlicer). ⌘0–⌘6 always pick the
+  filament (Orca); with a model part selected, the part's own filament. Otherwise 0–6 are the camera views (PrusaSlicer). ⌘0–⌘6 always pick the
   camera views (Orca).
 - Key repeat repeats only the arrows, Page Up/Down, `+`/`−` and I/O.
 - Tab and the arrow keys would also move egui's keyboard focus. When they trigger a shortcut,

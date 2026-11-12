@@ -3092,8 +3092,30 @@ impl Viewport {
                 }
             } else if scene.selection.len() > 1 {
                 "Several objects selected: they move, turn and scale together · Shift-click adds or removes · right-click for actions"
-            } else if matches!(scene.sub, Some(Sub::Volume(_))) {
-                "Modifier selected: the gizmos move it inside its object · its settings are in the sidebar · Esc back to the object"
+            } else if let Some(Sub::Volume(id)) = scene.sub {
+                use mica_core::threemf::PartKind;
+                let kind = scene
+                    .selected
+                    .and_then(|i| scene.objects.get(i))
+                    .and_then(|o| o.volume(id))
+                    .map(|v| v.kind.clone());
+                match kind {
+                    Some(PartKind::Model) if scene.tool_colors.len() > 1 => {
+                        "Part selected: the gizmos move it on its object · 1–9 set its filament · Esc back to the object"
+                    }
+                    Some(PartKind::Model) => {
+                        "Part selected: the gizmos move it on its object · Space renames it · Esc back to the object"
+                    }
+                    Some(PartKind::NegativeVolume) => {
+                        "Negative volume selected: the gizmos move it inside its object · Esc back to the object"
+                    }
+                    Some(PartKind::SupportEnforcer | PartKind::SupportBlocker) => {
+                        "Support volume selected: the gizmos move it inside its object · Esc back to the object"
+                    }
+                    _ => {
+                        "Modifier selected: the gizmos move it inside its object · its settings are in the sidebar · Esc back to the object"
+                    }
+                }
             } else if matches!(scene.sub, Some(Sub::Range(_))) {
                 "Height range selected: edit From / To in the card, its settings in the sidebar · Esc back to the object"
             } else if scene.selected.is_some() {
@@ -3700,10 +3722,25 @@ fn menu_info(scene: &Scene<'_>, target: Option<usize>) -> MenuInfo {
             };
             part.map_or(o.emboss.is_some(), |v| v.emboss.is_some())
         }),
-        sub: scene.sub.map(|s| match s {
-            Sub::Volume(_) => "Volume",
-            Sub::Range(_) => "Height range",
-        }),
+        part: match (scene.sub, object) {
+            (Some(s), Some((i, o))) if scene.selected == Some(i) => match s {
+                Sub::Volume(id) => o.volume(id).map(|v| commands::PartMenu {
+                    name: v.name.clone(),
+                    kind: v.kind_label(),
+                    volume: true,
+                    model: v.kind == mica_core::threemf::PartKind::Model,
+                    tool: crate::assembly::volume_tool(v),
+                }),
+                Sub::Range(id) => o.range(id).map(|r| commands::PartMenu {
+                    name: format!("Range {}", r.label()),
+                    kind: "Height range",
+                    volume: false,
+                    model: false,
+                    tool: None,
+                }),
+            },
+            _ => None,
+        },
     }
 }
 

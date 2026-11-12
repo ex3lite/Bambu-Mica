@@ -66,7 +66,12 @@ pub enum Command {
     DropToBed,
     Mirror(usize),
     Rotate90,
+    /// The selection's filament; with a model part selected, that part's.
     ChangeTool(usize),
+    /// The selected objects' filament, even with a part selected ("Whole object").
+    ObjectTool(usize),
+    /// The selected model part's own filament; `None`: the object's ("Same as object").
+    PartTool(Option<usize>),
     MoveToPlate(usize),
     AddModifier(Shape),
     AddNegative(Shape),
@@ -101,6 +106,12 @@ pub enum Command {
     AutoOrient,
     /// Delete the selected volume or height range.
     DeleteSub,
+    /// Delete the whole object of the selected part ("Whole object › Delete object").
+    DeleteObject,
+    /// From a part back to its object (Esc).
+    SelectObject,
+    /// The selected part's own settings in the sidebar.
+    PartSettings,
     /// Move the object just inside the bed, with its skirt and brim.
     MoveInside,
     /// Open the Text / SVG tool on the selected text part, or on the text object.
@@ -109,6 +120,20 @@ pub enum Command {
     AddText,
     /// An SVG file's shapes raised on the object (a file dialog first).
     AddSvg,
+}
+
+/// The selected part a menu is for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PartMenu {
+    pub name: String,
+    /// `Part`, `Modifier`, `Height range`…
+    pub kind: &'static str,
+    /// A volume (not a height range): it can be renamed.
+    pub volume: bool,
+    /// A model part (it prints): it has a filament and can be snapped.
+    pub model: bool,
+    /// Its own filament; `None`: the object's.
+    pub tool: Option<usize>,
 }
 
 /// What the menus need to know about the scene.
@@ -124,7 +149,8 @@ pub struct MenuInfo {
     pub can_paste: bool,
     pub selection: usize,
     pub locked: bool,
-    pub sub: Option<&'static str>,
+    /// A part of the right-clicked object is selected: the part's menu is shown.
+    pub part: Option<PartMenu>,
     /// The right-clicked object (or its skirt or brim) is past the bed's edge and fits when
     /// moved: "Move inside" is offered.
     pub move_inside: bool,
@@ -160,9 +186,76 @@ fn shapes(ui: &mut egui::Ui, label: &str, make: impl Fn(Shape) -> Command) -> Op
     out
 }
 
-/// The menu for a right-clicked object (and the rest of the selection).
+/// The filament rows of a "Filament" submenu: `current` ticked; with `same_as` (the object's
+/// filament, for a part) a first "Same as object" row that picks `None`.
+fn filament_rows(
+    ui: &mut egui::Ui,
+    info: &MenuInfo,
+    current: Option<usize>,
+    same_as: Option<usize>,
+    enabled: bool,
+) -> Option<Option<usize>> {
+    let mut out = None;
+    let label = |t: usize| {
+        info.tool_labels
+            .get(t)
+            .cloned()
+            .unwrap_or_else(|| format!("Filament {}", t + 1))
+    };
+    if let Some(own) = same_as {
+        if ui
+            .add_enabled(
+                enabled,
+                egui::Button::selectable(
+                    current.is_none(),
+                    format!("Same as object ({})", label(own)),
+                ),
+            )
+            .clicked()
+        {
+            out = Some(None);
+            ui.close();
+        }
+        ui.separator();
+    }
+    for t in 0..info.tools {
+        if ui
+            .add_enabled(
+                enabled,
+                egui::Button::selectable(current == Some(t), label(t)),
+            )
+            .clicked()
+        {
+            out = Some(Some(t));
+            ui.close();
+        }
+    }
+    out
+}
+
+/// A context menu's body that never runs off the window: it scrolls past the window's height.
+fn capped<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let max = (ui.ctx().content_rect().height() - 48.).max(160.);
+    egui::ScrollArea::vertical()
+        .max_height(max)
+        .auto_shrink([true, true])
+        .show(ui, body)
+        .inner
+}
+
+/// The menu for a right-clicked object (and the rest of the selection). With a part of it
+/// selected, the part's menu ([`part_menu`]) instead. About twenty rows at most: the rarer
+/// tools sit in "Add part / text", "Split" and "Mesh" submenus, and a window too short for it
+/// scrolls the menu.
 pub fn object_menu(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
+    if let Some(part) = &info.part {
+        return part_menu(ui, info, part);
+    }
     ui.set_min_width(230.);
+    capped(ui, |ui| object_rows(ui, info))
+}
+
+fn object_rows(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
     let mut out = None;
     macro_rules! pick {
         ($c:expr) => {
@@ -174,26 +267,6 @@ pub fn object_menu(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
     if info.text {
         if item(ui, "Edit text", &key(Act::Tool(Tool::Emboss)), edit) {
             pick!(Command::EditText);
-        }
-        ui.separator();
-    }
-    if !many {
-        let text_key = if info.text {
-            String::new()
-        } else {
-            key(Act::Tool(Tool::Emboss))
-        };
-        if item(ui, "Add text…", &text_key, edit) {
-            pick!(Command::AddText);
-        }
-        if item(ui, "Add SVG…", "", edit) {
-            pick!(Command::AddSvg);
-        }
-        ui.separator();
-    }
-    if let Some(sub) = info.sub {
-        if item(ui, &format!("Delete {}", sub.to_lowercase()), "Del", edit) {
-            pick!(Command::DeleteSub);
         }
         ui.separator();
     }
@@ -213,15 +286,9 @@ pub fn object_menu(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
     if item(ui, "Add instance", &key(Act::AddInstance), edit) {
         pick!(Command::AddInstance);
     }
-    if item(
-        ui,
-        "Remove instance",
-        &key(Act::RemoveInstance),
-        edit && info.instances > 1,
-    ) {
+    if info.instances > 1 && item(ui, "Remove instance", &key(Act::RemoveInstance), edit) {
         pick!(Command::RemoveInstance);
     }
-    ui.separator();
     if info.move_inside && item(ui, "Move inside", "", edit) {
         pick!(Command::MoveInside);
     }
@@ -246,17 +313,9 @@ pub fn object_menu(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
         }
     });
     if info.tools > 1 {
-        ui.menu_button("Change tool", |ui| {
-            for t in 0..info.tools {
-                let label = info
-                    .tool_labels
-                    .get(t)
-                    .cloned()
-                    .unwrap_or_else(|| format!("Tool {}", t + 1));
-                if ui.selectable_label(t == info.tool, label).clicked() {
-                    out = Some(Command::ChangeTool(t));
-                    ui.close();
-                }
+        ui.menu_button("Filament", |ui| {
+            if let Some(Some(t)) = filament_rows(ui, info, Some(info.tool), None, true) {
+                out = Some(Command::ChangeTool(t));
             }
         });
     }
@@ -287,24 +346,35 @@ pub fn object_menu(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
         }
     });
     ui.separator();
-    if let Some(c) = shapes(ui, "Add modifier", Command::AddModifier) {
-        pick!(c);
-    }
-    if let Some(c) = shapes(ui, "Add negative volume", Command::AddNegative) {
-        pick!(c);
-    }
-    ui.menu_button("Add support volume", |ui| {
-        if let Some(c) = shapes(ui, "Enforcer", Command::AddSupportEnforcer) {
+    ui.menu_button("Add part / text", |ui| {
+        let text_key = if info.text {
+            String::new()
+        } else {
+            key(Act::Tool(Tool::Emboss))
+        };
+        if item(ui, "Text…", &text_key, edit && !many) {
+            out = Some(Command::AddText);
+        }
+        if item(ui, "SVG…", "", edit && !many) {
+            out = Some(Command::AddSvg);
+        }
+        ui.separator();
+        if let Some(c) = shapes(ui, "Modifier", Command::AddModifier) {
             out = Some(c);
         }
-        if let Some(c) = shapes(ui, "Blocker", Command::AddSupportBlocker) {
+        if let Some(c) = shapes(ui, "Negative volume", Command::AddNegative) {
             out = Some(c);
+        }
+        if let Some(c) = shapes(ui, "Support enforcer", Command::AddSupportEnforcer) {
+            out = Some(c);
+        }
+        if let Some(c) = shapes(ui, "Support blocker", Command::AddSupportBlocker) {
+            out = Some(c);
+        }
+        if item(ui, "Height range", "", edit) {
+            out = Some(Command::AddHeightRange);
         }
     });
-    if item(ui, "Add height range", "", edit) {
-        pick!(Command::AddHeightRange);
-    }
-    ui.separator();
     ui.menu_button("Split", |ui| {
         if ui
             .add_enabled(edit && !many, egui::Button::new("To objects"))
@@ -323,16 +393,8 @@ pub fn object_menu(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
             ui.close();
         }
     });
-    if ui
-        .add_enabled(edit && !many, egui::Button::new("Snap to face…"))
-        .on_hover_text(
-            "Click a flat face of the piece to move, then the face it goes against: it turns \
-             and moves so they meet, and becomes a part of that object",
-        )
-        .clicked()
-    {
-        out = Some(Command::SnapToFace);
-        ui.close();
+    if snap_item(ui, edit && !many) {
+        pick!(Command::SnapToFace);
     }
     if info.assemble
         && ui
@@ -346,45 +408,129 @@ pub fn object_menu(ui: &mut egui::Ui, info: &MenuInfo) -> Option<Command> {
         out = Some(Command::Assemble);
         ui.close();
     }
-    if item(ui, "Cut…", &key(Act::Tool(Tool::Cut)), edit && !many) {
-        pick!(Command::Cut);
-    }
-    if item(ui, "Make it big…", "", edit && !many) {
-        pick!(Command::MakeBig);
-    }
-    if item(
-        ui,
-        "Mesh boolean…",
-        &key(Act::Tool(Tool::MeshBoolean)),
-        edit && !many,
-    ) {
-        pick!(Command::MeshBoolean);
-    }
-    if item(ui, "Simplify…", "", edit && !many) {
-        pick!(Command::Simplify);
-    }
-    if item(ui, "Repair mesh", "", edit) {
-        pick!(Command::Repair);
-    }
-    if info.textures
-        && ui
-            .add_enabled(edit && !many, egui::Button::new("Bake texture into mesh"))
-            .on_hover_text("Make the texture part of the model's mesh (tops too), so other slicers and later edits see it. The texture settings and texture paint of the object are turned off.")
-            .clicked()
-    {
-        out = Some(Command::BakeTexture);
-        ui.close();
-    }
+    ui.menu_button("Mesh", |ui| {
+        if item(ui, "Cut…", &key(Act::Tool(Tool::Cut)), edit && !many) {
+            out = Some(Command::Cut);
+        }
+        if item(ui, "Make it big…", "", edit && !many) {
+            out = Some(Command::MakeBig);
+        }
+        if item(
+            ui,
+            "Mesh boolean…",
+            &key(Act::Tool(Tool::MeshBoolean)),
+            edit && !many,
+        ) {
+            out = Some(Command::MeshBoolean);
+        }
+        if item(ui, "Simplify…", "", edit && !many) {
+            out = Some(Command::Simplify);
+        }
+        if item(ui, "Repair mesh", "", edit) {
+            out = Some(Command::Repair);
+        }
+        if info.textures
+            && ui
+                .add_enabled(edit && !many, egui::Button::new("Bake texture into mesh"))
+                .on_hover_text("Make the texture part of the model's mesh (tops too), so other slicers and later edits see it. The texture settings and texture paint of the object are turned off.")
+                .clicked()
+        {
+            out = Some(Command::BakeTexture);
+            ui.close();
+        }
+    });
+    ui.separator();
     if item(ui, "Export as STL…", "", true) {
         pick!(Command::ExportStl);
     }
-    ui.separator();
     if item(ui, "Rename", &key(Act::Rename), !many) {
         pick!(Command::Rename);
     }
     if item(ui, "Object settings…", "", !many) {
         pick!(Command::ObjectSettings);
     }
+    out
+}
+
+fn snap_item(ui: &mut egui::Ui, enabled: bool) -> bool {
+    let b = egui::Button::new("Snap to face…").shortcut_text(key(Act::Tool(Tool::SnapToFace)));
+    let r = ui.add_enabled(enabled, b).on_hover_text(
+        "Click a flat face of the piece to move, then the face it goes against: it turns and \
+         moves so they meet, and becomes a part of that object",
+    );
+    if r.clicked() {
+        ui.close();
+        true
+    } else {
+        false
+    }
+}
+
+/// The menu for an object whose part is selected: what the part can do, its Delete (the only
+/// row with Del), and the object's own commands one level down, so Del never removes the
+/// whole object by accident.
+fn part_menu(ui: &mut egui::Ui, info: &MenuInfo, part: &PartMenu) -> Option<Command> {
+    ui.set_min_width(230.);
+    let mut out = None;
+    let edit = !info.locked;
+    ui.add_enabled(
+        false,
+        egui::Button::new(format!("{} ({})", part.name, part.kind.to_lowercase())),
+    );
+    ui.separator();
+    if part.model && info.tools > 1 {
+        ui.menu_button("Filament", |ui| {
+            let current = part.tool;
+            if let Some(t) = filament_rows(ui, info, current, Some(info.tool), edit) {
+                out = Some(Command::PartTool(t));
+            }
+        });
+    }
+    if info.text && item(ui, "Edit text", &key(Act::Tool(Tool::Emboss)), edit) {
+        out = Some(Command::EditText);
+    }
+    if part.volume && item(ui, "Rename", &key(Act::Rename), edit) {
+        out = Some(Command::Rename);
+    }
+    if part.model && snap_item(ui, edit) {
+        out = Some(Command::SnapToFace);
+    }
+    let settings = format!("{} settings…", part.kind);
+    if item(ui, &settings, "", true) {
+        out = Some(Command::PartSettings);
+    }
+    ui.separator();
+    if item(
+        ui,
+        &format!("Delete {}", part.kind.to_lowercase()),
+        &key(Act::Delete),
+        edit,
+    ) {
+        out = Some(Command::DeleteSub);
+    }
+    ui.separator();
+    ui.menu_button("Whole object", |ui| {
+        if item(ui, "Select the object", "Esc", true) {
+            out = Some(Command::SelectObject);
+        }
+        if info.tools > 1 {
+            ui.menu_button("Filament", |ui| {
+                if let Some(Some(t)) = filament_rows(ui, info, Some(info.tool), None, edit) {
+                    out = Some(Command::ObjectTool(t));
+                }
+            });
+        }
+        if item(ui, "Duplicate", "", edit) {
+            out = Some(Command::Duplicate);
+        }
+        if item(ui, "Object settings…", "", true) {
+            out = Some(Command::ObjectSettings);
+        }
+        ui.separator();
+        if item(ui, "Delete object", "", edit) {
+            out = Some(Command::DeleteObject);
+        }
+    });
     out
 }
 
@@ -789,6 +935,110 @@ impl App {
         self.changed();
     }
 
+    /// Plain models opened or added together (objects `start..` of the current plate) that
+    /// came in on top of each other or of what was there are put side by side, each at the
+    /// free spot nearest to where its file had it. A step of its own after the load, so undo
+    /// puts them back where the files had them.
+    pub(crate) fn spread_out_new(&mut self, start: usize) {
+        let len = self.plates.current().objects.len();
+        // Object `k` overlaps one before it (those already settled).
+        let overlaps = |objects: &[Object], k: usize| {
+            let (a, b) = objects[k].bounds();
+            objects[..k].iter().any(|o| {
+                let (c, d) = o.bounds();
+                a.x < d.x && c.x < b.x && a.y < d.y && c.y < b.y
+            })
+        };
+        if !(start..len).any(|k| overlaps(&self.plates.current().objects, k)) {
+            return;
+        }
+        self.record("Spread out models");
+        let bed = self.bed.clone();
+        let mut moved = 0;
+        for k in start..len {
+            let objects = &self.plates.current().objects;
+            if !overlaps(objects, k) {
+                continue;
+            }
+            let (min, max) = objects[k].bounds();
+            let size = (max - min).truncate();
+            let spot = scene::free_spot(&objects[..k], size, min.truncate(), &bed, SPACING);
+            scene::move_footprint_to(&mut self.plates.current_mut().objects[k], spot);
+            moved += 1;
+        }
+        self.changed();
+        self.notify_info(crate::keymap::localise(&format!(
+            "Put {} model{} side by side · Cmd+Z keeps the positions from the files",
+            moved,
+            if moved == 1 { "" } else { "s" }
+        )));
+    }
+
+    /// The selected model part (an assembled or dropped piece, not a modifier): its object's
+    /// index and its id.
+    pub(crate) fn selected_model_part(&self) -> Option<(usize, u64)> {
+        let i = self.selected?;
+        let Some(Sub::Volume(id)) = self.sub else {
+            return None;
+        };
+        let v = self.plates.current().objects.get(i)?.volume(id)?;
+        (v.kind == PartKind::Model).then_some((i, id))
+    }
+
+    /// Sets model part `id`'s own filament (its `extruder`, one based); `None` removes it, so
+    /// the part prints with its object's. One undo step; nothing when it already is.
+    pub(crate) fn set_part_tool(&mut self, i: usize, id: u64, tool: Option<usize>) {
+        if self.plate_locked() {
+            return;
+        }
+        let Some(v) = self
+            .plates
+            .current()
+            .objects
+            .get(i)
+            .and_then(|o| o.volume(id))
+        else {
+            return;
+        };
+        if v.kind != PartKind::Model || crate::assembly::volume_tool(v) == tool {
+            return;
+        }
+        self.record("Change part filament");
+        if let Some(v) = self.plates.current_mut().objects[i].volume_mut(id) {
+            match tool {
+                Some(t) => {
+                    v.overrides.insert("extruder".into(), (t + 1).to_string());
+                }
+                None => {
+                    v.overrides.remove("extruder");
+                }
+            }
+        }
+        self.sync_instances(i);
+        self.changed();
+    }
+
+    /// Renames part `id` of object `i` (one undo step; a blank name is ignored).
+    pub(crate) fn rename_part(&mut self, i: usize, id: u64, name: &str) {
+        let name = name.trim();
+        let same = self
+            .plates
+            .current()
+            .objects
+            .get(i)
+            .and_then(|o| o.volume(id))
+            .is_none_or(|v| v.name == name);
+        if name.is_empty() || same {
+            return;
+        }
+        self.record("Rename part");
+        if let Some(v) = self.plates.current_mut().objects[i].volume_mut(id) {
+            v.name = name.to_string();
+        }
+        self.sync_instances(i);
+        self.changed();
+    }
+
     /// Runs a command on the selection (one undo entry each).
     pub(crate) fn run_command(&mut self, cmd: Command, ctx: &egui::Context) {
         let sel = self.selection();
@@ -804,6 +1054,18 @@ impl App {
             Command::Duplicate => self.duplicate_selection(),
             Command::Delete => self.delete_selected(),
             Command::DeleteSub => self.delete_sub(),
+            Command::DeleteObject => {
+                self.sub = None;
+                self.delete_selected();
+            }
+            Command::SelectObject => self.sub = None,
+            Command::PartSettings => {
+                if self.sub.is_some() {
+                    self.editor.object_mode = true;
+                    self.set_scope(crate::panels::scope::Segment::Part);
+                    self.keys.sidebar_hidden = false;
+                }
+            }
             Command::AddText => {
                 if primary.is_some() {
                     self.select(primary, false);
@@ -882,7 +1144,15 @@ impl App {
                 });
                 self.changed();
             }
-            Command::ChangeTool(t) => {
+            Command::ChangeTool(t) if self.selected_model_part().is_some() => {
+                self.run_command(Command::PartTool(Some(t)), ctx);
+            }
+            Command::PartTool(t) => {
+                if let Some((i, id)) = self.selected_model_part() {
+                    self.set_part_tool(i, id, t);
+                }
+            }
+            Command::ChangeTool(t) | Command::ObjectTool(t) => {
                 if sel.is_empty() {
                     return;
                 }
@@ -915,7 +1185,12 @@ impl App {
                 self.bake_texture();
             }
             Command::Rename => {
-                if let Some(i) = primary {
+                if let Some(i) = primary
+                    && let Some(Sub::Volume(id)) = self.sub
+                    && let Some(v) = self.plates.current().objects[i].volume(id)
+                {
+                    self.editor.tree.part_renaming = Some((i, id, v.name.clone()));
+                } else if let Some(i) = primary {
                     let name = self.plates.current().objects[i].name.clone();
                     self.renaming = Some((i, name));
                 }
@@ -1203,10 +1478,22 @@ impl App {
         if self.plate_locked() {
             return;
         }
-        self.record(match sub {
-            Sub::Volume(_) => "Delete volume",
+        let label = match sub {
+            Sub::Volume(id) => {
+                self.plates.current().objects[i]
+                    .volume(id)
+                    .map_or("Delete part", |v| match v.kind {
+                        PartKind::Model => "Delete part",
+                        PartKind::Modifier => "Delete modifier",
+                        PartKind::NegativeVolume => "Delete negative volume",
+                        PartKind::SupportEnforcer => "Delete support enforcer",
+                        PartKind::SupportBlocker => "Delete support blocker",
+                        PartKind::Unknown(_) => "Delete volume",
+                    })
+            }
             Sub::Range(_) => "Delete height range",
-        });
+        };
+        self.record(label);
         let o = &mut self.plates.current_mut().objects[i];
         match sub {
             Sub::Volume(id) => o.volumes.retain(|v| v.id != id),
