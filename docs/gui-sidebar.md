@@ -41,6 +41,15 @@ plate type, ✎ opens the printer editor), Filament (one row per tool: colour sw
 opens the filament editor; models in the 3D view use the swatch colour), Process (combo, 💾
 saves into a user profile, ⋯ holds *Save as*, *Discard changes* and *Show all settings*).
 
+**Printer and filament editors** (`panels/dialogs.rs`). A state line says whose profile it is
+and where the changes go ("System profile · 2 changes, kept in this project only", "My profile ·
+1 change, not saved to the profile yet"); *Save* is on only for the user's own profile with
+changes, and when off its hover says why (a system profile: use *Save as…*, then the primary
+button). The *Show all settings* switch is the sidebar's (one preference, one name). Per-tool
+printer pages read *Tool 1…n*. The filament editor's bed temperatures are for the plate in use:
+on an Orca-rules printer the group names it ("Bed temperature · Textured PEI Plate") and says it
+is chosen on the Printer card; a PrusaSlicer-rules printer has one bed temperature.
+
 **Scope line.** "Settings for: All objects ▾". Picking an object (or selecting one and using the
 link) switches to "*Benchy* (overrides)" with "← back to all objects"; that scope shows only the
 object's overrides plus *+ Add override*, and search offers any setting to add.

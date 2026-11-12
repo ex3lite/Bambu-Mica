@@ -91,49 +91,39 @@ impl App {
             .resizable(true)
             .collapsible(false)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.weak(format!(
-                        "{} · changes apply to the next slice",
-                        self.profiles.vendor_name()
-                    ));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let name = self.profiles.printer.clone();
-                        let modified = !self.overlays.printer.is_empty();
-                        if ui.button("Save as…").clicked() {
-                            save = Some(SaveAs {
-                                kind: PresetKind::Printer,
-                                tool: 0,
-                                name: format!("{name} - Copy"),
-                                error: None,
-                            });
-                        }
-                        let is_user = self.profiles.is_user_preset(PresetKind::Printer, &name);
-                        if ui
-                            .add_enabled(modified && is_user, egui::Button::new("Save"))
-                            .clicked()
-                            && let Err(e) = self.save_profile(PresetKind::Printer, 0, &name)
-                        {
-                            self.notify_error("The printer profile was not saved", e);
-                        }
-                        if ui
-                            .add_enabled(modified, egui::Button::new("Discard changes"))
-                            .clicked()
-                        {
-                            self.overlays.printer.clear();
-                            self.settings_changed();
-                        }
-                        let mut advanced = self.prefs.advanced;
-                        if ui.toggle_value(&mut advanced, "Advanced").changed() {
-                            self.prefs.advanced = advanced;
-                            self.prefs_dirty = true;
-                        }
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.editor.printer_search)
-                                .hint_text("Search…")
-                                .desired_width(160.),
-                        );
+                let name = self.profiles.printer.clone();
+                let is_user = self.profiles.is_user_preset(PresetKind::Printer, &name);
+                let vendor = self.profiles.vendor_name().to_string();
+                let act = editor_header(
+                    ui,
+                    "printer",
+                    &profile_state(is_user, self.overlays.printer.len(), Some(&vendor)),
+                    is_user,
+                    self.overlays.printer.len(),
+                    self.prefs.advanced,
+                    &mut self.editor.printer_search,
+                );
+                if act.save_as {
+                    save = Some(SaveAs {
+                        kind: PresetKind::Printer,
+                        tool: 0,
+                        name: format!("{name} - Copy"),
+                        error: None,
                     });
-                });
+                }
+                if act.save
+                    && let Err(e) = self.save_profile(PresetKind::Printer, 0, &name)
+                {
+                    self.notify_error("The printer profile was not saved", e);
+                }
+                if act.discard {
+                    self.overlays.printer.clear();
+                    self.settings_changed();
+                }
+                if let Some(v) = act.advanced {
+                    self.prefs.advanced = v;
+                    self.prefs_dirty = true;
+                }
                 ui.separator();
                 if let Some(note) = &note {
                     edits.extend(rules_note_ui(ui, note));
@@ -147,8 +137,9 @@ impl App {
                                 for t in 0..tools {
                                     let selected = self.editor.printer_page == pi
                                         && self.editor.printer_extruder == t;
+                                    // Tool 1, Tool 2 as everywhere else (T1, T2).
                                     let label = if tools > 1 {
-                                        format!("Extruder {}", t + 1)
+                                        format!("Tool {}", t + 1)
                                     } else {
                                         "Extruder".to_string()
                                     };
@@ -280,7 +271,16 @@ impl App {
         } else {
             format!("Filament · {shown}")
         };
-        let pages = settings::pages(Tab::Filament);
+        // An Orca-rules printer keeps a bed temperature per plate type: the rows name the
+        // plate in use (chosen on the Printer card); a Prusa printer has one bed temperature.
+        let orca_plate = self.profiles.is_orca().then(|| self.profiles.bed.clone());
+        let bed_pages = orca_plate
+            .as_deref()
+            .map(|plate| settings::with_bed_label(settings::pages(Tab::Filament), plate));
+        let pages: &[settings::Page] = match &bed_pages {
+            Some(p) => p,
+            None => settings::pages(Tab::Filament),
+        };
         let mut edits = Vec::new();
         let mut save = None;
         egui::Window::new(title)
@@ -292,45 +292,38 @@ impl App {
             .resizable(true)
             .collapsible(false)
             .show(ctx, |ui| {
-                ui.horizontal(|ui| {
-                    ui.weak("Changes apply to the next slice");
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let modified = !self.overlays.filaments[tool].is_empty();
-                        if ui.button("Save as…").clicked() {
-                            save = Some(SaveAs {
-                                kind: PresetKind::Filament,
-                                tool,
-                                name: format!("{name} - Copy"),
-                                error: None,
-                            });
-                        }
-                        let is_user = self.profiles.is_user_preset(PresetKind::Filament, &name);
-                        if ui
-                            .add_enabled(modified && is_user, egui::Button::new("Save"))
-                            .clicked()
-                            && let Err(e) = self.save_profile(PresetKind::Filament, tool, &name)
-                        {
-                            self.notify_error("The filament profile was not saved", e);
-                        }
-                        if ui
-                            .add_enabled(modified, egui::Button::new("Discard changes"))
-                            .clicked()
-                        {
-                            self.overlays.filaments[tool].clear();
-                            self.settings_changed();
-                        }
-                        let mut advanced = self.prefs.advanced;
-                        if ui.toggle_value(&mut advanced, "Advanced").changed() {
-                            self.prefs.advanced = advanced;
-                            self.prefs_dirty = true;
-                        }
-                        ui.add(
-                            egui::TextEdit::singleline(&mut self.editor.filament_search)
-                                .hint_text("Search…")
-                                .desired_width(160.),
-                        );
+                let is_user = self.profiles.is_user_preset(PresetKind::Filament, &name);
+                let changes = self.overlays.filaments[tool].len();
+                let act = editor_header(
+                    ui,
+                    "filament",
+                    &profile_state(is_user, changes, None),
+                    is_user,
+                    changes,
+                    self.prefs.advanced,
+                    &mut self.editor.filament_search,
+                );
+                if act.save_as {
+                    save = Some(SaveAs {
+                        kind: PresetKind::Filament,
+                        tool,
+                        name: format!("{name} - Copy"),
+                        error: None,
                     });
-                });
+                }
+                if act.save
+                    && let Err(e) = self.save_profile(PresetKind::Filament, tool, &name)
+                {
+                    self.notify_error("The filament profile was not saved", e);
+                }
+                if act.discard {
+                    self.overlays.filaments[tool].clear();
+                    self.settings_changed();
+                }
+                if let Some(v) = act.advanced {
+                    self.prefs.advanced = v;
+                    self.prefs_dirty = true;
+                }
                 ui.separator();
                 ui.horizontal_top(|ui| {
                     ui.vertical(|ui| {
@@ -383,6 +376,15 @@ impl App {
                                     let (e, n) = editor::page(ui, p, &fctx);
                                     shown = n;
                                     edits = e;
+                                    if let Some(plate) = &orca_plate
+                                        && page_has_bed_temperatures(p)
+                                    {
+                                        ui.add_space(4.);
+                                        ui.weak(format!(
+                                            "Bed temperatures are for the {plate}; choose the \
+                                             plate on the Printer card."
+                                        ));
+                                    }
                                     if shown == 0 && !fctx.advanced {
                                         // A page with only advanced settings would be empty in
                                         // simple mode: show them rather than a blank page.
@@ -626,4 +628,147 @@ fn rules_note_ui(ui: &mut egui::Ui, note: &RulesNote) -> Vec<editor::Edit> {
         });
     ui.add_space(6.);
     edits
+}
+
+/// Whether a page shows the bed temperature rows.
+fn page_has_bed_temperatures(page: &settings::Page) -> bool {
+    page.groups.iter().flat_map(|g| g.lines.iter()).any(|l| {
+        l.keys
+            .iter()
+            .any(|k| settings::BED_TEMPERATURES.contains(k))
+    })
+}
+
+/// What the printer or filament editor's header asked for.
+#[derive(Default)]
+struct HeaderAct {
+    save: bool,
+    save_as: bool,
+    discard: bool,
+    /// "Show all settings" switched (the same preference as the sidebar's switch).
+    advanced: Option<bool>,
+}
+
+/// The editor's state line: whose profile it is and what happens to the changes.
+/// `vendor`: the printer editor names the vendor of a system profile.
+pub(crate) fn profile_state(is_user: bool, changes: usize, vendor: Option<&str>) -> String {
+    let whose = match (is_user, vendor) {
+        (true, _) => "My profile".to_string(),
+        (false, Some(v)) => format!("{v} system profile"),
+        (false, None) => "System profile".to_string(),
+    };
+    let n = format!("{changes} change{}", if changes == 1 { "" } else { "s" });
+    match (is_user, changes) {
+        (_, 0) => format!("{whose} · changes apply to the next slice"),
+        (false, _) => format!("{whose} · {n}, kept in this project only"),
+        (true, _) => format!("{whose} · {n}, not saved to the profile yet"),
+    }
+}
+
+/// Why Save is off, for its hover text (`None`: it is on).
+pub(crate) fn save_disabled_reason(is_user: bool, changes: usize) -> Option<&'static str> {
+    if !is_user {
+        Some(
+            "System profiles can't be overwritten. Use Save as… to keep the changes in a profile of your own.",
+        )
+    } else if changes == 0 {
+        Some("No changes to save")
+    } else {
+        None
+    }
+}
+
+/// The header of the printer and filament editors: the state line with Discard changes, Save
+/// and Save as (the primary action is Save on the user's own profile with changes, else Save
+/// as), then the search and the "Show all settings" switch.
+fn editor_header(
+    ui: &mut egui::Ui,
+    id: &str,
+    state: &str,
+    is_user: bool,
+    changes: usize,
+    advanced: bool,
+    search: &mut String,
+) -> HeaderAct {
+    use super::widgets;
+    let mut act = HeaderAct::default();
+    let modified = changes > 0;
+    ui.horizontal(|ui| {
+        ui.label(
+            egui::RichText::new(state)
+                .font(crate::theme::sans(12.5))
+                .color(crate::theme::of(ui).label),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let save_primary = is_user && modified;
+            let save_as = if save_primary {
+                widgets::button(ui, "Save as…", true)
+            } else {
+                widgets::primary_button(ui, "Save as…", true)
+            };
+            act.save_as = save_as
+                .on_hover_text("Save these settings as a profile of your own")
+                .clicked();
+            let reason = save_disabled_reason(is_user, changes);
+            let save = if save_primary {
+                widgets::primary_button(ui, "Save", true)
+            } else {
+                widgets::button(ui, "Save", reason.is_none())
+            };
+            let save = match reason {
+                Some(r) => save.on_disabled_hover_text(r),
+                None => save.on_hover_text("Save the changes into this profile"),
+            };
+            act.save = reason.is_none() && save.clicked();
+            act.discard = widgets::button(ui, "Discard changes", modified).clicked();
+        });
+    });
+    ui.add_space(4.);
+    ui.horizontal(|ui| {
+        ui.add(
+            egui::TextEdit::singleline(search)
+                .hint_text("Search…")
+                .desired_width(200.),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(34., 20.), egui::Sense::hover());
+            act.advanced = widgets::toggle_at(
+                ui,
+                ui.make_persistent_id(("editor-show-all", id)),
+                r,
+                advanced,
+                true,
+            );
+            ui.label("Show all settings").on_hover_text(
+                "Every setting, not only the common ones (also the sidebar's switch)",
+            );
+        });
+    });
+    act
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editor_state_line_and_save_reason() {
+        assert_eq!(
+            profile_state(false, 2, None),
+            "System profile · 2 changes, kept in this project only"
+        );
+        assert_eq!(
+            profile_state(false, 1, Some("Prusa")),
+            "Prusa system profile · 1 change, kept in this project only"
+        );
+        assert_eq!(
+            profile_state(true, 3, None),
+            "My profile · 3 changes, not saved to the profile yet"
+        );
+        assert!(profile_state(false, 0, None).ends_with("changes apply to the next slice"));
+        // A system profile's Save says why it is off; the user's own only lacks changes.
+        assert!(save_disabled_reason(false, 2).unwrap().contains("Save as"));
+        assert_eq!(save_disabled_reason(true, 0), Some("No changes to save"));
+        assert_eq!(save_disabled_reason(true, 1), None);
+    }
 }

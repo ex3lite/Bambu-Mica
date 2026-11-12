@@ -292,7 +292,13 @@ pub fn pages(tab: Tab) -> &'static [Page] {
                     "filament" => "filament",
                     _ => "printer",
                 };
-                let (page, group, label) = (unescape(f[1]), unescape(f[2]), unescape(f[3]));
+                let (page, group, mut label) = (unescape(f[1]), unescape(f[2]), unescape(f[3]));
+                // Orca's table names one plate ("Cool Plate (SuperTack)") for the bed
+                // temperatures Mica keeps for the plate in use: no plate name here (the
+                // filament editor names the selected one, `with_bed_label`).
+                if BED_TEMPERATURES.contains(&key) {
+                    label.clear();
+                }
                 let pages = out.entry(tab).or_default();
                 if pages.last().is_none_or(|p| p.name != page) {
                     // A page can be revisited (Orca's "More settings" fallbacks); merge by name.
@@ -342,6 +348,28 @@ pub fn pages(tab: Tab) -> &'static [Page] {
         })
         .get(tab.id())
         .map_or(&[], Vec::as_slice)
+}
+
+/// The bed temperature rows: they hold the temperatures of the plate in use.
+pub const BED_TEMPERATURES: [&str; 2] = ["first_layer_bed_temperature", "bed_temperature"];
+
+/// `pages` with the bed temperature group named after the plate in use (`Bed temperature ·
+/// Textured PEI Plate`), as an Orca-rules printer, whose bed temperatures are per plate type,
+/// shows them.
+pub fn with_bed_label(pages: &[Page], plate: &str) -> Vec<Page> {
+    let mut out = pages.to_vec();
+    for group in out
+        .iter_mut()
+        .flat_map(|p| p.groups.iter_mut())
+        .filter(|g| {
+            g.lines
+                .iter()
+                .any(|l| l.keys.iter().any(|k| BED_TEMPERATURES.contains(k)))
+        })
+    {
+        group.name = format!("{} · {plate}", group.name);
+    }
+    out
 }
 
 /// Hand-placed rows (`mica_pages.tsv`): after a given key in its group, as a new group after
@@ -901,6 +929,34 @@ pub const OBJECT_OVERRIDES: &[(&str, &[&str])] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bed_temperatures_name_no_fixed_plate() {
+        let groups = |pages: &[Page]| -> Vec<(String, Vec<String>)> {
+            pages
+                .iter()
+                .flat_map(|p| p.groups.iter())
+                .filter(|g| {
+                    g.lines
+                        .iter()
+                        .any(|l| l.keys.iter().any(|k| BED_TEMPERATURES.contains(k)))
+                })
+                .map(|g| {
+                    (
+                        g.name.clone(),
+                        g.lines.iter().map(|l| l.label.clone()).collect(),
+                    )
+                })
+                .collect()
+        };
+        let plain = groups(pages(Tab::Filament));
+        assert_eq!(plain.len(), 1, "{plain:?}");
+        assert_eq!(plain[0].0, "Bed temperature");
+        // No line names a plate (Orca's table says "Cool Plate (SuperTack)").
+        assert!(plain[0].1.iter().all(String::is_empty), "{plain:?}");
+        let named = groups(&with_bed_label(pages(Tab::Filament), "Textured PEI Plate"));
+        assert_eq!(named[0].0, "Bed temperature · Textured PEI Plate");
+    }
 
     #[test]
     fn zigzag_settings_show_with_their_pattern_only() {
