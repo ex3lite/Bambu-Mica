@@ -49,9 +49,11 @@ impl Face {
     }
 }
 
-/// Edge adjacency of a mesh (vertices merged by position), cached per mesh.
+/// Corner adjacency of a mesh (vertices merged by position), cached per mesh: faces that share
+/// a corner, not only an edge, so a flat side with T-junctions (a corner on a neighbour's
+/// edge, common in sculpted exports) is still one region.
 pub struct Adjacency {
-    /// For each face, its neighbours across its three edges.
+    /// For each face, the faces sharing one of its corners.
     neighbours: Vec<Vec<u32>>,
 }
 
@@ -61,24 +63,27 @@ impl Adjacency {
             let v = mesh.vertices[i as usize];
             v.map(|c| (c * 1e4).round() as i64)
         };
-        let mut edges: HashMap<([i64; 3], [i64; 3]), Vec<u32>> = HashMap::new();
+        let mut corners: HashMap<[i64; 3], Vec<u32>> = HashMap::new();
         for (f, face) in mesh.faces.iter().enumerate() {
-            for k in 0..3 {
-                let (a, b) = (key(face[k]), key(face[(k + 1) % 3]));
-                let e = if a < b { (a, b) } else { (b, a) };
-                edges.entry(e).or_default().push(f as u32);
+            for &i in face {
+                corners.entry(key(i)).or_default().push(f as u32);
             }
         }
-        let mut neighbours = vec![vec![]; mesh.faces.len()];
-        for faces in edges.values() {
-            for &a in faces {
-                for &b in faces {
-                    if a != b {
-                        neighbours[a as usize].push(b);
-                    }
-                }
-            }
-        }
+        let neighbours = mesh
+            .faces
+            .iter()
+            .enumerate()
+            .map(|(f, face)| {
+                let mut n: Vec<u32> = face
+                    .iter()
+                    .flat_map(|&i| corners[&key(i)].iter().copied())
+                    .filter(|&g| g as usize != f)
+                    .collect();
+                n.sort_unstable();
+                n.dedup();
+                n
+            })
+            .collect();
         Self { neighbours }
     }
 }
@@ -410,6 +415,8 @@ fn fit(a: &Face, b: &Face) -> (Mat4, f32) {
 
 /// A face whose outline matches within this mean distance (mm) is a match.
 const MATCH: f32 = 0.5;
+/// Faces smaller than this (mm²) get no suggested match.
+const MIN_FACE_FOR_MATCH: f32 = 10.;
 
 /// The face `a` most likely goes against: a free flat face of another piece (one no other
 /// piece already sits on) of a similar area whose outline matches `a`'s best. The two sides
@@ -428,6 +435,10 @@ pub fn find_mate(objects: &[Object], cache: &mut Cache, a: &Face) -> Option<Face
         }
     }
     let area_a = area(&a.triangles);
+    // A small facet's outline matches too many others to mean anything.
+    if area_a < MIN_FACE_FOR_MATCH {
+        return None;
+    }
     // Taken: another piece's face lies on it, opposite.
     let taken = |f: &Face| {
         faces.iter().any(|g| {
