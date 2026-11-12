@@ -49,6 +49,11 @@ impl App {
         let summary = self.job_summary(f);
         let mut dialog = Dialog::new(file, self.export_stem());
         dialog.summary = Some(summary);
+        // More filaments than tools: the loads before the start and the pauses to swap.
+        let plan = self.loading_plan_lines(self.plates.current);
+        if !plan.is_empty() {
+            dialog.loading_plan = Some(plan.join("\n"));
+        }
         // Several plates with objects: This plate / All plates.
         let count = (0..self.plates.len())
             .filter(|&i| self.sliceable(i))
