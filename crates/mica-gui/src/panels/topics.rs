@@ -990,6 +990,16 @@ struct DrawState<'p> {
     actions: &'p mut Actions,
 }
 
+/// The id suffix of a section for a tool the current plate does not print with (Cooling &
+/// temperatures): such a section starts folded, a click unfolds it (UX C10).
+pub const UNUSED_TOOL: &str = " · unused";
+
+/// Whether section `id` is folded: a click toggles it; a section of an unused tool is folded
+/// until then.
+fn folded(app: &App, id: &str) -> bool {
+    app.prefs.collapsed_sections.iter().any(|s| s == id) != id.ends_with(UNUSED_TOOL)
+}
+
 /// The sections of the picked topic: folded ones show their header only.
 fn draw_topic(ui: &mut egui::Ui, env: &Env<'_>, plan: &[PlanSection<'_>], st: &mut DrawState<'_>) {
     for section in plan {
@@ -1003,7 +1013,7 @@ fn draw_topic(ui: &mut egui::Ui, env: &Env<'_>, plan: &[PlanSection<'_>], st: &m
             continue;
         }
         let id = section.id();
-        let collapsed = env.app.prefs.collapsed_sections.contains(&id);
+        let collapsed = folded(env.app, &id);
         let header = section_header(
             ui,
             &section.group.name,
@@ -1083,7 +1093,7 @@ fn draw_results(
             st.probe.headers.push(ProbeHeader {
                 id: id.clone(),
                 rect: header.rect,
-                collapsed: env.app.prefs.collapsed_sections.contains(&id),
+                collapsed: folded(env.app, &id),
                 changed: 0,
             });
             draw_rows(ui, env, section, st);

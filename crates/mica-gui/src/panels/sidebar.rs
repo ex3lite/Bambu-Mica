@@ -1700,20 +1700,38 @@ impl App {
                 }
             })
             .collect();
-        // Cooling & temperatures (per tool) after Support.
+        // Cooling & temperatures (per tool) after Support: the tools the current plate prints
+        // with first; the others after them, folded (UX C10).
         let mut cooling = Vec::new();
-        for tool in 0..tools {
+        let used = self.plate_filaments(self.plates.current, true);
+        let unused = |t: usize| tools > 1 && !used.is_empty() && !used.contains(&t);
+        let mut order: Vec<usize> = (0..tools).collect();
+        order.sort_by_key(|&t| unused(t));
+        for tool in order {
             let suffix = if tools > 1 {
                 format!(
-                    " · tool {} · {}",
+                    " · tool {} · {}{}",
                     tool + 1,
-                    preset_names::display_name(&self.profiles.filaments[tool])
+                    preset_names::display_name(&self.profiles.filaments[tool]),
+                    if unused(tool) {
+                        " · not on this plate"
+                    } else {
+                        ""
+                    }
                 )
             } else {
                 String::new()
             };
             let tool_id = if tools > 1 {
-                format!(" · tool {}", tool + 1)
+                format!(
+                    " · tool {}{}",
+                    tool + 1,
+                    if unused(tool) {
+                        super::topics::UNUSED_TOOL
+                    } else {
+                        ""
+                    }
+                )
             } else {
                 String::new()
             };

@@ -78,7 +78,11 @@ percent settings use the same number field with the unit it currently has. Chang
 an accent bar at the row's left and a ↺ reset on hover; values a user profile changes relative
 to its system preset show an orange bar. Settings with no effect are greyed out with the reason
 on hover (brim width with no brim, support style/angle with supports off, raft/skirt/ironing/
-fuzzy-skin/prime-tower dependents). Hovering a label gives the explanation, unit, range and key.
+fuzzy-skin/prime-tower dependents, and the texture rows while Texture is Off and no painted
+texture slot uses them). Hovering a label gives the explanation, unit, range and key. On a
+multi-tool printer *Cooling & temperatures* lists the tools the current plate prints with
+first; the other tools' sections follow, named "· not on this plate" and folded until clicked
+(UX C10; their fold state is the inverse of the remembered one, `topics::UNUSED_TOOL`).
 
 **Supports.** PrusaSlicer presets encode "supports for enforcers only" as `support_material = 1`
 with `support_material_auto = 0`, so a bare "Enable support" toggle looked wrong (the CORE One

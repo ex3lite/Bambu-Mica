@@ -214,6 +214,15 @@ pub fn disabled_reason(key: &str, c: &Config) -> Option<String> {
         k if k.starts_with("raft_") && k != "raft_layers" && c.int("raft_layers") == Some(0) => {
             "No effect while Raft layers is 0"
         }
+        // Texture Off: the texture rows do nothing, unless painted texture slots fall back to
+        // them (`TextureSettings::slot`). UX C10.
+        k if k.starts_with("mica_texture_skin_")
+            && c.raw("mica_texture_skin").is_none_or(|v| v == "none")
+            && c.raw("mica_texture_paint_slots")
+                .is_none_or(|v| v.trim().is_empty()) =>
+        {
+            "No effect while Texture is Off"
+        }
         _ => return None,
     };
     Some(reason.to_string())
@@ -1419,5 +1428,23 @@ mod tests {
         c.set_raw("support_material_auto", "0").unwrap();
         assert_eq!(hint("support_material", &c), Some("enforcers only"));
         assert!(disabled_reason("support_material_threshold", &c).is_some());
+    }
+
+    /// Texture Off greys its rows, unless painted texture slots use them (UX C10).
+    #[test]
+    fn texture_rows_have_no_effect_while_texture_is_off() {
+        let mut c = Config::defaults();
+        c.set_raw("mica_texture_skin", "none").unwrap();
+        assert_eq!(
+            disabled_reason("mica_texture_skin_amplitude", &c).as_deref(),
+            Some("No effect while Texture is Off")
+        );
+        assert!(disabled_reason("mica_texture_skin", &c).is_none());
+        c.set_raw("mica_texture_paint_slots", "2:texture=procedural:ribs")
+            .unwrap();
+        assert!(disabled_reason("mica_texture_skin_amplitude", &c).is_none());
+        c.set_raw("mica_texture_paint_slots", "").unwrap();
+        c.set_raw("mica_texture_skin", "external").unwrap();
+        assert!(disabled_reason("mica_texture_skin_amplitude", &c).is_none());
     }
 }
