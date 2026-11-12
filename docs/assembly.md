@@ -93,8 +93,14 @@ the first face's centre on the second's. Esc drops the first face, again leaves.
   a part of another object, becomes a **part** of the object it snaps to, keeping its tool:
   an object on its own always rests on the bed, a part can sit anywhere. The object's body
   cannot move against its own parts (pick the part first).
-- Two faces leave one thing open: the turn about the shared axis. The notice after a snap has
-  **Turn 90° left / right** (each an undo step); finer adjustments with the part's rotate gizmo.
+- Two faces leave one thing open: the turn about the shared axis. Snap picks the turn where
+  the two outlines match best (`snap::fitted_transform`): the outlines' open edges, about 200
+  points each, compared at every 2° and refined to 0.1° by the mean distance to the nearest
+  point. The two sides of a cut have the same outline, so they land on each other. When the
+  faces differ (a round face, a different shape) the notice after a snap has **Turn 90° left /
+  right** (each an undo step); finer adjustments with the part's rotate gizmo.
+- The 3D view shows each plate shifted by its place in the plate grid; the picked faces are
+  taken back into the plate's frame before the snap.
 
 The idea is Orca's Assemble tool ("Face and face assembly", `GLGizmoAssembly`); the code is
 Mica's own (`crates/mica-gui/src/snap.rs`).

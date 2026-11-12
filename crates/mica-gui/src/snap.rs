@@ -8,9 +8,10 @@
 //! the piece turns so the two faces meet face to face, centred on each other. The piece is a
 //! part of an object (an assembled piece, a dropped part) or a whole object; a whole object, or
 //! a part snapped onto another object, becomes a part of the object it snaps to (an object on
-//! its own always rests on the bed, a part can sit anywhere). Afterwards the part can be turned
-//! about the shared axis in quarter turns (the notice's buttons), the one thing two faces leave
-//! open. See `docs/assembly.md`.
+//! its own always rests on the bed, a part can sit anywhere). The turn about the shared axis,
+//! the one thing two faces leave open, is the one where the faces' outlines match best (the two
+//! sides of a cut have the same outline); the notice's quarter turns change it. See
+//! `docs/assembly.md`.
 
 use crate::app::App;
 use crate::scene::{self, Object, Volume, picking};
@@ -37,6 +38,8 @@ pub struct Face {
     pub normal: Vec3,
     pub centre: Vec3,
     pub triangles: Arc<Vec<[Vec3; 3]>>,
+    /// The clicked triangle (its index in the body's or the part's mesh).
+    pub seed: usize,
 }
 
 impl Face {
@@ -115,6 +118,46 @@ pub fn flat_region(
     m: Mat4,
     face: usize,
 ) -> (Vec3, Vec3, Vec<[Vec3; 3]>) {
+    let mut seen = vec![false; mesh.faces.len()];
+    let r = flood(mesh, adjacency, m, face, &mut seen, Tolerance::FLAT);
+    (r.normal, r.centre, r.triangles)
+}
+
+/// How far a flat region reaches: neighbours within `angle` (degrees) of the clicked
+/// triangle's normal, `plane` mm of its plane and `reach` mm of it.
+#[derive(Clone, Copy)]
+struct Tolerance {
+    angle: f32,
+    plane: f32,
+    reach: f32,
+}
+
+impl Tolerance {
+    const FLAT: Self = Self {
+        angle: ANGLE,
+        plane: PLANE,
+        reach: f32::INFINITY,
+    };
+}
+
+/// A flat region found by [`flood`].
+struct Region {
+    normal: Vec3,
+    centre: Vec3,
+    area: f32,
+    triangles: Vec<[Vec3; 3]>,
+}
+
+/// The flat region around `face` (see [`flat_region`]) within `tolerance`; marks its faces
+/// in `seen`.
+fn flood(
+    mesh: &TriangleMesh,
+    adjacency: &Adjacency,
+    m: Mat4,
+    face: usize,
+    seen: &mut [bool],
+    tolerance: Tolerance,
+) -> Region {
     let flip = m.determinant() < 0.;
     let world =
         |f: usize| mesh.faces[f].map(|i| m.transform_point3(Vec3::from(mesh.vertices[i as usize])));
@@ -124,8 +167,7 @@ pub fn flat_region(
     };
     let seed = world(face);
     let n0 = normal_of(&seed).normalize_or_zero();
-    let cos = ANGLE.to_radians().cos();
-    let mut seen = vec![false; mesh.faces.len()];
+    let cos = tolerance.angle.to_radians().cos();
     let mut stack = vec![face];
     seen[face] = true;
     let mut tris = vec![];
@@ -145,14 +187,23 @@ pub fn flat_region(
             }
             let u = world(g);
             let ng = normal_of(&u).normalize_or_zero();
-            if ng.dot(n0) >= cos && u.iter().all(|p| n0.dot(*p - seed[0]).abs() <= PLANE) {
+            if ng.dot(n0) >= cos
+                && u.iter().all(|p| {
+                    n0.dot(*p - seed[0]).abs() <= tolerance.plane
+                        && p.distance(seed[0]) <= tolerance.reach
+                })
+            {
                 seen[g] = true;
                 stack.push(g);
             }
         }
     }
-    let centre = if area > 0. { centre / area } else { seed[0] };
-    (normal.normalize_or(n0), centre, tris)
+    Region {
+        normal: normal.normalize_or(n0),
+        centre: if area > 0. { centre / area } else { seed[0] },
+        area,
+        triangles: tris,
+    }
 }
 
 /// The flat face under the ray: on an object's body or one of its model parts, the nearest.
@@ -195,7 +246,140 @@ pub fn face_under(objects: &[Object], cache: &mut Cache, origin: Vec3, dir: Vec3
         normal,
         centre,
         triangles: Arc::new(triangles),
+        seed: f,
     })
+}
+
+fn area(triangles: &[[Vec3; 3]]) -> f32 {
+    triangles
+        .iter()
+        .map(|t| (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5)
+        .sum()
+}
+
+/// `face` grown until its area reaches about `want` mm²: a socket exported as two or three
+/// facets a few degrees apart is one face to snap against. Looser steps up to 8° and 1 mm off
+/// the clicked triangle's plane, within `reach` mm of it; `None` when no step gets close
+/// (a smaller face is then just smaller).
+fn grown(mesh: &TriangleMesh, m: Mat4, face: &Face, want: f32, reach: f32) -> Option<Face> {
+    let adjacency = Adjacency::new(mesh);
+    for (angle, plane) in [(2., 0.1), (4., 0.3), (6., 0.6), (8., 1.)] {
+        let mut seen = vec![false; mesh.faces.len()];
+        let tolerance = Tolerance {
+            angle,
+            plane,
+            reach,
+        };
+        let r = flood(mesh, &adjacency, m, face.seed, &mut seen, tolerance);
+        if r.area >= want * 0.9 {
+            return (r.area <= want * 1.3).then(|| Face {
+                normal: r.normal,
+                centre: r.centre,
+                triangles: Arc::new(r.triangles),
+                ..face.clone()
+            });
+        }
+    }
+    None
+}
+
+/// Points along a flat region's outline (the edges only one of its triangles has), relative to
+/// `centre`; every corner when the region has no open edge.
+fn outline(triangles: &[[Vec3; 3]], centre: Vec3) -> Vec<Vec3> {
+    let key = |p: Vec3| (p * 1000.).round().as_ivec3();
+    let mut edges: HashMap<(glam::IVec3, glam::IVec3), (Vec3, Vec3, u32)> = HashMap::new();
+    for t in triangles {
+        for k in 0..3 {
+            let (p, q) = (t[k], t[(k + 1) % 3]);
+            let (kp, kq) = (key(p), key(q));
+            let id = if (kp.x, kp.y, kp.z) <= (kq.x, kq.y, kq.z) {
+                (kp, kq)
+            } else {
+                (kq, kp)
+            };
+            edges.entry(id).or_insert((p, q, 0)).2 += 1;
+        }
+    }
+    let open: Vec<(Vec3, Vec3)> = edges
+        .values()
+        .filter(|e| e.2 == 1)
+        .map(|e| (e.0, e.1))
+        .collect();
+    let mut out = vec![];
+    if open.is_empty() {
+        out.extend(triangles.iter().flatten().map(|p| *p - centre));
+    }
+    // About 400 points along the outline, at least its corners.
+    let length: f32 = open.iter().map(|(p, q)| p.distance(*q)).sum();
+    let step = (length / 400.).max(1e-3);
+    for (p, q) in open {
+        let n = (p.distance(q) / step).ceil().max(1.) as usize;
+        out.extend((0..n).map(|i| p.lerp(q, i as f32 / n as f32) - centre));
+    }
+    out
+}
+
+/// The turn (radians) about `axis` that best lays outline `a` onto outline `b` (both about
+/// their centres, in the plane across `axis`): the smallest mean distance from each point of
+/// `a` to the nearest of `b`, searched in 2° steps, then refined to 0.1°.
+fn best_turn(a: &[Vec3], b: &[Vec3], axis: Vec3) -> f32 {
+    if a.is_empty() || b.is_empty() {
+        return 0.;
+    }
+    // At most ~200 points each: the search stays a few milliseconds.
+    let thin = |v: &[Vec3]| -> Vec<Vec3> {
+        let k = v.len().div_ceil(200);
+        v.iter().step_by(k).copied().collect()
+    };
+    let (a, b) = (thin(a), thin(b));
+    let cost = |angle: f32| -> f32 {
+        let r = Quat::from_axis_angle(axis, angle);
+        a.iter()
+            .map(|p| {
+                let p = r * *p;
+                b.iter()
+                    .map(|q| p.distance_squared(*q))
+                    .fold(f32::INFINITY, f32::min)
+                    .sqrt()
+            })
+            .sum::<f32>()
+    };
+    let search = |from: f32, to: f32, step: f32, best: (f32, f32)| {
+        let mut best = best;
+        let mut t = from;
+        while t <= to {
+            let c = cost(t);
+            if c < best.1 {
+                best = (t, c);
+            }
+            t += step;
+        }
+        best
+    };
+    let coarse = search(0., 358f32.to_radians(), 2f32.to_radians(), (0., cost(0.)));
+    search(
+        coarse.0 - 2f32.to_radians(),
+        coarse.0 + 2f32.to_radians(),
+        0.1f32.to_radians(),
+        coarse,
+    )
+    .0
+}
+
+/// [`snap_transform`] turned about the shared axis so the faces' outlines match best.
+pub fn fitted_transform(a: &Face, b: &Face) -> Mat4 {
+    let s = snap_transform(a, b);
+    let r = Quat::from_rotation_arc(a.normal, -b.normal);
+    let pa: Vec<Vec3> = outline(&a.triangles, a.centre)
+        .into_iter()
+        .map(|p| r * p)
+        .collect();
+    let pb = outline(&b.triangles, b.centre);
+    let turn = best_turn(&pa, &pb, b.normal);
+    Mat4::from_translation(b.centre)
+        * Mat4::from_axis_angle(b.normal, turn)
+        * Mat4::from_translation(-b.centre)
+        * s
 }
 
 /// The world transform that puts face `a` against face `b`: `a`'s normal turned to oppose
@@ -235,11 +419,34 @@ impl App {
         // The viewport shows each plate shifted by its offset (`App::scene_objects`): the
         // faces come in that frame, the plate's objects are in their own.
         let offset = self.plates.offset(self.plates.current);
-        a.centre -= offset;
-        b.centre -= offset;
+        for f in [&mut a, &mut b] {
+            f.centre -= offset;
+            f.triangles = Arc::new(f.triangles.iter().map(|t| t.map(|p| p - offset)).collect());
+        }
         if a.same_piece(&b) {
             self.status = "Snap to face: pick a face of another piece".into();
             return;
+        }
+        // The two sides of a cut have the same area: the smaller face, split into facets a few
+        // degrees apart, grows to the other's size.
+        let (area_a, area_b) = (area(&a.triangles), area(&b.triangles));
+        let reach = |f: &Face| {
+            f.triangles
+                .iter()
+                .flatten()
+                .map(|p| p.distance(f.centre))
+                .fold(0., f32::max)
+                * 2.5
+                + 1.
+        };
+        if area_b < area_a * 0.9 {
+            if let Some(g) = self.grow_face(&b, area_a, reach(&a)) {
+                b = g;
+            }
+        } else if area_a < area_b * 0.9
+            && let Some(g) = self.grow_face(&a, area_b, reach(&b))
+        {
+            a = g;
         }
         if self.plate_locked() {
             return;
@@ -253,7 +460,7 @@ impl App {
                     .into();
             return;
         }
-        let s = snap_transform(&a, &b);
+        let s = fitted_transform(&a, &b);
         self.record("Snap to face");
         let objects = &mut self.plates.current_mut().objects;
         let moved_id;
@@ -345,7 +552,7 @@ impl App {
         let mut n = crate::notifications::Notification::new(
             crate::notifications::Level::Info,
             "Snapped face to face",
-            "The part sits face to face, centred. Turn it about the faces in quarter turns if it is the wrong way round; move it like any part.",
+            "The part sits face to face, turned so the outlines match best. Turn it in quarter turns if it is still the wrong way round; move it like any part.",
         )
         .action("Turn 90° left", crate::notifications::Action::SnapTurn(1))
         .action("Turn 90° right", crate::notifications::Action::SnapTurn(-1));
@@ -354,6 +561,23 @@ impl App {
             self.notifications.dismiss(id);
         }
         self.snap_notice = Some(self.notify(n));
+    }
+
+    /// [`grown`] on the mesh `face` lies on (plate coordinates).
+    fn grow_face(&self, face: &Face, want: f32, reach: f32) -> Option<Face> {
+        let o = self
+            .plates
+            .current()
+            .objects
+            .iter()
+            .find(|o| o.id == face.object)?;
+        match face.volume {
+            Some(id) => {
+                let v = o.volume(id)?;
+                grown(&v.mesh, o.volume_transform(v), face, want, reach)
+            }
+            None => grown(&o.mesh, o.transform(), face, want, reach),
+        }
     }
 
     /// Turns the last snapped part a quarter turn (`quarters`, counter-clockwise looking at
@@ -407,6 +631,108 @@ mod tests {
         assert_eq!(tris.len(), 2, "both triangles of the side, nothing else");
     }
 
+    /// The two sides of a cut: the same lopsided outline, one piece turned and moved away.
+    /// The snap lays the outlines onto each other, not just the centres.
+    #[test]
+    fn the_snap_turns_the_piece_so_the_outlines_match() {
+        // An L in the plane z = 0, facing +z (the face it goes against).
+        let l = [
+            [0., 0.],
+            [30., 0.],
+            [30., 8.],
+            [8., 8.],
+            [8., 20.],
+            [0., 20.],
+        ]
+        .map(|[x, y]| Vec3::new(x, y, 0.));
+        let tris = |p: &[Vec3; 6]| {
+            vec![
+                [p[0], p[1], p[2]],
+                [p[0], p[2], p[3]],
+                [p[0], p[3], p[4]],
+                [p[0], p[4], p[5]],
+            ]
+        };
+        let face = |tris: Vec<[Vec3; 3]>| {
+            let (mut area, mut centre) = (0., Vec3::ZERO);
+            for t in &tris {
+                let a = (t[1] - t[0]).cross(t[2] - t[0]).length() * 0.5;
+                area += a;
+                centre += (t[0] + t[1] + t[2]) / 3. * a;
+            }
+            let n = (tris[0][1] - tris[0][0])
+                .cross(tris[0][2] - tris[0][0])
+                .normalize();
+            Face {
+                object: 0,
+                volume: None,
+                normal: n,
+                centre: centre / area,
+                triangles: Arc::new(tris),
+                seed: 0,
+            }
+        };
+        let b = face(tris(&l));
+        // The other side of the cut: the same L facing -z (reversed winding), then the piece
+        // turned and moved away.
+        let pose = Mat4::from_translation(Vec3::new(50., -20., 30.))
+            * Mat4::from_rotation_y(0.4)
+            * Mat4::from_rotation_z(1.1);
+        let other: Vec<[Vec3; 3]> = tris(&l)
+            .into_iter()
+            .map(|[p, q, r]| [p, r, q].map(|v| pose.transform_point3(v)))
+            .collect();
+        let a = face(other);
+        let s = fitted_transform(&a, &b);
+        for t in a.triangles.iter() {
+            for p in t {
+                let q = s.transform_point3(*p);
+                let d = l
+                    .iter()
+                    .map(|c| c.distance(q))
+                    .fold(f32::INFINITY, f32::min);
+                assert!(d < 0.05, "corner {q} is {d} mm from the L's corners");
+            }
+        }
+    }
+
+    /// A socket exported as two facets 4° apart (5 × 8 mm each): the 1° region is one facet;
+    /// grown to the other face's 80 mm² it is both, its normal between theirs.
+    #[test]
+    fn a_socket_split_into_facets_grows_to_the_other_face() {
+        let tilt = 4f32.to_radians();
+        let far = Vec3::new(5. + 5. * tilt.cos(), 0., 5. * tilt.sin());
+        let mesh = TriangleMesh {
+            vertices: vec![
+                [0., 0., 0.],
+                [5., 0., 0.],
+                [5., 8., 0.],
+                [0., 8., 0.],
+                [far.x, 0., far.z],
+                [far.x, 8., far.z],
+            ],
+            faces: vec![[0, 1, 2], [0, 2, 3], [1, 4, 5], [1, 5, 2]],
+        };
+        let adjacency = Adjacency::new(&mesh);
+        let (n, c, tris) = flat_region(&mesh, &adjacency, Mat4::IDENTITY, 0);
+        assert_eq!(tris.len(), 2, "one facet at 1°");
+        let face = Face {
+            object: 0,
+            volume: None,
+            normal: n,
+            centre: c,
+            triangles: Arc::new(tris),
+            seed: 0,
+        };
+        let g = grown(&mesh, Mat4::IDENTITY, &face, 80., 30.).expect("grows");
+        assert_eq!(g.triangles.len(), 4);
+        assert!((area(&g.triangles) - 80.).abs() < 0.1);
+        let between = g.normal.angle_between(Vec3::Z).to_degrees();
+        assert!((between - 2.).abs() < 0.2, "{between}°");
+        // A face that is just smaller stays as it is.
+        assert!(grown(&mesh, Mat4::IDENTITY, &face, 300., 30.).is_none());
+    }
+
     #[test]
     fn snapping_puts_the_faces_together_opposite() {
         let face = |normal: Vec3, centre: Vec3| Face {
@@ -415,6 +741,7 @@ mod tests {
             normal,
             centre,
             triangles: Arc::new(vec![]),
+            seed: 0,
         };
         // A face pointing +x at (5, 0, 0) onto one pointing +z at (0, 0, 20).
         let a = face(Vec3::X, Vec3::new(5., 0., 0.));
