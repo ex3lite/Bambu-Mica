@@ -165,7 +165,7 @@ impl App {
                             ui,
                             add,
                             egui::Id::unique("my-printers-add"),
-                            "+ Add printer",
+                            "Add printer…",
                             Style::Primary,
                             true,
                         )
@@ -1348,7 +1348,7 @@ impl App {
         let mut forget = false;
         ui.label(
             egui::RichText::new(if is_new {
-                "Add a printer"
+                "Add printer"
             } else {
                 "Edit printer"
             })

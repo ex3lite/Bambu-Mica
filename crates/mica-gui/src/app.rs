@@ -132,7 +132,7 @@ pub struct Dialogs {
     pub print: bool,
     /// "My printers": the physical printers Mica can send to.
     pub my_printers: bool,
-    /// "Add a printer": found on the network, pick a model, set it up.
+    /// "Add printer": found on the network, pick a model, set it up.
     pub add_printer: bool,
     /// "My filaments": the filaments the user owns.
     pub my_filaments: bool,
@@ -284,9 +284,7 @@ impl NoPrinter {
     /// Why Slice, Export and Print are off.
     pub fn reason(&self) -> String {
         match self {
-            NoPrinter::Unchosen => {
-                "Choose your printer first: Add your printer in the sidebar".into()
-            }
+            NoPrinter::Unchosen => "Choose your printer first: Add printer… in the sidebar".into(),
             NoPrinter::Waiting(name) => format!(
                 "{name} needs the Prusa printer profiles, which are downloaded from Prusa once"
             ),

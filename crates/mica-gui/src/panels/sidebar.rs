@@ -291,7 +291,7 @@ impl App {
         }
     }
 
-    /// The Printer card without a printer: "No printer selected" with Add your printer (the
+    /// The Printer card without a printer: "No printer selected" with Add printer… (the
     /// gallery) and the user's printers, or the remembered Prusa printer waiting for the Prusa
     /// printer profiles with the download's state and Try again. Never another printer.
     fn no_printer_card(&mut self, ui: &mut egui::Ui, none: &crate::app::NoPrinter) {
@@ -321,7 +321,7 @@ impl App {
                         .wrap(),
                     );
                     ui.add_space(4.);
-                    if widgets::primary_button(ui, "Add your printer", true)
+                    if widgets::primary_button(ui, "Add printer…", true)
                         .on_hover_text(
                             "Pick it from the printer gallery. Tested printers come first.",
                         )
@@ -397,7 +397,7 @@ impl App {
         let current = self.profiles.printer.clone();
         let vendor = self.profiles.vendor;
         let mut choice: Option<(usize, String)> = None;
-        let mut open_all = false;
+        let mut open_mine = false;
         let mut open_add = false;
         let mut edit = false;
         let mut bed_choice = None;
@@ -456,16 +456,16 @@ impl App {
                         ui.weak("No printers added yet");
                     }
                     for (vi, name) in &mine {
-                        let label = if self.profiles.vendors.len() > 1 {
-                            format!("{name}  ·  {}", self.profiles.vendors[*vi].0)
-                        } else {
-                            name.clone()
-                        };
+                        // As the card shows it: the model, its variant muted on the right.
                         let clicked = ui
                             .horizontal(|ui| {
-                                let clicked = ui
-                                    .selectable_label(*vi == vendor && *name == current, label)
-                                    .clicked();
+                                let clicked = printer_row(
+                                    ui,
+                                    name,
+                                    &self.profiles.vendors[*vi].0,
+                                    *vi == vendor && *name == current,
+                                )
+                                .clicked();
                                 super::import::preset_badge(
                                     ui,
                                     &self.profiles,
@@ -489,8 +489,12 @@ impl App {
                         open_add = true;
                         ui.close();
                     }
-                    if ui.button("All printers…").clicked() {
-                        open_all = true;
+                    if ui
+                        .button("My printers…")
+                        .on_hover_text("Rename, connect or remove your printers")
+                        .clicked()
+                    {
+                        open_mine = true;
                         ui.close();
                     }
                 });
@@ -583,8 +587,8 @@ impl App {
             self.profiles.bed = b;
             self.settings_changed();
         }
-        if open_all {
-            self.dialogs.all_printers = true;
+        if open_mine {
+            self.dialogs.my_printers = true;
         }
         if open_add {
             self.open_add_printer();
@@ -1776,6 +1780,37 @@ pub(super) fn dashed_rect(painter: &egui::Painter, r: Rect, radius: f32, stroke:
     ] {
         painter.add(egui::Shape::dashed_line(&[a, b], stroke, 4., 4.));
     }
+}
+
+/// A printer in the printer card's menu, as the card shows it: the model on the left, its
+/// variant (nozzle) muted on the right; the preset name and vendor in the tooltip.
+fn printer_row(ui: &mut egui::Ui, name: &str, vendor: &str, selected: bool) -> egui::Response {
+    let p = theme::of(ui);
+    let (model, variant) = split_printer_name(name);
+    let w = ui.available_width().max(160.);
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(w, 24.), Sense::click());
+    if selected || r.hovered() {
+        ui.painter()
+            .rect_filled(rect, 4., if selected { p.accent_surface } else { p.hover });
+    }
+    let g = ui
+        .painter()
+        .layout_no_wrap(variant.clone(), theme::sans(12.), p.muted);
+    let vw = g.size().x;
+    ui.painter().galley(
+        Pos2::new(rect.right() - 6. - vw, rect.center().y - g.size().y / 2.),
+        g,
+        p.muted,
+    );
+    let mut job = egui::text::LayoutJob::simple_singleline(model, theme::sans(13.), p.text);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 12. - vw - 12.);
+    let g = ui.painter().layout_job(job);
+    ui.painter().galley(
+        Pos2::new(rect.left() + 6., rect.center().y - g.size().y / 2.),
+        g,
+        p.text,
+    );
+    r.on_hover_text(format!("{name}\n{vendor}"))
 }
 
 /// One of the project's values in the card's list: `T2 Nozzle temperature  225 (profile 215)`.

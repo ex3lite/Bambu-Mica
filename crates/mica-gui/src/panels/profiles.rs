@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_PRINTER: &str = "Prusa CORE One HF0.4 nozzle";
 
 /// Why there is no configuration without a printer.
-pub const NO_PRINTER: &str = "No printer selected. Add your printer first.";
+pub const NO_PRINTER: &str = "No printer selected. Add printer… first.";
 
 pub const SNAPMAKER_BEDS: [&str; 4] = [
     "High Temp Plate",
@@ -171,6 +171,9 @@ pub struct Profiles {
     pub orca_root: Option<PathBuf>,
     /// No Prusa bundle was found: it needs downloading from Prusa (`prusa_download.rs`).
     pub prusa_missing: bool,
+    /// The slicers whose printers the first run's [`Self::detect`] added to My printers
+    /// ("PrusaSlicer", "Snapmaker Orca"): Welcome says what was found.
+    pub detected_from: Vec<&'static str>,
 }
 
 impl Profiles {
@@ -250,6 +253,7 @@ impl Profiles {
             store,
             orca_root: orca_root.filter(|r| r.is_dir()),
             prusa_missing,
+            detected_from: vec![],
         };
         if let Some(home) = mica_core::user_data::home() {
             let appdata = mica_core::user_data::var_dir("APPDATA");
@@ -445,7 +449,11 @@ impl Profiles {
         {
             let state = printers::parse_prusaslicer_ini(&text);
             if let Vendor::Prusa(b) = &mut self.vendors[vi].1 {
-                for name in printers::presets_for_models(b, &state.models) {
+                let found = printers::presets_for_models(b, &state.models);
+                if !found.is_empty() {
+                    self.detected_from.push("PrusaSlicer");
+                }
+                for name in found {
                     prefs.add_printer("Prusa", &name);
                 }
             }
@@ -464,6 +472,7 @@ impl Profiles {
         }
         if self.vendor_index("Snapmaker").is_some() && printers::snapmaker_orca_installed() {
             prefs.add_printer("Snapmaker", "Snapmaker U1 (0.4 nozzle)");
+            self.detected_from.push("Snapmaker Orca");
         }
         if prefs.my_printers.is_empty() && self.has_printer() {
             prefs.add_printer(self.vendor_name(), &self.printer);
@@ -1249,6 +1258,7 @@ mod tests {
             incompatible: BTreeSet::new(),
             orca_root: None,
             prusa_missing: false,
+            detected_from: vec![],
             store,
         };
         p.refresh();

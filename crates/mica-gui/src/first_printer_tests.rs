@@ -150,13 +150,13 @@ fn a_fresh_packaged_mica_asks_for_a_printer() {
     assert_eq!(app.status, reason, "a slice request says why");
 
     let drawn = shown(&ctx, &mut app);
-    for text in ["No printer selected", "Add your printer", "Slice"] {
+    for text in ["No printer selected", "Add printer…", "Slice"] {
         assert!(drawn.contains(text), "{text} in\n{drawn}");
     }
     assert!(!drawn.contains("Snapmaker A250"), "{drawn}");
 
-    // Add your printer opens the gallery; choosing a printer there makes it usable.
-    click(&ctx, &mut app, "Add your printer");
+    // Add printer… opens the gallery; choosing a printer there makes it usable.
+    click(&ctx, &mut app, "Add printer…");
     assert!(app.dialogs.add_printer);
     assert_eq!(app.add_printer.screen, Screen::Gallery);
     let vi = app.profiles.vendor_index("Snapmaker").unwrap();

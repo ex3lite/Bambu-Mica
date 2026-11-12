@@ -2,9 +2,10 @@
 // Provenance: original
 
 //! The Welcome window, the first thing a new user sees (and Help › Welcome to Mica…): what
-//! Mica is, that it is alpha (pre-release) software, and three ways to start: add a printer,
-//! import profiles from PrusaSlicer / OrcaSlicer (only when there are some), or put a Benchy on
-//! the plate. Closing it (Get started, Esc, one of the starts, or Take a quick tour, which
+//! Mica is, that it is alpha (pre-release) software, and three ways to start: add a printer
+//! (or, when the first run found the user's printers in PrusaSlicer or Snapmaker Orca, those
+//! printers first and "Add another printer" second), import profiles from PrusaSlicer /
+//! OrcaSlicer (only when there are some), or put a Benchy on the plate. Closing it (Get started, Esc, one of the starts, or Take a quick tour, which
 //! starts the tour in `tour.rs`) marks it seen in mica.toml.
 //!
 //! At launch, [`App::launch_windows`] picks at most one window: Welcome on the first launch,
@@ -40,11 +41,17 @@ pub struct Welcome {
     /// "Found 2 printer profiles in PrusaSlicer" when other slicers have presets Mica does
     /// not have yet (the Import card shows only then); read once when the window opens.
     pub importable: Option<String>,
+    /// The printers the first run found in other slicers and put in My printers (their models,
+    /// "Prusa XL"), with where they were found; empty when nothing was found.
+    pub found: Vec<String>,
+    pub found_in: Vec<&'static str>,
 }
 
 /// A way to start, from the window's cards.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Start {
+    /// The printers found in other slicers are ready: close and slice.
+    Ready,
     AddPrinter,
     Import,
     Benchy,
@@ -71,8 +78,24 @@ impl App {
                 self.notifications.dismiss(id);
             }
         }
+        let printers = if self.profiles.detected_from.is_empty() {
+            vec![]
+        } else {
+            found_models(
+                self.profiles
+                    .my_printers(&self.prefs)
+                    .iter()
+                    .map(|(_, n)| n.as_str()),
+            )
+        };
         self.dialogs.welcome = Some(Welcome {
             importable: (!found.is_empty()).then(|| crate::import::found_phrase(&found)),
+            found_in: if printers.is_empty() {
+                vec![]
+            } else {
+                self.profiles.detected_from.clone()
+            },
+            found: printers,
         });
     }
 
@@ -89,6 +112,7 @@ impl App {
     pub(crate) fn welcome_start(&mut self, start: Start) {
         self.close_welcome();
         match start {
+            Start::Ready => {}
             Start::AddPrinter => self.open_printer_gallery(),
             Start::Import => self.open_import_review(),
             // Without a printer, the user chooses one first; the Benchy follows.
@@ -171,10 +195,29 @@ impl App {
                         .color(p.muted),
                 );
                 ui.add_space(6.);
+                if !state.found.is_empty() {
+                    if card(
+                        ui,
+                        Card::Ready,
+                        "Your printers are ready",
+                        &format!(
+                            "Found in {}: {}. Pick one in the Printer card.",
+                            and_list(&state.found_in),
+                            state.found.join(" · ")
+                        ),
+                    ) {
+                        start = Some(Start::Ready);
+                    }
+                    ui.add_space(8.);
+                }
                 if card(
                     ui,
                     Card::Glyph(widgets::Glyph::Printer),
-                    "Add your printer",
+                    if state.found.is_empty() {
+                        "Add printer"
+                    } else {
+                        "Add another printer"
+                    },
                     "Pick it from the printer gallery. Tested printers come first.",
                 ) {
                     start = Some(Start::AddPrinter);
@@ -239,6 +282,28 @@ impl App {
     }
 }
 
+/// The printer models of My printers' presets, once each, in order: `Prusa XL`, `Prusa CORE
+/// One` (the nozzle variants of one model are one printer here).
+pub(crate) fn found_models<'a>(presets: impl Iterator<Item = &'a str>) -> Vec<String> {
+    let mut out: Vec<String> = vec![];
+    for name in presets {
+        let model = mica_profiles::project::split_printer_name(name).0;
+        if !model.is_empty() && !out.contains(&model) {
+            out.push(model);
+        }
+    }
+    out
+}
+
+/// `PrusaSlicer`, `PrusaSlicer and Snapmaker Orca`, `A, B and C`.
+fn and_list(names: &[&str]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.to_string(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
 /// The icon, the title with its Alpha badge, and one line on what Mica is.
 fn header(ui: &mut egui::Ui) {
     let p = theme::of(ui);
@@ -292,6 +357,8 @@ enum Card {
     Glyph(widgets::Glyph),
     /// A small boat for the Benchy.
     Benchy,
+    /// A check mark: the printers found are ready.
+    Ready,
 }
 
 /// A full-width start card: an icon tile, the title and a line under it. True when clicked.
@@ -324,6 +391,15 @@ fn card(ui: &mut egui::Ui, icon: Card, title: &str, text: &str) -> bool {
     match icon {
         Card::Glyph(g) => widgets::glyph(painter, tile.shrink(9.), g, p.accent_bright),
         Card::Benchy => boat(painter, tile.shrink(8.), p.accent_bright),
+        Card::Ready => {
+            let r = tile.shrink(10.);
+            let at =
+                |fx: f32, fy: f32| Pos2::new(r.left() + fx * r.width(), r.top() + fy * r.height());
+            painter.add(egui::Shape::line(
+                vec![at(0.05, 0.55), at(0.38, 0.85), at(0.95, 0.15)],
+                Stroke::new(2., p.success),
+            ));
+        }
     }
     let x = tile.right() + 12.;
     let top = rect.top() + 12.;

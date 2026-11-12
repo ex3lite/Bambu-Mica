@@ -10,8 +10,8 @@ backend protocol logic stays in `mica-printhost` and is registered there.
 
 ## What it does
 
-- **My printers** (`File › My printers…`, the `+` in the Machine view, "Add a printer…" in the
-  Print dialog; `panels/printers.rs`): add / edit / remove physical printers with a name, type
+- **My printers** (`Printer › My printers…`, the printer card's menu, the `+` in the Machine
+  view, "Add printer…" in the Print dialog; `panels/printers.rs`): add / edit / remove physical printers with a name, type
   (PrusaLink, Klipper via Moonraker, Snapmaker U1), address, credentials (PrusaLink API key or
   user name + password; Moonraker optional API key) and the Mica profile the printer prints
   with. **Test connection** shows what the backend reports (model, firmware, state, tools, what
@@ -215,8 +215,8 @@ GUI's extra fields.
 ## Add printer and the My printers cards (addprinter)
 
 The first iteration of the approved mockups (`Main`, `Gallery`, `Setup`, `MyPrinters`).
-`Printer › Add printer…` (the File menu, the printer card's menu, My printers' `+ Add printer`)
-opens one window with three screens (`panels/add_printer.rs`):
+`Printer › Add printer…` (the Printer menu, the printer card's menu, My printers' `Add printer…`;
+one name everywhere) opens one window with three screens (`panels/add_printer.rs`):
 
 1. **Found on your network.** When the window opens (and on *Refresh*) Mica sends one mDNS /
    DNS-SD query (`mica_printhost::discovery`, own code over `UdpSocket`, no crate) for

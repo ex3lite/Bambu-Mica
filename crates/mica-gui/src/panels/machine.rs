@@ -853,7 +853,7 @@ impl App {
                 .color(p.muted),
             );
             ui.add_space(6.);
-            if widgets::primary_button(ui, "Add a printer…", true).clicked() {
+            if widgets::primary_button(ui, "Add printer…", true).clicked() {
                 self.dialogs.my_printers = true;
             }
             return;

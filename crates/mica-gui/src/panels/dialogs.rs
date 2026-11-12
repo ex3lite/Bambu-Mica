@@ -2,7 +2,7 @@
 // Provenance: original
 
 //! Secondary windows: the printer and filament editors (pages for the less frequent settings,
-//! like Orca's), the "All printers" picker and the "Save as" dialog. The Print dialog lives
+//! like Orca's), the "All printer profiles" picker and the "Save as" dialog. The Print dialog lives
 //! in `print.rs`, the My printers window in `printers.rs`.
 
 use super::{editor, profiles::PresetKind};
@@ -420,7 +420,7 @@ impl App {
         let all = self.profiles.all_printers();
         let mut toggle: Option<(usize, String, bool)> = None;
         let mut select: Option<(usize, String)> = None;
-        egui::Window::new("All printers")
+        egui::Window::new("All printer profiles")
             .id(egui::Id::unique("all-printers"))
             .open(&mut open)
             .default_size([520., 480.])

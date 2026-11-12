@@ -43,6 +43,8 @@ fn app() -> (egui::Context, App) {
         },
     );
     app.profiles.look_in(&temp("home"), None);
+    // As if no other slicer had printers on this computer (`detect` reads the real one).
+    app.profiles.detected_from.clear();
     (ctx, app)
 }
 
@@ -112,7 +114,7 @@ fn welcome_once_then_whats_new_once_per_version() {
         "Welcome to Mica Slicer",
         "Alpha (pre-release)",
         "Mica is alpha (pre-release) software.",
-        "Add your printer",
+        "Add printer",
         "Try a Benchy",
         "Get started",
     ] {
@@ -179,6 +181,46 @@ fn settings_from_before_the_welcome_window_get_whats_new() {
     fresh.dialogs.welcome = None;
     fresh.launch_windows(true, false, false, false);
     assert!(fresh.dialogs.welcome.is_some());
+}
+
+#[test]
+fn printers_found_in_other_slicers_come_first() {
+    let (ctx, mut app) = app();
+    app.prefs.my_printers.clear();
+    let vendor = app.profiles.vendor_name().to_string();
+    let printer = app.profiles.printer.clone();
+    app.prefs.add_printer(&vendor, &printer);
+    app.profiles.detected_from = vec!["PrusaSlicer", "Snapmaker Orca"];
+    app.open_welcome();
+    let w = app.dialogs.welcome.clone().unwrap();
+    let model = mica_profiles::project::split_printer_name(&printer).0;
+    assert_eq!(w.found, vec![model.clone()]);
+    let drawn = shown(&ctx, &mut app);
+    for text in [
+        "Your printers are ready",
+        "Found in PrusaSlicer and Snapmaker Orca",
+        model.as_str(),
+        "Add another printer",
+    ] {
+        assert!(drawn.contains(text), "{text} in\n{drawn}");
+    }
+    let ready = drawn.find("Your printers are ready").unwrap();
+    assert!(
+        ready < drawn.find("Add another printer").unwrap(),
+        "found printers first"
+    );
+    // Ready closes the window and opens nothing else.
+    app.welcome_start(Start::Ready);
+    assert!(app.dialogs.welcome.is_none());
+    assert!(!app.dialogs.add_printer);
+    // Variants of one model are one printer.
+    assert_eq!(
+        crate::panels::welcome::found_models(
+            ["Prusa CORE One HF0.4 nozzle", "Prusa CORE One HF0.6 nozzle"].into_iter()
+        )
+        .len(),
+        1
+    );
 }
 
 #[test]

@@ -34,7 +34,9 @@ the two data tables it reads are generated from upstream (see PROVENANCE.md, "M6
 ├ Ready to slice · 38m 44s · 3.66 m · 12 g · Last change: +4 min, +3 g          auto-slice on  61 MB ┤
 ```
 
-**Cards.** Printer (combo of *My printers* + *All printers…*, a one-line summary, the Snapmaker
+**Cards.** Printer (combo of *My printers*, each row the model with its nozzle variant, then *Add
+printer…* and *My printers…*; the full tick list of printer profiles is the Add printer
+gallery's *All printer profiles…*; a one-line summary, the Snapmaker
 plate type, ✎ opens the printer editor), Filament (one row per tool: colour swatch, combo, ✎
 opens the filament editor; models in the 3D view use the swatch colour), Process (combo, 💾
 saves into a user profile, ⋯ holds *Save as*, *Discard changes* and *Show all settings*).
