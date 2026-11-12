@@ -9,7 +9,7 @@
 use super::explain::JobTool;
 use mica_printhost::{
     U1Slot, U1StartOptions, U1TaskConfig,
-    u1_mapping::{MapIssue, MapTool, assess, propose},
+    u1_mapping::{MapIssue, MapTool, assess_all, propose},
 };
 use serde::{Deserialize, Serialize};
 
@@ -88,12 +88,72 @@ impl Plan {
             firmware,
         }
     }
-    /// The user picks `slot` for row `row`.
+    /// The user picks `slot` for row `row`. Every row is assessed again: moving one tool
+    /// onto or off another's slot changes both.
     pub fn choose(&mut self, row: usize, slot: u32) {
-        if let Some(r) = self.rows.get_mut(row) {
-            r.slot = Some(slot);
-            r.issues = assess(&map_tool(&r.job), r.slot, &self.slots);
+        let Some(r) = self.rows.get_mut(row) else {
+            return;
+        };
+        r.slot = Some(slot);
+        let tools: Vec<MapTool> = self.rows.iter().map(|r| map_tool(&r.job)).collect();
+        let chosen: Vec<Option<u32>> = self.rows.iter().map(|r| r.slot).collect();
+        for (r, issues) in self
+            .rows
+            .iter_mut()
+            .zip(assess_all(&tools, &chosen, &self.slots))
+        {
+            r.issues = issues;
         }
+    }
+    /// One line above the start button when the map changes how the print looks: tools that
+    /// share a slot (one color) and tools that print in another color than the project's.
+    /// `None` when every tool has its own slot of the right color (or while errors block).
+    pub fn summary(&self) -> Option<String> {
+        if !self.errors().is_empty() {
+            return None;
+        }
+        let mut parts = vec![];
+        // Each shared slot once: `T1 and T2 share slot 2`.
+        let mut seen = vec![];
+        for r in &self.rows {
+            let Some(slot) = r.slot else { continue };
+            if seen.contains(&slot) {
+                continue;
+            }
+            let on: Vec<String> = self
+                .rows
+                .iter()
+                .filter(|o| o.slot == Some(slot))
+                .map(|o| format!("T{}", o.job.tool + 1))
+                .collect();
+            if on.len() > 1 {
+                seen.push(slot);
+                parts.push(format!(
+                    "{} share slot {}, so they print in one color",
+                    join_and(&on),
+                    slot + 1
+                ));
+            }
+        }
+        let far = self
+            .rows
+            .iter()
+            .filter(|r| {
+                r.issues
+                    .iter()
+                    .any(|i| matches!(i, MapIssue::ColourDiffers { .. }))
+            })
+            .count();
+        match far {
+            0 => {}
+            1 => parts.push("1 tool prints in another color than the project".into()),
+            n => parts.push(format!("{n} tools print in another color than the project")),
+        }
+        (!parts.is_empty()).then(|| {
+            let mut s = parts.join("; ");
+            s.push('.');
+            s
+        })
     }
     /// Errors that block the start (an empty or missing slot).
     pub fn errors(&self) -> Vec<String> {
@@ -146,6 +206,15 @@ impl Plan {
             flow_calibration: self.flow_calibration,
             timelapse: self.timelapse,
         }
+    }
+}
+
+/// `T1`, `T1 and T2`, `T1, T2 and T3`.
+fn join_and(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -221,10 +290,51 @@ mod tests {
         // Black is in the empty slot 4, so T1 goes elsewhere; TPU falls back to nearest white.
         assert_ne!(plan.rows[0].slot, Some(3));
         assert_eq!(plan.rows[1].slot, Some(1));
-        assert_eq!(plan.warnings(), ["T2: wants TPU, slot 2 holds PETG"]);
+        assert_eq!(
+            plan.warnings(),
+            [
+                "T1: prints brown instead of black (slot 3)",
+                "T2: wants TPU, slot 2 holds PETG"
+            ]
+        );
         assert!(plan.options().is_some());
         plan.choose(0, 3);
         assert_eq!(plan.errors(), ["T1: slot 4 is empty"]);
         assert!(plan.options().is_none());
+    }
+
+    /// D2: the summary above the start button names shared slots and far colors; choosing
+    /// a slot re-assesses every row.
+    #[test]
+    fn summary_names_shared_slots_and_far_colours() {
+        let tools = [
+            tool(0, "PLA", [0xF8, 0xF8, 0x1C]),
+            tool(1, "PLA", [0xFF, 0xFF, 0xFF]),
+        ];
+        let mut plan = Plan::new(&sample_u1(), None, &tools, None);
+        assert_eq!(plan.summary(), None);
+        plan.choose(1, 0);
+        assert_eq!(
+            plan.summary().as_deref(),
+            Some(
+                "T1 and T2 share slot 1, so they print in one color; 1 tool prints in another \
+                 color than the project."
+            )
+        );
+        assert!(
+            plan.rows[0]
+                .issues
+                .iter()
+                .any(|i| matches!(i, MapIssue::SharedSlot { .. }))
+        );
+        // Sharing does not block the start; it is a warning.
+        assert!(plan.options().is_some());
+        plan.choose(1, 1);
+        assert_eq!(plan.summary(), None);
+        assert!(plan.rows.iter().all(|r| r.issues.is_empty()));
+        assert_eq!(
+            join_and(&["T1".into(), "T2".into(), "T3".into()]),
+            "T1, T2 and T3"
+        );
     }
 }

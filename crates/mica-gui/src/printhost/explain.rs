@@ -96,9 +96,9 @@ pub fn issue_text(issue: &Issue) -> String {
     let tool = |t: Option<u32>| t.map(|t| format!("T{}", t + 1)).unwrap_or_default();
     match issue.kind {
         IssueKind::Connection => format!("Could not check the printer: {}", issue.message),
-        IssueKind::NotIdle => "The printer is not idle; the upload works, but printing can only \
-                               start once it is free."
-            .into(),
+        IssueKind::NotIdle => {
+            "The printer is busy: the file can be uploaded, but not started now.".into()
+        }
         IssueKind::MissingTool => format!(
             "The job uses {} but the printer has no such tool.",
             tool(issue.tool)
@@ -139,8 +139,11 @@ pub struct JobTool {
 pub enum Verdict {
     /// Material and colour (where both sides know them) agree.
     Match,
-    /// The printer reports something different.
-    Differs,
+    /// Another material is loaded (a warning: it can spoil the print).
+    TypeDiffers,
+    /// The same material in a color that looks different (a note: the print comes out in
+    /// another color).
+    ColourDiffers,
     /// The printer does not report what is loaded.
     Unknown,
     /// The printer has no such tool.
@@ -172,6 +175,9 @@ pub struct Preflight {
     pub format_ok: bool,
     /// Plain-language warnings (everything that is not a simple match).
     pub warnings: Vec<String>,
+    /// Muted notes that do not need action: tools that print in another color than the
+    /// project's (`T3 prints yellow instead of orange`).
+    pub notes: Vec<String>,
 }
 
 /// The printer's side of a filament row: `PLA · yellow`, never a hex code.
@@ -258,10 +264,12 @@ pub fn present(
                     (Some(a), Some(b)) => mica_printhost::colour::same_colour(a, b),
                     _ => true,
                 };
-                if material_ok && colour_ok {
-                    Verdict::Match
+                if !material_ok {
+                    Verdict::TypeDiffers
+                } else if !colour_ok {
+                    Verdict::ColourDiffers
                 } else {
-                    Verdict::Differs
+                    Verdict::Match
                 }
             };
             Row {
@@ -293,22 +301,36 @@ pub fn present(
                 .join(" / ")
         )
     };
+    // The printer's state line and the Start option say what a busy printer means.
     let mut warnings: Vec<String> = issues
         .iter()
-        .filter(|i| !matches!(i.kind, IssueKind::Colour | IssueKind::Material))
+        .filter(|i| {
+            !matches!(
+                i.kind,
+                IssueKind::Colour | IssueKind::Material | IssueKind::NotIdle
+            )
+        })
         .map(issue_text)
         .collect();
-    // Filament differences are summarised once, from the rows (they carry the swatches).
-    let differing: Vec<String> = rows
-        .iter()
-        .filter(|r| r.verdict == Verdict::Differs)
-        .map(|r| format!("T{}", r.tool + 1))
-        .collect();
-    if !differing.is_empty() {
-        warnings.push(format!(
-            "Loaded filament differs from the project on {}; check the spools before starting.",
-            differing.join(", ")
-        ));
+    // Filament differences come from the rows (they carry the swatches): another material is
+    // a warning per tool, another color only a note.
+    let mut notes = vec![];
+    for r in &rows {
+        let t = r.tool + 1;
+        match r.verdict {
+            Verdict::TypeDiffers => warnings.push(format!(
+                "T{t}: the job wants {}, {} is loaded.",
+                r.job.material.as_deref().unwrap_or("another material"),
+                r.loaded_material.as_deref().unwrap_or("another material")
+            )),
+            Verdict::ColourDiffers => {
+                if let (Some(want), Some(have)) = (r.job.colour, r.loaded_colour) {
+                    let (want, have) = mica_printhost::colour::contrast_names(want, have);
+                    notes.push(format!("T{t} prints {have} instead of {want}."));
+                }
+            }
+            _ => {}
+        }
     }
     warnings.dedup();
     Preflight {
@@ -320,6 +342,7 @@ pub fn present(
         format_text,
         format_ok,
         warnings,
+        notes,
     }
 }
 
@@ -449,7 +472,7 @@ mod tests {
             p.rows.iter().map(|r| r.verdict).collect::<Vec<_>>(),
             [
                 Verdict::Match,
-                Verdict::Differs,
+                Verdict::TypeDiffers,
                 Verdict::Unknown,
                 Verdict::Missing
             ]
@@ -458,14 +481,38 @@ mod tests {
         assert_eq!(p.rows[1].loaded_material.as_deref(), Some("PETG"));
         assert!(p.format_ok);
         assert_eq!(p.format_text, "Binary G-code (.bgcode) · accepted");
-        // The material issue is folded into the one filament warning, naming the tool as T2.
-        assert_eq!(p.warnings.len(), 1);
-        assert!(p.warnings[0].contains("T2"), "{:?}", p.warnings);
+        // The material issue becomes one warning that names both materials and T2.
+        assert_eq!(p.warnings, ["T2: the job wants PLA, PETG is loaded."]);
+        assert!(p.notes.is_empty());
+        // Same material, another color: a note, not a warning.
+        let loaded2 = vec![super::tests::loaded(0, "PLA", "#F8F81C")];
+        let p = present(
+            &i,
+            &s,
+            &loaded2,
+            &[super::tests::job(0, "PLA", [0xFF, 0x80, 0x00])],
+            FileFormat::Bgcode,
+            &[],
+        );
+        assert_eq!(p.rows[0].verdict, Verdict::ColourDiffers);
+        assert!(p.warnings.is_empty(), "{:?}", p.warnings);
+        assert_eq!(p.notes, ["T1 prints yellow instead of orange."]);
         // Busy printer, wrong format.
         let i = info(None, vec![FileFormat::Gcode]);
         let s = status(PrinterState::Printing);
-        let p = present(&i, &s, &[], &job[..1], FileFormat::Bgcode, &[]);
+        let busy = Issue {
+            kind: IssueKind::NotIdle,
+            tool: None,
+            message: "printer is printing".into(),
+        };
+        let p = present(&i, &s, &[], &job[..1], FileFormat::Bgcode, &[busy]);
         assert!(!p.ready);
+        // The state line and the Start option say it; no second sentence among the warnings.
+        assert!(
+            p.warnings.iter().all(|w| !w.contains("busy")),
+            "{:?}",
+            p.warnings
+        );
         assert_eq!(p.state_text, "Printing 3DBenchy.bgcode · 37 %");
         assert_eq!(p.tools_text, "The printer did not report its tools");
         assert!(!p.format_ok);

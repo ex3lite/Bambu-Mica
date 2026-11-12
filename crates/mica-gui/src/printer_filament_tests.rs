@@ -310,11 +310,11 @@ fn user_visible_filament_text_never_shows_hex_codes() {
     assert_eq!(
         pre.rows
             .iter()
-            .map(|r| r.verdict == crate::printhost::explain::Verdict::Differs)
+            .map(|r| r.verdict == crate::printhost::explain::Verdict::ColourDiffers)
             .collect::<Vec<_>>(),
         [true, false, false, false]
     );
-    texts.extend(pre.warnings.iter().cloned());
+    texts.extend(pre.warnings.iter().chain(&pre.notes).cloned());
     texts.push(pre.tools_text.clone());
     assert!(texts.len() >= 12);
     for t in &texts {

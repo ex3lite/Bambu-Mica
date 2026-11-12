@@ -337,6 +337,10 @@ pub(crate) fn start_with_mapping(
         .and_then(parse_firmware)
         .is_some_and(|v| at_least(&v, &[1, 3, 0]));
     let mut job = upload(progress)?;
+    // Canceled while the printer confirmed the upload: the file is there, nothing starts.
+    if crate::http::canceled() {
+        return Err(crate::http::canceled_error());
+    }
     let after = |e: Error| Error {
         message: format!(
             "{} was uploaded, but the print did not start: {}",

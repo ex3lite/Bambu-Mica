@@ -1273,47 +1273,60 @@ impl App {
         else {
             return;
         };
-        let text = if target.kind == crate::printhost::config::Kind::PrusaConnect {
-            format!(
-                "Prusa Connect accepted {job} for {}{}{}. Printing is not confirmed.{}",
-                target.name,
-                if d.queue {
-                    " · queue requested"
-                } else if d.start_after {
-                    " · print requested"
-                } else {
-                    ""
-                },
-                if *warning { " · warning" } else { "" },
-                message
-                    .as_ref()
-                    .map(|m| format!(" {m}"))
-                    .unwrap_or_default()
+        // The outcome first, in the title; the file (and how) on the second line.
+        let (title, text) = if target.kind == crate::printhost::config::Kind::PrusaConnect {
+            (
+                format!("Prusa Connect accepted {job}"),
+                format!(
+                    "For {}{}{}. Printing is not confirmed.{}",
+                    target.name,
+                    if d.queue {
+                        " · queue requested"
+                    } else if d.start_after {
+                        " · print requested"
+                    } else {
+                        ""
+                    },
+                    if *warning { " · warning" } else { "" },
+                    message
+                        .as_ref()
+                        .map(|m| format!(" {m}"))
+                        .unwrap_or_default()
+                ),
             )
         } else if *started {
-            format!("Uploaded {job} to {} · printing started", target.name)
+            (
+                format!("Printing started on {}", target.name),
+                job.to_string(),
+            )
         } else if d.start_after {
-            format!(
-                "Uploaded {job} to {} · the printer did not confirm a start; check its screen",
-                target.name
+            // The printer took the file but did not say it started (busy, or no answer).
+            (
+                format!("{} has the file but did not start it", target.name),
+                format!(
+                    "{job} is on the printer. Start it there or from the Machine view once the                      printer is free."
+                ),
             )
         } else {
-            format!("Uploaded {job} to {}", target.name)
+            (format!("Uploaded to {}", target.name), job.to_string())
         };
         let id = target.id;
         // A U1 start says which route it took (start_local_print or the slot macros).
         let detail = match &d.note {
-            Some(n) => format!("{text}. {n}."),
-            None => text.clone(),
+            Some(n) => format!("{text} · {n}."),
+            None => text,
         };
+        let not_started = !*started
+            && d.start_after
+            && target.kind != crate::printhost::config::Kind::PrusaConnect;
         self.notify(
             crate::notifications::Notification::new(
-                if *warning {
+                if *warning || not_started {
                     crate::notifications::Level::Warning
                 } else {
                     crate::notifications::Level::Info
                 },
-                text,
+                title,
                 detail,
             )
             .action(

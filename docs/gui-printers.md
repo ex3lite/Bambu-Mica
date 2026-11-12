@@ -44,22 +44,35 @@ backend protocol logic stays in `mica-printhost` and is registered there.
   XL 5T Input Shaper 0.4 nozzle"`); several printers can share one. Without a link the first
   printer of the same family whose reported model names the profile's model is used (an XL for
   the XL profiles, the U1 for the U1), else the first of the family (`config::ranked`).
-- **Print…** (`panels/print.rs`, state machine in `printhost/job.rs`): the printer picker lists
+- **Print…** (`panels/print.rs`, state machine in `printhost/job.rs`): one line under the title
+  names the job ("Plate 2 · 3DBenchy · 1h 39m · 12.1 g"; a filament loading plan goes on a
+  second line when the job swaps filaments). The printer picker lists
   the ones fitting the current profile first ("For Original Prusa XL 5T…", then "Other
   printers"). Choosing one runs the preflight on a thread and shows: the printer's state (idle,
   or "Printing 3DBenchy.bgcode · 37 %"), its tools ("5 tools (T1–T5)"), the job's filament next
-  to the loaded one per tool with colour swatches and a verdict (✓, "differs", "not reported",
-  "no such tool"), the file format ("Binary G-code (.bgcode) · accepted"), and the warnings in
-  plain words. For a **Snapmaker U1** the filament table becomes *Filament slots*: per used tool
-  the project's swatch → a dropdown of the printer's four slots (color, type, slot number),
-  proposed by type then nearest color; "type differs" is a warning, an empty slot an error that
-  blocks the start. The U1 also gets *Bed leveling*, *Flow calibration* (with a per-tool choice
+  to the loaded one per tool with colour swatches and a verdict (✓, "type differs" — a warning
+  naming both materials —, "color differs" — a muted note, "T3 prints yellow instead of
+  orange" —, "not reported", "no such tool"), the file format ("Binary G-code (.bgcode) ·
+  accepted"), and the warnings in plain words. For a **Snapmaker U1** the filament table becomes
+  *Filament slots*: per used tool the project's swatch → a dropdown of the printer's four slots
+  (color, type, slot number), proposed by type then nearest color with each tool on its own slot
+  while a free slot of its type is left; "shared" (two tools on one slot print in one color),
+  "type differs" and "color differs" are warnings, an empty slot an error that blocks the start.
+  One line above the start button sums up shared slots and far colors. The U1 also gets *Bed leveling*, *Flow calibration* (with a per-tool choice
   when the job uses several tools) and *Timelapse*, defaulting to the printer's
   `print_task_config` and then to the last choice sent to that printer (`mica.toml`,
-  `[u1_start."<name>"]`). Options: *Start printing after upload* (on by default) and the file name. Upload
-  shows a progress bar ("Uploading 3DBenchy.bgcode · 1.2 MB of 2.4 MB"); success closes the
-  dialog and shows a toast with an *Open Machine view* link. Errors are a headline plus what to
-  do; "Try again" re-runs the check or the upload. Switching printers mid-check discards the
+  `[u1_start."<name>"]`). Options: *Start printing after upload* (on by default) and the file name.
+  When the preflight finds the printer printing, paused, in error or offline, the option is
+  turned off and greyed out with the reason ("not possible while the printer is printing"),
+  the button reads *Upload only*, and one sentence says the file will wait on the printer (Mica
+  has no queue on LAN printers). Upload shows a progress bar ("Uploading 3DBenchy.bgcode ·
+  1.2 MB of 2.4 MB", then "0.8 MB/s · about 20 s left") and *Cancel upload*. An upload has no
+  total time limit; it stops when the printer accepts no data for 30 s ("Upload stalled at
+  31 MB of 48 MB"). A busy printer that refuses the start (409) says whether the file can be on
+  it and switches to upload only. Success closes the dialog and shows a toast with the outcome
+  first ("Printing started on XL", or "XL has the file but did not start it") and an *Open
+  Machine view* link. Errors are a headline plus what to do; "Try again" re-runs the check or
+  the upload. Switching printers mid-check discards the
   stale answer (events carry a generation).
 - **Machine view** (third header tab next to Prepare | Preview, `panels/machine.rs`): the
   printers on the left with a state dot, the chosen one on the right: name, model · firmware ·
@@ -202,8 +215,10 @@ GUI's extra fields.
    `print_task_config` are the unconfirmed parts of the backend — compare the swatches with
    the physical spools) and the format (.bgcode on Prusa, .gcode on the U1). Upload with
    *Start printing after upload* off, confirm the file lands on the printer; then with it on.
-   While a job runs, open Print… again and confirm the busy note and that a start is refused
-   readably.
+   While a job runs, open Print… again and confirm *Start printing* is off and greyed out with
+   the reason, the button reads *Upload only*, and the file lands without starting. Start a
+   large upload over Wi-Fi and press *Cancel upload*; pull the network mid-upload and confirm
+   the stall message after 30 s says how far it got.
 3. **Machine view**: watch a running job: progress, elapsed / remaining, layer, Z, the five XL
    / four U1 tool temperatures, bed and chamber; the U1 camera frame updating every few seconds.
    Pause, resume, cancel (confirm the modal). Switch to Prepare and check with the printer's
