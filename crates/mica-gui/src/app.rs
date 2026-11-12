@@ -112,6 +112,10 @@ pub struct Editor {
     pub scope_seen: Option<(u64, Option<crate::scene::Sub>)>,
     /// The scope bar's segments as drawn last frame (tests).
     pub scope_probe: Vec<(crate::panels::scope::Segment, egui::Rect)>,
+    /// Edits a preset switch set aside, with the card's choice pending (`preset_switch.rs`).
+    pub preset_switch: Option<crate::preset_switch::PendingSwitch>,
+    /// The Save as dialog saves those set-aside edits.
+    pub save_switched: bool,
 }
 
 pub struct SaveAs {
@@ -179,9 +183,9 @@ pub struct Snapshot {
     overlays: Overlays,
     /// The project's mixed colors.
     mixes: Vec<mica_core::full_spectrum::VirtualExtruder>,
-    /// The filaments' presets: restored when an undo step added or removed a filament (a
-    /// preset switch alone is not an undo step).
+    /// The filaments' presets and the process preset: a preset switch is an undo step (UX C3).
     filaments: Vec<String>,
+    process: String,
 }
 
 impl crate::state::undo::Retained for Snapshot {
@@ -253,6 +257,12 @@ impl Snapshot {
         }
         if self.tower_selected != other.tower_selected {
             out.push("tower selection".into());
+        }
+        if self.process != other.process || self.filaments != other.filaments {
+            out.push(format!(
+                "presets {:?} {:?} → {:?} {:?}",
+                self.process, self.filaments, other.process, other.filaments
+            ));
         }
         if self.overlays != other.overlays {
             out.push(format!(
@@ -1023,14 +1033,30 @@ impl App {
             overlays: self.overlays.clone(),
             mixes: self.mixes.list.clone(),
             filaments: self.profiles.filaments.clone(),
+            process: self.profiles.process.clone(),
         }
     }
 
     fn restore(&mut self, s: Snapshot) {
         let filaments_changed = s.filaments.len() != self.profiles.filaments.len();
-        if filaments_changed {
+        // A preset switch (UX C3): the step's presets, where this printer still has them.
+        let presets_changed = !filaments_changed
+            && s.filaments != self.profiles.filaments
+            && s.filaments
+                .iter()
+                .all(|f| self.profiles.materials.contains(f))
+            || s.process != self.profiles.process && self.profiles.processes.contains(&s.process);
+        if filaments_changed || presets_changed {
             self.profiles.filaments = s.filaments.clone();
         }
+        if s.process != self.profiles.process && self.profiles.processes.contains(&s.process) {
+            self.profiles.process = s.process.clone();
+        }
+        if presets_changed {
+            self.profiles.refresh();
+        }
+        self.editor.preset_switch = None;
+        let filaments_changed = filaments_changed || presets_changed;
         let overlays_changed = s.overlays != self.overlays || filaments_changed;
         // Colours alone do not change toolpaths: slices and a running job stay. Mixed colors do.
         let settings_changed = !s.overlays.same_but_colours(&self.overlays)
@@ -1985,6 +2011,9 @@ impl App {
             self.begin_gesture(crate::paint::tool_name(kind));
             session.store(&mut self.plates.current_mut().objects[i]);
             self.changed();
+            if kind == mica_core::painting::PaintKind::Supports {
+                self.enforcers_need_supports();
+            }
         }
         self.paint_session = Some(session);
     }
@@ -2002,6 +2031,7 @@ impl App {
             self.record("Paint overhangs");
             session.store(&mut self.plates.current_mut().objects[i]);
             self.changed();
+            self.enforcers_need_supports();
         }
         self.status = format!(
             "{count} overhang facet{} painted as support enforcers",
@@ -2355,7 +2385,7 @@ impl App {
     /// counterparts) from `target`'s overlay when they no longer change anything: every one
     /// is what the presets (with the project's values and the other edits) give without
     /// them, as after a reset. A value set back to the profile's is no change.
-    fn drop_unchanged_edits(&mut self, target: Target, keys: &[String]) {
+    pub(crate) fn drop_unchanged_edits(&mut self, target: Target, keys: &[String]) {
         // An explicit tower position edit wins over the plates' own placements
         // (`plate_config`), so it stays while any plate has one.
         let placed = self
@@ -2397,6 +2427,12 @@ impl App {
     /// Selects filament preset `name` for `tool`: that filament's edits go (they belong to
     /// the old preset); the colour follows `Overlays::filament_switched`.
     pub(crate) fn switch_filament(&mut self, tool: usize, name: String) {
+        // One undo step; edits on the old preset wait for the card's choice (UX C3).
+        self.record(&format!(
+            "Switch filament to {}",
+            crate::preset_names::display_name(&name)
+        ));
+        self.set_aside_filament_edits(tool);
         let has_colour = self.profiles.filament_colour(&name).is_some();
         if let Some(f) = self.profiles.filaments.get_mut(tool) {
             *f = name;

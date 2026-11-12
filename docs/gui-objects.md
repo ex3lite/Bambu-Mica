@@ -54,9 +54,13 @@ added by what they are for (`gui-objects-*.png`).
 - **Breadcrumb**: with a selection, a chip at the top left of the 3D view reads `3DBenchy ›
   Hull infill`; a click on the object's name goes up to it.
 - **Override by editing** (`panels/scope.rs`): with an object, part or height range selected
-  the process card shows a scope bar `[Profile | 3DBenchy · 3 | Hull infill · 2]` (a segment
-  per level of the selection, with its override count) over the same topic rail and sections
-  as the profile. A new selection starts at its deepest level; a click switches. At an object
+  the process card shows a scope bar `[Profile | 3DBenchy only · 3 | Hull infill · 2]` (a
+  segment per level of the selection, with its override count) over the same topic rail and
+  sections as the profile. Selecting an object never changes the scope: the list keeps editing
+  the profile and the object segment is an offer (UX C1; Orca and PrusaSlicer do the same). A
+  scope that was chosen (the bar, *Object settings…*, selecting or adding a part) sticks when
+  another object is clicked and ends on deselect. At an object or part scope a tinted strip
+  under the bar reads "Overrides for 3DBenchy" with *Back to profile*. At an object
   or part scope a row that is not overridden shows the inherited value muted behind a dashed
   outline; editing it makes an override at that scope (an edit back to the inherited value
   is none), shown with the changed marker and `3DBenchy · profile: 2 loops` (for a part: `was

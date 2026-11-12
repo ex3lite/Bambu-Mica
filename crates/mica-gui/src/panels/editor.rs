@@ -214,6 +214,15 @@ pub fn disabled_reason(key: &str, c: &Config) -> Option<String> {
         k if k.starts_with("raft_") && k != "raft_layers" && c.int("raft_layers") == Some(0) => {
             "No effect while Raft layers is 0"
         }
+        // Texture Off: the texture rows do nothing, unless painted texture slots fall back to
+        // them (`TextureSettings::slot`). UX C10.
+        k if k.starts_with("mica_texture_skin_")
+            && c.raw("mica_texture_skin").is_none_or(|v| v == "none")
+            && c.raw("mica_texture_paint_slots")
+                .is_none_or(|v| v.trim().is_empty()) =>
+        {
+            "No effect while Texture is Off"
+        }
         _ => return None,
     };
     Some(reason.to_string())
@@ -390,14 +399,37 @@ pub fn row_indented(
     let p = theme::of(ui);
     // An override at an object or part scope carries a line under its label.
     let scope_line = ctx.inherit.is_some() && ctx.modified(key);
-    let height = if scope_line {
-        ROW_H + SCOPE_LINE_H
-    } else {
-        ROW_H
-    };
+    let text = settings::text().get(key);
+    // "Print order" everywhere, also where callers pass the table's "Print sequence".
+    let label = label.filter(|_| key != PRINT_ORDER);
+    let name = label.map(str::to_string).unwrap_or_else(|| match key {
+        SUPPORT_MODE => "Supports".to_string(),
+        TOP_BOTTOM => "Top / bottom layers".to_string(),
+        PRINT_ORDER => "Print order".to_string(),
+        _ => text.map_or_else(|| key.to_string(), |t| t.label.clone()),
+    });
+    // A label longer than its room wraps to a second line instead of being cut (UX C6).
+    let control_w = control_width(key);
+    let room = ui.available_width()
+        - LEFT
+        - indent
+        - 8.
+        - if ctx.modified(key) { RESET_W } else { 0. }
+        - MARGIN
+        - control_w;
+    let two_lines = !is_multiline(key)
+        && ui
+            .painter()
+            .layout_no_wrap(name.clone(), theme::sans(13.), p.label)
+            .size()
+            .x
+            > room;
+    let height = ROW_H
+        + if scope_line { SCOPE_LINE_H } else { 0. }
+        + if two_lines { SECOND_LINE_H } else { 0. };
     let (row_rect, row_response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    let control = widgets::control_rect(row_rect);
+    let control = widgets::control_rect_w(row_rect, control_w);
     if indent > 0. {
         // Guide line between the changed-marker bar and the indented label.
         let x = row_rect.left() + LEFT + indent * 0.45;
@@ -409,15 +441,6 @@ pub fn row_indented(
             egui::Stroke::new(1., p.border_raised),
         );
     }
-    let text = settings::text().get(key);
-    // "Print order" everywhere, also where callers pass the table's "Print sequence".
-    let label = label.filter(|_| key != PRINT_ORDER);
-    let name = label.map(str::to_string).unwrap_or_else(|| match key {
-        SUPPORT_MODE => "Supports".to_string(),
-        TOP_BOTTOM => "Top / bottom layers".to_string(),
-        PRINT_ORDER => "Print order".to_string(),
-        _ => text.map_or_else(|| key.to_string(), |t| t.label.clone()),
-    });
     let modified = ctx.modified(key);
     let preset_mod = !modified && ctx.preset_modified(key);
     let disabled = disabled_reason(key, ctx.config);
@@ -479,7 +502,7 @@ pub fn row_indented(
                 p.scope_text,
             );
     }
-    let job = widgets::highlighted(
+    let mut job = widgets::highlighted(
         &name,
         ctx.search,
         theme::sans(13.),
@@ -487,12 +510,19 @@ pub fn row_indented(
         p.mark_bg,
         p.mark_fg,
     );
+    job.wrap = egui::text::TextWrapping {
+        max_width: label_rect.width().max(10.),
+        max_rows: if two_lines { 2 } else { 1 },
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    let galley = ui.painter().layout_job(job);
     let label_response = ui
         .scope_builder(
             egui::UiBuilder::new()
                 .max_rect(label_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            |ui| ui.add(egui::Label::new(job).truncate().selectable(false)),
+            |ui| ui.add(egui::Label::new(galley).selectable(false)),
         )
         .inner;
     let label_end = label_rect.left() + label_response.rect.width().min(label_rect.width());
@@ -638,6 +668,36 @@ pub fn row_indented(
         .on_hover_text(r);
     }
     let _ = row_response;
+}
+
+/// The extra height of a row whose label wraps to a second line.
+pub const SECOND_LINE_H: f32 = 16.;
+
+/// The control column of `key`'s row: plain number fields are narrower ([`widgets::NUMBER_W`])
+/// so long labels have room (UX C6); toggles, dropdowns, pairs and text keep [`CONTROL_W`].
+pub fn control_width(key: &str) -> f32 {
+    if matches!(key, SUPPORT_MODE | PRINT_ORDER | TOP_BOTTOM)
+        || key == crate::textures::TEXTURE_KEY
+        || settings::is_tool_selector(key)
+    {
+        return CONTROL_W;
+    }
+    if crate::brim_ears::ear_option(key).is_some() {
+        return widgets::NUMBER_W;
+    }
+    match option_defs().get(key).map(|d| d.ty) {
+        Some(
+            OptType::Int
+            | OptType::Ints
+            | OptType::Float
+            | OptType::Floats
+            | OptType::Percent
+            | OptType::Percents
+            | OptType::FloatOrPercent
+            | OptType::FloatsOrPercents,
+        ) => widgets::NUMBER_W,
+        _ => CONTROL_W,
+    }
 }
 
 /// Options PrusaSlicer and Orca mark `multiline` (G-code templates, notes, post-processing):
@@ -793,6 +853,44 @@ pub fn prettify(raw: &str) -> String {
 }
 
 /// Current text of `key` for the edited tool.
+/// A tool setting's choices: "Default" (0: whichever filament is printing), then each
+/// filament (one-based) with its colour and preset, `T2 Generic PLA` (`F2 …` with more
+/// filaments than tools); a mixed color the value names is listed after them.
+pub fn tool_choices(
+    c: &Config,
+    current: usize,
+    default: bool,
+) -> Vec<(String, Option<[u8; 4]>, String)> {
+    let names = c
+        .raw("filament_settings_id")
+        .and_then(|r| mica_core::config::unescape_strings(&r).ok())
+        .unwrap_or_default();
+    let tools = c.vector_len("nozzle_diameter").max(1);
+    let n = c.vector_len("filament_colour").max(names.len()).max(tools);
+    let letter = if n > tools { 'F' } else { 'T' };
+    let mut out = vec![];
+    if default || current == 0 {
+        out.push(("0".to_string(), None, "Default".to_string()));
+    }
+    for f in 0..n {
+        let colour = c
+            .string_at("filament_colour", f)
+            .and_then(mica_core::color::parse_hex_rgba);
+        let name = names
+            .get(f)
+            .map_or("", |s| crate::preset_names::display_name(s));
+        out.push((
+            (f + 1).to_string(),
+            colour,
+            format!("{letter}{} {name}", f + 1).trim_end().to_string(),
+        ));
+    }
+    if current > n {
+        out.push((current.to_string(), None, format!("Mixed color {current}")));
+    }
+    out
+}
+
 fn raw_of(key: &str, ctx: &FieldContext<'_>) -> String {
     match ctx.element(key) {
         Some(tool) => tool_raw(ctx.config, key, tool),
@@ -825,6 +923,33 @@ fn control_widget(
     let id = ui.make_persistent_id(("mica-field", ctx.id, key, ctx.tool));
     if key == SUPPORT_MODE {
         support_mode(ui, id, rect, ctx, edits, accent);
+        return;
+    }
+    // A tool setting: the filaments with their colours, "Default" first (UX C7).
+    if settings::is_tool_selector(key) {
+        let raw = raw_of(key, ctx);
+        let current = raw.trim().parse::<usize>().unwrap_or(0);
+        // "Default" (0) only where the option allows it (infill and wall tools start at 1).
+        let default = settings::text()
+            .get(key)
+            .and_then(|t| t.min)
+            .is_none_or(|m| m <= 0.);
+        let choices = tool_choices(ctx.config, current, default);
+        if let Some(v) = widgets::tool_dropdown(
+            ui,
+            id,
+            rect,
+            &current.to_string(),
+            &choices,
+            enabled,
+            accent,
+        ) && v != current.to_string()
+        {
+            edits.push(Edit::Set {
+                key: key.to_string(),
+                raw: v,
+            });
+        }
         return;
     }
     if key == PRINT_ORDER {
@@ -1419,5 +1544,47 @@ mod tests {
         c.set_raw("support_material_auto", "0").unwrap();
         assert_eq!(hint("support_material", &c), Some("enforcers only"));
         assert!(disabled_reason("support_material_threshold", &c).is_some());
+    }
+
+    /// A tool setting lists "Default" and each filament with its colour (UX C7).
+    #[test]
+    fn tool_settings_offer_default_and_the_filaments() {
+        let mut c = Config::defaults();
+        c.set_raw("nozzle_diameter", "0.4,0.4").unwrap();
+        c.set_raw("filament_colour", "#FF0000;#0000FF").unwrap();
+        c.set_raw(
+            "filament_settings_id",
+            "\"Generic PLA @System\";\"Generic PETG\"",
+        )
+        .unwrap();
+        let choices = tool_choices(&c, 0, true);
+        let labels: Vec<&str> = choices.iter().map(|c| c.2.as_str()).collect();
+        assert_eq!(labels, ["Default", "T1 Generic PLA", "T2 Generic PETG"]);
+        assert_eq!(choices[1].1, Some([255, 0, 0, 255]));
+        assert_eq!(choices[0].1, None);
+        // A mixed color the value names stays listed.
+        assert_eq!(tool_choices(&c, 4, true).last().unwrap().2, "Mixed color 4");
+        // No "Default" where the option starts at 1 (wall and infill tools).
+        assert_eq!(tool_choices(&c, 1, false)[0].2, "T1 Generic PLA");
+        assert_eq!(control_width("support_material_extruder"), CONTROL_W);
+        assert_eq!(control_width("layer_height"), widgets::NUMBER_W);
+    }
+
+    /// Texture Off greys its rows, unless painted texture slots use them (UX C10).
+    #[test]
+    fn texture_rows_have_no_effect_while_texture_is_off() {
+        let mut c = Config::defaults();
+        c.set_raw("mica_texture_skin", "none").unwrap();
+        assert_eq!(
+            disabled_reason("mica_texture_skin_amplitude", &c).as_deref(),
+            Some("No effect while Texture is Off")
+        );
+        assert!(disabled_reason("mica_texture_skin", &c).is_none());
+        c.set_raw("mica_texture_paint_slots", "2:texture=procedural:ribs")
+            .unwrap();
+        assert!(disabled_reason("mica_texture_skin_amplitude", &c).is_none());
+        c.set_raw("mica_texture_paint_slots", "").unwrap();
+        c.set_raw("mica_texture_skin", "external").unwrap();
+        assert!(disabled_reason("mica_texture_skin_amplitude", &c).is_none());
     }
 }

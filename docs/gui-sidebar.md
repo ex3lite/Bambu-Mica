@@ -39,7 +39,31 @@ printer…* and *My printers…*; the full tick list of printer profiles is the 
 gallery's *All printer profiles…*; a one-line summary, the Snapmaker
 plate type, ✎ opens the printer editor), Filament (one row per tool: colour swatch, combo, ✎
 opens the filament editor; models in the 3D view use the swatch colour), Process (combo, 💾
-saves into a user profile, ⋯ holds *Save as*, *Discard changes* and *Show all settings*).
+saves into a user profile, or on a system preset opens *Save as*; ⋯ holds *Save as*, *Discard
+changes* and *Show all settings*).
+
+**Folding the cards** (UX C5, `card_fold.rs`). The Printer and Filaments cards fold to one line
+each: `▸ Snapmaker U1 · 0.4 nozzle ✎` and `▸ T1■ T2■ T3■ T4■ Generic PLA ×4 · M1■`. The ⌃ in a
+card's header folds it, a click on the line opens it again, and both fold by themselves when a
+settings topic is picked or the settings search takes the keyboard, so on a laptop the topic
+rail and the first settings start near the top. The state is remembered (as the folded
+sections are, `card:printer` and `card:filaments`).
+
+**Searching beyond the process** (UX C9, `panels/search_more.rs`). "Search all topics" also
+looks through the printer's and the filament's settings: matches the process topics do not
+list appear under "Printer settings · Snapmaker U1" and "Filament · T1 Generic PLA" (the first
+filament the plate prints), each with its value and *Open ›*, which opens that editor searching
+for the same words. "retract" now finds the retraction settings instead of "0 results". A
+process row found only by its help text shows the matching phrase under it ("…applies a scarf
+to the seam only on…").
+
+**Switching a preset with edits** (UX C3, `preset_switch.rs`). Picking another process or
+filament preset is one undo step (the undo snapshot holds the selected presets, so ⌘Z brings
+the old preset back with its edits). The edits made on the old preset are set aside and a small
+card under the combo reads "You had 6 changes on 0.20 Standard." with *Carry over* (apply them to
+the new preset), *Save as…* (a profile of your own based on the old preset; the selection stays)
+and *Discard*, and the first two changes in words. Comparing two presets therefore loses
+nothing. PrusaSlicer asks the same in a modal dialog (Transfer / Save / Discard).
 
 **Printer and filament editors** (`panels/dialogs.rs`). A state line says whose profile it is
 and where the changes go ("System profile · 2 changes, kept in this project only", "My profile ·
@@ -80,7 +104,18 @@ percent settings use the same number field with the unit it currently has. Chang
 an accent bar at the row's left and a ↺ reset on hover; values a user profile changes relative
 to its system preset show an orange bar. Settings with no effect are greyed out with the reason
 on hover (brim width with no brim, support style/angle with supports off, raft/skirt/ironing/
-fuzzy-skin/prime-tower dependents). Hovering a label gives the explanation, unit, range and key.
+fuzzy-skin/prime-tower dependents, and the texture rows while Texture is Off and no painted
+texture slot uses them). Hovering a label gives the explanation, unit, range and key. A label
+longer than its room wraps to a second line (the row grows) instead of being cut, plain number
+fields take a 96 px column instead of 132 px, and a dropdown's text ends in "…" on one line
+(UX C6). Tool settings (support / raft base, support interface, prime tower, wall and infill
+filament) are dropdowns of the filaments with their colour swatches, "Default" first where 0
+is allowed (whichever filament is printing), labelled "… filament"; the Multimaterial page
+reads "Colors" as on its rail button, and its rows say "Prime tower" throughout, the
+acceleration row "Prime tower acceleration" (UX C7). On a
+multi-tool printer *Cooling & temperatures* lists the tools the current plate prints with
+first; the other tools' sections follow, named "· not on this plate" and folded until clicked
+(UX C10; their fold state is the inverse of the remembered one, `topics::UNUSED_TOOL`).
 
 **Supports.** PrusaSlicer presets encode "supports for enforcers only" as `support_material = 1`
 with `support_material_auto = 0`, so a bare "Enable support" toggle looked wrong (the CORE One

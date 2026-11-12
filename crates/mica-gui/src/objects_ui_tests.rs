@@ -268,8 +268,8 @@ fn the_scope_bar_switches_with_a_click_and_edits_land_at_its_scope() {
     settle(&ctx, &mut a);
     a.select(Some(0), false);
     frame(&ctx, &mut a, vec![]);
-    // Selecting an object puts the sidebar on it.
-    assert_eq!(a.scope_segment(), Segment::Object);
+    // Selecting an object keeps the profile scope (UX C1); adding a part goes to the part.
+    assert_eq!(a.scope_segment(), Segment::Profile);
     a.add_intent(Intent::Stronger);
     frame(&ctx, &mut a, vec![]);
     assert_eq!(a.scope_segment(), Segment::Part);
@@ -357,6 +357,114 @@ fn the_scope_bar_switches_with_a_click_and_edits_land_at_its_scope() {
     assert_eq!(a.scope_segment(), Segment::Profile);
     assert!(a.scope_env().is_none());
     assert!(a.selected.is_some());
+}
+
+#[test]
+fn selection_never_changes_the_scope_and_a_chosen_object_scope_sticks_until_deselect() {
+    let (ctx, mut a) = app(&["cube20.stl", "hole_block.stl"]);
+    settle(&ctx, &mut a);
+    a.select(Some(0), false);
+    frame(&ctx, &mut a, vec![]);
+    assert_eq!(a.scope_segment(), Segment::Profile);
+    assert!(a.scope_env().is_none(), "an edit goes to the profile");
+    // Choosing the object segment sticks, also when another object is clicked.
+    let segments = a.editor.scope_probe.clone();
+    let at = |s: Segment| segments.iter().find(|(k, _)| *k == s).unwrap().1.center();
+    click(&ctx, &mut a, at(Segment::Object));
+    assert_eq!(a.scope_segment(), Segment::Object);
+    a.select(Some(1), false);
+    frame(&ctx, &mut a, vec![]);
+    assert_eq!(a.scope_segment(), Segment::Object);
+    // A profile choice sticks as well.
+    a.set_scope(Segment::Profile);
+    a.select(Some(0), false);
+    frame(&ctx, &mut a, vec![]);
+    assert_eq!(a.scope_segment(), Segment::Profile);
+    // Deselecting ends the object scope: the next selection starts at the profile.
+    a.set_scope(Segment::Object);
+    frame(&ctx, &mut a, vec![]);
+    a.select(None, false);
+    frame(&ctx, &mut a, vec![]);
+    a.select(Some(1), false);
+    frame(&ctx, &mut a, vec![]);
+    assert_eq!(a.scope_segment(), Segment::Profile);
+}
+
+/// Support enforcers painted or added while Supports is Off would not print: the stroke (or
+/// the enforcer part) sets "Enforcers only" in the same undo step, and one undo takes back
+/// both (UX C2).
+#[test]
+fn painting_enforcers_with_supports_off_sets_enforcers_only_in_the_same_step() {
+    use crate::overlays::Target;
+    use crate::viewport::Action;
+    use glam::Vec3;
+    use mica_core::painting::PaintKind;
+    let (ctx, mut a) = app(&["cube20.stl"]);
+    settle(&ctx, &mut a);
+    let support = |a: &App| {
+        let c = a.effective_config().unwrap();
+        (
+            c.bool("support_material").unwrap(),
+            c.bool("support_material_auto").unwrap(),
+        )
+    };
+    a.apply_edit(
+        Some(Target::Print),
+        Edit::Set {
+            key: "support_material".into(),
+            raw: "0".into(),
+        },
+    );
+    a.end_gesture();
+    assert!(!support(&a).0);
+    // A stroke with the support brush.
+    a.select(Some(0), false);
+    a.viewport.paint = Some(PaintKind::Supports);
+    a.paint.brush = crate::paint::BrushKind::Sphere;
+    a.paint.set_radius(4.);
+    let o = a.plates.current().objects[0].clone();
+    let (min, max) = o.bounds();
+    let camera = Vec3::new(max.x + 100., (min.y + max.y) / 2., 10.);
+    let hit =
+        crate::scene::picking::pick_face(std::slice::from_ref(&o), camera, Vec3::NEG_X).unwrap();
+    let map = [(0usize, 0usize)];
+    a.handle(
+        Action::GestureBegin(crate::paint::tool_name(PaintKind::Supports)),
+        &map,
+        &ctx,
+    );
+    a.handle(
+        Action::Paint {
+            index: 0,
+            hit: crate::paint::Hit {
+                face: hit.face,
+                point: Vec3::new(max.x, (min.y + max.y) / 2., 10.),
+                camera,
+            },
+            trail: vec![],
+            erase: false,
+        },
+        &map,
+        &ctx,
+    );
+    a.handle(Action::Edited, &map, &ctx);
+    assert!(crate::checks::has_support_enforcers(
+        &a.plates.current().objects[0]
+    ));
+    assert_eq!(support(&a), (true, false), "Enforcers only");
+    assert_eq!(a.undo.undo_label(), Some("Support painting"));
+    a.undo();
+    assert!(a.plates.current().objects[0].painting.is_empty());
+    assert!(
+        !support(&a).0,
+        "one undo takes back the paint and the setting"
+    );
+    // An enforcer part does the same.
+    a.add_intent(Intent::Supports);
+    assert_eq!(support(&a), (true, false));
+    a.undo();
+    assert!(!support(&a).0);
+    assert!(a.plates.current().objects[0].volumes.is_empty());
 }
 
 #[test]

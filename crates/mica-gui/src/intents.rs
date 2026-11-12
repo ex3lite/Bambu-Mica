@@ -382,6 +382,7 @@ impl App {
         centre: Vec3,
         overrides: BTreeMap<String, String>,
     ) {
+        let enforcer = kind == PartKind::SupportEnforcer;
         let mut v = Volume::new(name, kind, mesh);
         v.position = centre;
         v.overrides = overrides;
@@ -392,6 +393,9 @@ impl App {
         self.sub = Some(Sub::Volume(id));
         self.editor.object_mode = true;
         self.changed();
+        if enforcer {
+            self.enforcers_need_supports();
+        }
     }
 
     fn push_range(

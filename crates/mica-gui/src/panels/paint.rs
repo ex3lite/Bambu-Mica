@@ -4,7 +4,8 @@
 //! The painting tool card (top right of the 3D view while a painting tool is active): brush
 //! shape, size, the mode (enforce / block, or the tool swatches for colour painting), Erase,
 //! Clear all, and for support painting the overhang highlight with "Paint overhangs as
-//! enforcers". The card edits `App::paint` (the brush settings); strokes come from the viewport.
+//! enforcers" and whether painted supports print (Supports Off: "Set Enforcers only", UX C2).
+//! The card edits `App::paint` (the brush settings); strokes come from the viewport.
 
 use super::widgets::{self, Glyph, NumberSpec};
 use crate::app::App;
@@ -19,6 +20,79 @@ const FIELD_H: f32 = 26.;
 const LABEL_W: f32 = 74.;
 
 impl App {
+    /// Support enforcers were just painted or added on the selected object while Supports is
+    /// Off: sets PrusaSlicer's "Enforcers only" (supports on, automatic supports off) in the
+    /// profile so they print, and says so (UX C2). It records no undo step of its own: the
+    /// caller's stroke or part step holds it, so one undo takes back both. An object or plate
+    /// that turns supports off itself is left alone (the guard rail names it).
+    pub(crate) fn enforcers_need_supports(&mut self) {
+        let Some(o) = self
+            .selected
+            .and_then(|i| self.plates.current().objects.get(i))
+        else {
+            return;
+        };
+        if !crate::checks::has_support_enforcers(o)
+            || o.overrides.contains_key("support_material")
+            || self
+                .plates
+                .current()
+                .overrides
+                .contains_key("support_material")
+        {
+            return;
+        }
+        let Ok(config) = &self.config else { return };
+        if config.bool("support_material").unwrap_or(false) {
+            return;
+        }
+        self.set_enforcers_only();
+        self.notify_info(
+            "Supports were Off, so painted supports would not print: Supports is now “Enforcers only” (supports only where painted). Undo takes it back with the paint.",
+        );
+    }
+
+    /// Sets "Enforcers only" in the profile's edits (no undo step of its own).
+    fn set_enforcers_only(&mut self) {
+        let fix = crate::checks::enforcers_only_fix();
+        let keys: Vec<String> = fix.settings.iter().map(|(k, _)| k.clone()).collect();
+        for (k, v) in fix.settings {
+            self.overlays
+                .get_mut(crate::overlays::Target::Print)
+                .insert(k, v);
+        }
+        self.drop_unchanged_edits(crate::overlays::Target::Print, &keys);
+        self.overlays.normalize();
+        self.settings_changed();
+    }
+
+    /// What the support painting card says about Supports for the selected object.
+    fn support_paint_state(&self) -> Option<SupportState> {
+        let o = self
+            .selected
+            .and_then(|i| self.plates.current().objects.get(i))?;
+        let config = self.plate_config(self.plates.current).ok()?;
+        let own = o.overrides.contains_key("support_material")
+            || self
+                .plates
+                .current()
+                .overrides
+                .contains_key("support_material");
+        Some(if !crate::checks::supports_on(&config, o) {
+            SupportState::Off { fixable: !own }
+        } else {
+            let auto = match o.overrides.get("support_material_auto") {
+                Some(v) => matches!(v.trim(), "1" | "true"),
+                None => config.bool("support_material_auto").unwrap_or(true),
+            };
+            if auto {
+                SupportState::Automatic
+            } else {
+                SupportState::EnforcersOnly
+            }
+        })
+    }
+
     /// The painting card for the selected object and tool `kind`.
     pub(crate) fn paint_window(&mut self, ctx: &egui::Context, kind: PaintKind) {
         let Some(i) = self.selected else { return };
@@ -35,6 +109,12 @@ impl App {
         let mut clear = false;
         let mut overhangs = false;
         let mut leave = false;
+        let mut enforcers_only = false;
+        let support_state = if kind == PaintKind::Supports {
+            self.support_paint_state()
+        } else {
+            None
+        };
         let viewport = self.viewport_rect;
         let title = format!("{name} · {}", crate::paint::tool_name(kind));
         egui::Area::new(egui::Id::unique("paint-card"))
@@ -411,6 +491,48 @@ impl App {
                             {
                                 overhangs = true;
                             }
+                            // Whether painted supports print at all (UX C2).
+                            ui.add_space(6.);
+                            match support_state {
+                                Some(SupportState::Off { fixable }) => {
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "⚠ Supports are Off: painted supports will not print.",
+                                        )
+                                        .font(theme::sans(12.))
+                                        .color(p.warn_text),
+                                    );
+                                    if fixable {
+                                        if widgets::styled_button(ui, "Set Enforcers only", true, true, 26.)
+                                            .on_hover_text("Supports on, automatic supports off: support prints only where painted")
+                                            .clicked()
+                                        {
+                                            enforcers_only = true;
+                                        }
+                                    } else {
+                                        ui.label(
+                                            egui::RichText::new("This object or plate turns supports off in its own settings.")
+                                                .font(theme::sans(11.))
+                                                .color(p.muted),
+                                        );
+                                    }
+                                }
+                                Some(SupportState::EnforcersOnly) => {
+                                    ui.label(
+                                        egui::RichText::new("Supports: Enforcers only. Support prints where painted.")
+                                            .font(theme::sans(11.5))
+                                            .color(p.muted),
+                                    );
+                                }
+                                Some(SupportState::Automatic) => {
+                                    ui.label(
+                                        egui::RichText::new("Supports: automatic, plus the painted faces.")
+                                            .font(theme::sans(11.5))
+                                            .color(p.muted),
+                                    );
+                                }
+                                None => {}
+                            }
                         }
                         if kind == PaintKind::Texture && !settings.erase {
                             ui.add_space(4.);
@@ -444,6 +566,10 @@ impl App {
         }
         if overhangs {
             self.paint_overhangs();
+        }
+        if enforcers_only {
+            self.record("Set Enforcers only");
+            self.set_enforcers_only();
         }
         if leave {
             self.viewport.paint = None;
@@ -515,4 +641,15 @@ impl App {
             self.paint_session = None;
         }
     }
+}
+
+/// Whether the selected object's painted supports print (the support painting card).
+#[derive(Clone, Copy)]
+enum SupportState {
+    /// Supports are off; `fixable`: no object or plate setting of its own turns them off.
+    Off {
+        fixable: bool,
+    },
+    EnforcersOnly,
+    Automatic,
 }

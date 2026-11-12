@@ -30,6 +30,27 @@ pub const ICON_BUTTON: f32 = 28.;
 const RADIUS: f32 = 5.;
 const PAD: f32 = 8.;
 
+/// The narrower control column of a plain number field (UX C6): the label gets the rest.
+pub const NUMBER_W: f32 = 96.;
+
+/// `text` on one line of at most `width`, ending in "…" when it does not fit.
+pub fn elided_job(text: &str, font: FontId, color: Color32, width: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    job
+}
+
+/// A row's control rect `width` wide: right-aligned in the column, vertically centred.
+pub fn control_rect_w(row: Rect, width: f32) -> Rect {
+    Rect::from_min_size(
+        Pos2::new(
+            row.right() - MARGIN - width,
+            row.center().y - CONTROL_H / 2.,
+        ),
+        Vec2::new(width, CONTROL_H),
+    )
+}
+
 /// The control rect of a row: right-aligned in the column, vertically centred.
 pub fn control_rect(row: Rect) -> Rect {
     Rect::from_min_size(
@@ -447,6 +468,89 @@ pub fn dropdown_with(
     enabled: bool,
     accent: bool,
 ) -> Option<String> {
+    let paint =
+        icon_key.map(|key| move |ui: &egui::Ui, r: Rect, v: &str| icons::paint(ui, r, key, v));
+    dropdown_icons(
+        ui,
+        id,
+        rect,
+        current_value,
+        current_label,
+        paint
+            .as_ref()
+            .map(|f| f as &dyn Fn(&egui::Ui, Rect, &str) -> bool),
+        items,
+        enabled,
+        accent,
+    )
+}
+
+/// The filament (tool) of a tool setting as a dropdown with colour swatches (UX C7):
+/// `choices` are (value, swatch, label), value "0" being "Default".
+pub fn tool_dropdown(
+    ui: &mut egui::Ui,
+    id: Id,
+    rect: Rect,
+    current_value: &str,
+    choices: &[(String, Option<[u8; 4]>, String)],
+    enabled: bool,
+    accent: bool,
+) -> Option<String> {
+    let swatch = |ui: &egui::Ui, r: Rect, v: &str| -> bool {
+        let Some(c) = choices
+            .iter()
+            .find(|(value, _, _)| value == v)
+            .and_then(|c| c.1)
+        else {
+            return false;
+        };
+        let r = Rect::from_center_size(r.center(), Vec2::splat(12.));
+        super::colour::paint_colour(ui.painter(), r, 3., c);
+        ui.painter().rect_stroke(
+            r,
+            3.,
+            Stroke::new(1., ui.visuals().widgets.noninteractive.bg_stroke.color),
+            egui::StrokeKind::Inside,
+        );
+        true
+    };
+    let items: Vec<(String, String)> = choices
+        .iter()
+        .map(|(v, _, l)| (v.clone(), l.clone()))
+        .collect();
+    let label = choices
+        .iter()
+        .find(|(v, _, _)| v == current_value)
+        .map_or_else(|| current_value.to_string(), |c| c.2.clone());
+    dropdown_icons(
+        ui,
+        id,
+        rect,
+        current_value,
+        &label,
+        Some(&swatch),
+        &items,
+        enabled,
+        accent,
+    )
+}
+
+/// Paints a dropdown item's picture into a rect; whether it drew one.
+type IconFn<'a> = &'a dyn Fn(&egui::Ui, Rect, &str) -> bool;
+
+/// [`dropdown_with`] with `icon` painting an item's picture (returns whether it drew one).
+#[allow(clippy::too_many_arguments)]
+fn dropdown_icons(
+    ui: &mut egui::Ui,
+    id: Id,
+    rect: Rect,
+    current_value: &str,
+    current_label: &str,
+    icon: Option<IconFn<'_>>,
+    items: &[(String, String)],
+    enabled: bool,
+    accent: bool,
+) -> Option<String> {
     let p = theme::of(ui);
     let response = ui.allocate_rect(
         rect,
@@ -467,21 +571,22 @@ pub fn dropdown_with(
     );
     let text_color = if enabled { p.text } else { p.muted };
     let mut left = rect.left() + PAD;
-    if let Some(key) = icon_key {
+    if let Some(icon) = icon {
         let icon_rect =
             Rect::from_center_size(Pos2::new(left + 7., rect.center().y), Vec2::splat(14.));
-        if icons::paint(ui, icon_rect, key, current_value) {
+        if icon(ui, icon_rect, current_value) {
             left += 20.;
         }
     }
     let right = rect.right() - PAD - 12.;
     let painter = ui.painter();
-    let galley = painter.layout(
-        current_label.to_string(),
+    // One line, elided with "…" (UX C6), not wrapped and clipped mid-word.
+    let galley = painter.layout_job(elided_job(
+        current_label,
         body_font(),
         text_color,
         (right - left).max(10.),
-    );
+    ));
     let clip = Rect::from_min_max(Pos2::new(left, rect.top()), Pos2::new(right, rect.bottom()));
     painter.with_clip_rect(clip).galley(
         Pos2::new(
@@ -504,7 +609,7 @@ pub fn dropdown_with(
         ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
     }
     // Width: the control, or the longest label plus icon column, check mark and padding.
-    let has_icons = icon_key.is_some();
+    let has_icons = icon.is_some();
     let longest = items
         .iter()
         .map(|(_, l)| {
@@ -596,12 +701,12 @@ pub fn dropdown_with(
                             );
                         }
                         let mut x = row.left() + 10.;
-                        if let Some(key) = icon_key {
-                            let icon = Rect::from_center_size(
+                        if let Some(icon) = icon {
+                            let at = Rect::from_center_size(
                                 Pos2::new(x + 8., row.center().y),
                                 Vec2::splat(16.),
                             );
-                            icons::paint(ui, icon, key, value);
+                            icon(ui, at, value);
                             x += 22.;
                         }
                         painter.text(

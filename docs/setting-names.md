@@ -170,7 +170,7 @@ OrcaSlicer's where Orca has the option (the GUI follows Orca's layout), else Pru
 | Speed › More settings | Speed at 75% overlap | `overhang_speed_3` | `overhang_speed_3` | speed for 75% overlap | — |  | both | PrusaSlicer only |
 | Speed › More settings | Travel short distance acceleration | `travel_short_distance_acceleration` | `travel_short_distance_acceleration` | Travel short distance acceleration | — |  | PrusaSlicer | PrusaSlicer only |
 | Speed › More settings | Z travel | `travel_speed_z` | `travel_speed_z` | Z travel | `travel_speed_z` | Z travel | both |  |
-| Speed › More settings | Wipe tower | `wipe_tower_acceleration` | `wipe_tower_acceleration` | Wipe tower | — |  | both | PrusaSlicer only |
+| Speed › More settings | Prime tower acceleration | `wipe_tower_acceleration` | `wipe_tower_acceleration` | Wipe tower | — |  | both | PrusaSlicer only |
 | Support › Support | Enable support | `support_material` | `support_material` | Generate support material | `enable_support` | Enable support | both |  |
 | Support › Support | Automatic | `support_material_auto` | `support_material_auto` | Auto generated supports | `support_type` | Type | both |  |
 | Support › Support | Style | `support_material_style` | `support_material_style` | Style | `support_style` | Style | both |  |
@@ -181,8 +181,8 @@ OrcaSlicer's where Orca has the option (the GUI follows Orca's layout), else Pru
 | Support › Support | Ignore small overhangs | `support_remove_small_overhang` | — |  | `support_remove_small_overhang` | Ignore small overhangs | OrcaSlicer | OrcaSlicer only |
 | Support › Raft | Raft layers | `raft_layers` | `raft_layers` | Raft layers | `raft_layers` | Raft layers | both |  |
 | Support › Raft | Raft contact Z distance | `raft_contact_distance` | `raft_contact_distance` | Raft contact Z distance | `raft_contact_distance` | Raft contact Z distance | both |  |
-| Support › Support filament | Support/raft base | `support_material_extruder` | `support_material_extruder` | Support material/raft/skirt extruder | `support_filament` | Support/raft base | both |  |
-| Support › Support filament | Support/raft interface | `support_material_interface_extruder` | `support_material_interface_extruder` | Support material/raft interface extruder | `support_interface_filament` | Support/raft interface | both |  |
+| Support › Support filament | Support / raft base filament | `support_material_extruder` | `support_material_extruder` | Support material/raft/skirt extruder | `support_filament` | Support/raft base | both |  |
+| Support › Support filament | Support interface filament | `support_material_interface_extruder` | `support_material_interface_extruder` | Support material/raft interface extruder | `support_interface_filament` | Support/raft interface | both |  |
 | Support › Support filament | Avoid interface filament for base | `support_interface_not_for_body` | — |  | `support_interface_not_for_body` | Avoid interface filament for base | OrcaSlicer | OrcaSlicer only |
 | Support › Advanced | Top Z distance | `support_material_contact_distance` | `support_material_contact_distance` | Top contact Z distance | `support_top_z_distance` | Top Z distance | both |  |
 | Support › Advanced | Bottom Z distance | `support_material_bottom_contact_distance` | `support_material_bottom_contact_distance` | Bottom contact Z distance | `support_bottom_z_distance` | Bottom Z distance | both |  |
@@ -238,12 +238,12 @@ OrcaSlicer's where Orca has the option (the GUI follows Orca's layout), else Pru
 | Multimaterial › Prime tower | Width | `wipe_tower_width` | `wipe_tower_width` | Width | `prime_tower_width` | Width | both |  |
 | Multimaterial › Prime tower | Brim width | `wipe_tower_brim_width` | `wipe_tower_brim_width` | Wipe tower brim width | `prime_tower_brim_width` | Brim width | both |  |
 | Multimaterial › Prime tower | Maximal bridging distance | `wipe_tower_bridging` | `wipe_tower_bridging` | Maximal bridging distance | `wipe_tower_bridging` | Maximal bridging distance | both |  |
-| Multimaterial › Prime tower | Wipe tower purge lines spacing | `wipe_tower_extra_spacing` | `wipe_tower_extra_spacing` | Wipe tower purge lines spacing | `wipe_tower_extra_spacing` | Wipe tower purge lines spacing | both |  |
+| Multimaterial › Prime tower | Prime tower purge line spacing | `wipe_tower_extra_spacing` | `wipe_tower_extra_spacing` | Wipe tower purge lines spacing | `wipe_tower_extra_spacing` | Wipe tower purge lines spacing | both |  |
 | Multimaterial › Prime tower | Extra flow for purging | `wipe_tower_extra_flow` | `wipe_tower_extra_flow` | Extra flow for purging | `wipe_tower_extra_flow` | Extra flow for purging | both |  |
 | Multimaterial › Prime tower | Stabilization cone apex angle | `wipe_tower_cone_angle` | `wipe_tower_cone_angle` | Stabilization cone apex angle | `wipe_tower_cone_angle` | Stabilization cone apex angle | both |  |
 | Multimaterial › Prime tower | No sparse layers (beta) | `wipe_tower_no_sparse_layers` | `wipe_tower_no_sparse_layers` | No sparse layers (EXPERIMENTAL) | `wipe_tower_no_sparse_layers` | No sparse layers (beta) | both |  |
 | Multimaterial › Prime tower | Prime all printing extruders | `single_extruder_multi_material_priming` | `single_extruder_multi_material_priming` | Prime all printing extruders | `single_extruder_multi_material_priming` | Prime all printing extruders | both |  |
-| Multimaterial › Filament for Features | Wipe tower | `wipe_tower_extruder` | `wipe_tower_extruder` | Wipe tower extruder | `wipe_tower_filament` | Wipe tower | both |  |
+| Multimaterial › Filament for Features | Prime tower filament | `wipe_tower_extruder` | `wipe_tower_extruder` | Wipe tower extruder | `wipe_tower_filament` | Wipe tower | both |  |
 | Multimaterial › Ooze prevention | Enable | `ooze_prevention` | `ooze_prevention` | Enable | `ooze_prevention` | Enable | both |  |
 | Multimaterial › Ooze prevention | Temperature variation | `standby_temperature_delta` | `standby_temperature_delta` | Temperature variation | `standby_temperature_delta` | Temperature variation | both |  |
 | Multimaterial › Flush options | Purge into infill | `wipe_into_infill` | `wipe_into_infill` | Wipe into this object's infill | `flush_into_infill` | Flush into objects' infill | both |  |
@@ -256,9 +256,9 @@ OrcaSlicer's where Orca has the option (the GUI follows Orca's layout), else Pru
 | Multimaterial › Advanced | Interlocking depth | `interlocking_depth` | `interlocking_depth` | Interlocking depth | `interlocking_depth` | Interlocking depth | both |  |
 | Multimaterial › Advanced | Interlocking boundary avoidance | `interlocking_boundary_avoidance` | `interlocking_boundary_avoidance` | Interlocking boundary avoidance | `interlocking_boundary_avoidance` | Interlocking boundary avoidance | both |  |
 | Multimaterial › More settings | Bed temperature by extruder | `bed_temperature_extruder` | `bed_temperature_extruder` | Bed temperature by extruder | — |  | PrusaSlicer | PrusaSlicer only |
-| Multimaterial › More settings | Infill extruder | `infill_extruder` | `infill_extruder` | Infill extruder | — |  | both | PrusaSlicer only |
-| Multimaterial › More settings | Perimeter extruder | `perimeter_extruder` | `perimeter_extruder` | Perimeter extruder | — |  | both | PrusaSlicer only |
-| Multimaterial › More settings | Solid infill extruder | `solid_infill_extruder` | `solid_infill_extruder` | Solid infill extruder | — |  | both | PrusaSlicer only |
+| Multimaterial › More settings | Infill filament | `infill_extruder` | `infill_extruder` | Infill extruder | — |  | both | PrusaSlicer only |
+| Multimaterial › More settings | Wall filament | `perimeter_extruder` | `perimeter_extruder` | Perimeter extruder | — |  | both | PrusaSlicer only |
+| Multimaterial › More settings | Solid infill filament | `solid_infill_extruder` | `solid_infill_extruder` | Solid infill extruder | — |  | both | PrusaSlicer only |
 | Others › Skirt | Skirt loops | `skirts` | `skirts` | Loops (minimum) | `skirt_loops` | Skirt loops | both |  |
 | Others › Skirt | Skirt minimum extrusion length | `min_skirt_length` | `min_skirt_length` | Minimal filament extrusion length | `min_skirt_length` | Skirt minimum extrusion length | both |  |
 | Others › Skirt | Skirt distance | `skirt_distance` | `skirt_distance` | Distance from brim/object | `skirt_distance` | Skirt distance | both |  |
@@ -342,7 +342,7 @@ OrcaSlicer's where Orca has the option (the GUI follows Orca's layout), else Pru
 | Advanced › More settings | Seam gap distance | `filament_seam_gap_distance` | `filament_seam_gap_distance` |  | — |  | both | PrusaSlicer only |
 | Advanced › More settings | Spool weight | `filament_spool_weight` | `filament_spool_weight` | Spool weight | — |  | both | PrusaSlicer only |
 | Advanced › More settings | Wipe while retracting | `filament_wipe` | `filament_wipe` |  | `filament_wipe` | Wipe while retracting | both |  |
-| Multimaterial › Wipe tower parameters | Minimal purge on wipe tower | `filament_minimal_purge_on_wipe_tower` | `filament_minimal_purge_on_wipe_tower` | Minimal purge on wipe tower | `filament_minimal_purge_on_wipe_tower` | Minimal purge on wipe tower | both |  |
+| Multimaterial › Wipe tower parameters | Minimal purge on the prime tower | `filament_minimal_purge_on_wipe_tower` | `filament_minimal_purge_on_wipe_tower` | Minimal purge on wipe tower | `filament_minimal_purge_on_wipe_tower` | Minimal purge on wipe tower | both |  |
 | Multimaterial › Tool change parameters with multi extruder MM printers | Enable ramming for multi-tool setups | `filament_multitool_ramming` | `filament_multitool_ramming` | Enable ramming for multitool setups | `filament_multitool_ramming` | Enable ramming for multi-tool setups | both |  |
 | Multimaterial › Tool change parameters with multi extruder MM printers | Multi-tool ramming volume | `filament_multitool_ramming_volume` | `filament_multitool_ramming_volume` | Multitool ramming volume | `filament_multitool_ramming_volume` | Multi-tool ramming volume | both |  |
 | Multimaterial › Tool change parameters with multi extruder MM printers | Multi-tool ramming flow | `filament_multitool_ramming_flow` | `filament_multitool_ramming_flow` | Multitool ramming flow | `filament_multitool_ramming_flow` | Multi-tool ramming flow | both |  |

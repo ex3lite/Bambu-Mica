@@ -154,6 +154,24 @@ fn filaments_at_separate_heights_share_a_tool_with_a_pause() {
         "F6 follows it on T4 from 10.6 mm"
     );
     assert_eq!(app.tool_of(0, 5), Some(3));
+    // The loading plan says the same before the print (UX C4), and the rows' tool chips show
+    // where each filament prints (UX A4).
+    let plan = app.loading_plan_lines(0);
+    assert_eq!(plan.len(), 2, "{plan:?}");
+    assert!(
+        plan[0].starts_with("Start: T1 F1 ") && plan[0].contains(" · T4 F5 "),
+        "{plan:?}"
+    );
+    assert!(
+        plan[1].starts_with("Pause at 10.6 mm: load F6 Blue on T4 (F5 ")
+            && plan[1].ends_with(" is finished)"),
+        "{plan:?}"
+    );
+    use crate::loading_plan::OnTool;
+    assert_eq!(app.on_tool(4), OnTool::Start(3));
+    assert_eq!(app.on_tool(5), OnTool::Later(3));
+    assert_eq!(app.on_tool(3), OnTool::Unused);
+    assert_eq!(OnTool::Later(3).text(), "T4 later");
     let crate::slice_cache::Job::Objects(o, custom) = app.slice_job(0) else {
         panic!("an ordinary plate");
     };

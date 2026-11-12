@@ -332,7 +332,14 @@ fn a_folded_section_hides_its_rows_but_search_and_the_filter_reveal_them() {
     // Unfold.
     w.click_header("Quality/Seam");
     assert!(w.keys().contains(&"seam_position"));
-    assert!(w.app.prefs.collapsed_sections.is_empty());
+    // (The folded cards share the list, UX C5.)
+    assert!(
+        w.app
+            .prefs
+            .collapsed_sections
+            .iter()
+            .all(|s| s.starts_with("card:"))
+    );
 }
 
 #[test]
@@ -451,4 +458,64 @@ fn simple_speed_shows_its_key_options_and_more_behind_the_link() {
     {
         assert!(keys.contains(k), "{k} in {keys:?}");
     }
+}
+
+/// Cooling & temperatures on a five-tool XL with a one-color plate: the tool the plate prints
+/// with comes first and open; the others follow, folded, until clicked (UX C10).
+#[test]
+fn cooling_folds_the_tools_the_plate_does_not_use() {
+    let mut w = Window::with_printer("Original Prusa XL - 5T Input Shaper 0.4 nozzle");
+    let cube = std::path::PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/models/cube20.stl"
+    ));
+    let loaded = crate::app::load_files(vec![cube], &w.app.config, w.app.bed.center());
+    w.app.finish_load(loaded);
+    w.frames(2);
+    // (Five filament rows push the rail below a 900 px window: pick the topic directly.)
+    w.app.prefs.settings_topic = "Cooling & temperatures".into();
+    w.frames(2);
+    let headers: Vec<(String, bool)> = w
+        .probe()
+        .headers
+        .iter()
+        .map(|h| (h.id.clone(), h.collapsed))
+        .collect();
+    assert_eq!(
+        headers.first(),
+        Some(&(
+            "Cooling & temperatures/Temperatures · tool 1".to_string(),
+            false
+        )),
+        "{headers:?}"
+    );
+    let folded = "Cooling & temperatures/Temperatures · tool 2 · unused";
+    assert!(headers.contains(&(folded.to_string(), true)), "{headers:?}");
+    assert_eq!(
+        w.keys().iter().filter(|k| **k == "temperature").count(),
+        1,
+        "only tool 1's rows"
+    );
+    // A click toggles the section's entry (as `click_header` does; the header is below the
+    // window here): the unused tool's section opens.
+    w.app.prefs.collapsed_sections.push(folded.to_string());
+    w.frames(2);
+    assert_eq!(w.keys().iter().filter(|k| **k == "temperature").count(), 2);
+}
+
+/// Picking a topic folds the Printer and Filaments cards to one line each, and the folded
+/// lines open them again (UX C5).
+#[test]
+fn picking_a_topic_folds_the_printer_and_filament_cards() {
+    use crate::card_fold::{FILAMENTS, PRINTER};
+    let mut w = Window::new();
+    assert!(!w.app.card_folded(PRINTER) && !w.app.card_folded(FILAMENTS));
+    let rail_top = w.probe().rail[0].1.top();
+    w.click_topic("Quality");
+    assert!(w.app.card_folded(PRINTER) && w.app.card_folded(FILAMENTS));
+    // The rail moved up by the cards' height.
+    assert!(w.probe().rail[0].1.top() < rail_top - 40.);
+    w.app.set_card_folded(PRINTER, false);
+    w.frames(2);
+    assert!(!w.app.card_folded(PRINTER));
 }

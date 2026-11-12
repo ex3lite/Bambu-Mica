@@ -89,8 +89,9 @@ backend protocol logic stays in `mica-printhost` and is registered there.
   applies to the print dialog's U1 slot dropdown ("Slot 1 · PLA Basic · yellow"), its filament
   rows and the Machine view's tool tiles ("PLA · yellow"). Loaded spools come from the monitor
   or the last test connection; the sync asks the printer first when nothing is known yet.
-- **Moving a color to another tool** (`tool_remap.rs`): right-clicking a tool row of the
-  Filaments card offers *Swap with* ▸ T2… and *Move everything to* ▸ T2…. Everything that
+- **Moving a color to another tool** (`tool_remap.rs`): a filament row's ⋯ button (or a
+  right-click on its combo, the same menu; UX C8) offers *Swap with* ▸ T2… and *Move everything
+  to* ▸ T2…, and *Remove filament* where it applies. Everything that
   prints with the tool follows, on every plate, as one undo step: objects and parts (all five
   roles), object, part, height-range and plate overrides, painted areas, mixed colors'
   components, layer tool and color changes, and the print settings' support, support
@@ -100,11 +101,19 @@ backend protocol logic stays in `mica-printhost` and is registered there.
   that would make a mixed color use one tool twice is refused with the mix's name.
 - **More filaments than tools** (`filaments.rs`): a project can have more colors than the
   printer has tools (OrcaSlicer's U1 projects with six filaments on four tools, or *Add
-  filament* under the Filaments card). The rows then read F1…Fn, and `F6→T3` where the current
-  plate prints F6 on T3. Each plate is one print job and maps the filaments it uses onto the
-  tools: a filament stays on its own tool when the printer has it, the others take the free
-  tools; right-click a row › *Print on this plate with* ▸ T1… pins it (saved with the plate,
-  `mica_filament_tools` in its metadata). A plate that uses more filaments than there are
+  filament* under the Filaments card). The rows then read F1…Fn (the numbers stay; UX A4/C4)
+  and a line over them states the rule ("6 filaments, 4 tools on this printer. Each plate
+  prints the filaments it uses on the tools; “later” marks one loaded at a pause."). Each row has a
+  tool chip of its own after the combo: `T3` where the current plate prints it, `T4 later` for a
+  filament loaded at a pause, `unused`, or `no tool` when the plate cannot print it; the chip
+  is a dropdown (*Any free tool*, T1…) that pins it, as ⋯ › *Print on this plate with* does
+  (saved with the plate, `mica_filament_tools` in its metadata). Each plate is one print job
+  and maps the filaments it uses onto the tools: a filament stays on its own tool when the
+  printer has it, the others take the free tools. Under the rows a **Loading plan · Plate 1**
+  box (`loading_plan.rs`) says what to load before the print ("Start: T1 F1 Orange · T2 F2 Sky
+  blue · …") and each pause ("Pause at 45.0 mm: load F5 Yellow on T1 (F1 Orange is
+  finished)"); the Preview page repeats it, and `App::loading_plan_lines` gives the same lines
+  to other places (the Print dialog). A plate that uses more filaments than there are
   tools shares tools by height (`tool_sharing.rs`): where each filament prints is measured
   (bodies face by face with a model part's own tool on its faces, painted areas by their
   leaves, parts, modifiers and height ranges by their extent, mixed colors as their

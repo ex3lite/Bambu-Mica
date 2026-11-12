@@ -104,9 +104,18 @@ impl App {
                             card.response.rect,
                         );
                     } else {
+                        // Each card folds to one line (UX C5, `card_fold.rs`).
                         let cards = ui.scope(|ui| {
-                            self.printer_card(ui);
-                            self.filament_card(ui);
+                            if self.card_folded(crate::card_fold::PRINTER) {
+                                self.printer_line(ui);
+                            } else {
+                                self.printer_card(ui);
+                            }
+                            if self.card_folded(crate::card_fold::FILAMENTS) {
+                                self.filaments_line(ui);
+                            } else {
+                                self.filament_card(ui);
+                            }
                         });
                         crate::tour::anchor(
                             ui,
@@ -468,8 +477,10 @@ impl App {
             .map(mica_core::rules::Rules::of)
             .unwrap_or_else(|| self.profiles.profile_rules());
         let mut rules_clicked = false;
+        let mut fold = false;
         card(ui, |ui| {
             widgets::card_header(ui, "Printer", |ui| {
+                fold = Self::fold_button(ui);
                 let badge = widgets::badge(
                     ui,
                     crate::settings::rules_badge(rules),
@@ -654,6 +665,9 @@ impl App {
         if open_add {
             self.open_add_printer();
         }
+        if fold {
+            self.set_card_folded(crate::card_fold::PRINTER, true);
+        }
         if edit {
             self.dialogs.printer_editor = !self.dialogs.printer_editor;
         }
@@ -710,10 +724,12 @@ impl App {
         let physical = self.profiles.tool_count();
         let beyond = self.filaments_beyond_tools();
         let labels: Vec<String> = (0..tools).map(|f| self.filament_label(f)).collect();
-        let on_tool: Vec<Option<usize>> = (0..tools)
-            .map(|f| self.tool_of(self.plates.current, f))
-            .collect();
-        let used = self.plate_filaments(self.plates.current, true);
+        // The tool each filament prints on for this plate: a chip of its own (UX A4/C4).
+        let on_tools: Vec<crate::loading_plan::OnTool> = if beyond {
+            (0..tools).map(|f| self.on_tool(f)).collect()
+        } else {
+            vec![]
+        };
         let pins = self.plates.current().filament_tools.clone();
         let removable: Vec<bool> = (0..tools)
             .map(|f| f >= physical && !self.filament_in_use(f))
@@ -721,8 +737,21 @@ impl App {
         let mut pin: Option<(usize, Option<usize>)> = None;
         let mut remove: Option<usize> = None;
         let mut add = false;
+        let mut switch_act = None;
+        let mut row_act: Option<crate::loading_plan::RowAct> = None;
+        let menu = crate::loading_plan::RowMenu {
+            filaments: tools,
+            beyond,
+            physical,
+            pins: &pins,
+            colours: &colours,
+            labels: &labels,
+            removable: &removable,
+        };
+        let mut fold = false;
         card(ui, |ui| {
             widgets::card_header(ui, if tools > 1 { "Filaments" } else { "Filament" }, |ui| {
+                fold = Self::fold_button(ui);
                 if tools == 1
                     && widgets::icon_button(
                         ui,
@@ -787,6 +816,19 @@ impl App {
             if !summary.is_empty() {
                 ui.add_space(4.);
             }
+            // More filaments than tools: one line states the rule (UX A4).
+            if beyond {
+                ui.label(
+                    egui::RichText::new(format!(
+                        "{tools} filaments, {physical} tool{} on this printer. Each plate prints \
+                         the filaments it uses on the tools; “later” marks one loaded at a pause.",
+                        if physical == 1 { "" } else { "s" }
+                    ))
+                    .font(theme::sans(11.5))
+                    .color(p.muted),
+                );
+                ui.add_space(6.);
+            }
             for (tool, colour) in colours.iter().enumerate().take(tools) {
                 if tool > 0 {
                     ui.add_space(6.);
@@ -836,8 +878,14 @@ impl App {
                 let mut printer_square: Option<egui::Response> = None;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
+                    // Pencil and ⋯ (and the tool chip with more filaments than tools).
                     let combo_w = if tools > 1 {
-                        ui.available_width() - widgets::ICON_BUTTON - 6.
+                        let chip = if beyond {
+                            crate::loading_plan::CHIP_W + 4.
+                        } else {
+                            0.
+                        };
+                        ui.available_width() - 2. * widgets::ICON_BUTTON - 10. - chip
                     } else {
                         ui.available_width()
                     };
@@ -851,15 +899,10 @@ impl App {
                                     id,
                                     |ui| {
                                         if tools > 1 {
-                                            // `F6→T2`: the tool it prints on for this plate.
-                                            let text = match on_tool[tool] {
-                                                Some(t) if beyond && used.contains(&tool) => {
-                                                    format!("{}→T{}", labels[tool], t + 1)
-                                                }
-                                                _ => labels[tool].clone(),
-                                            };
+                                            // The filament's number; the tool is the chip
+                                            // after the combo.
                                             ui.label(
-                                                egui::RichText::new(text)
+                                                egui::RichText::new(labels[tool].clone())
                                                     .font(theme::mono(12.))
                                                     .color(p.muted),
                                             );
@@ -895,67 +938,32 @@ impl App {
                         Some(full) => response.on_hover_text(full),
                         None => response,
                     };
-                    // Right-click: what prints with this filament moves to another one; with
-                    // more filaments than tools, the tool it prints on for this plate.
+                    // Right-click or ⋯: what prints with this filament moves to another one;
+                    // with more filaments than tools, the tool it prints on for this plate
+                    // (also the tool chip). UX C8.
                     if tools > 1 {
                         response.context_menu(|ui| {
-                            use crate::tool_remap::ToolRemap;
-                            if beyond {
-                                ui.menu_button("Print on this plate with", |ui| {
-                                    let auto = !pins.contains_key(&tool);
-                                    if ui.selectable_label(auto, "Any free tool").clicked() {
-                                        pin = Some((tool, None));
-                                        ui.close();
-                                    }
-                                    for t in 0..physical {
-                                        let chosen = pins.get(&tool) == Some(&t);
-                                        if ui
-                                            .selectable_label(chosen, format!("T{}", t + 1))
-                                            .clicked()
-                                        {
-                                            pin = Some((tool, Some(t)));
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                            }
-                            for (title, make) in [
-                                (
-                                    "Swap with",
-                                    ToolRemap::Swap as fn(usize, usize) -> ToolRemap,
-                                ),
-                                ("Move everything to", ToolRemap::Move),
-                            ] {
-                                ui.menu_button(title, |ui| {
-                                    for (t, c) in colours.iter().enumerate().take(tools) {
-                                        if t == tool {
-                                            continue;
-                                        }
-                                        let clicked = ui
-                                            .horizontal(|ui| {
-                                                swatch(ui, *c, 12.);
-                                                ui.button(labels[t].clone())
-                                            })
-                                            .inner
-                                            .clicked();
-                                        if clicked {
-                                            remap = Some(make(tool, t));
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                            }
-                            if removable[tool] && ui.button("Remove filament").clicked() {
-                                remove = Some(tool);
-                                ui.close();
+                            if let Some(a) = crate::loading_plan::row_menu(ui, tool, &menu) {
+                                row_act = Some(a);
                             }
                         });
+                    }
+                    if beyond
+                        && let Some(a) =
+                            crate::loading_plan::tool_chip(ui, tool, on_tools[tool], &menu)
+                    {
+                        row_act = Some(a);
                     }
                     if tools > 1
                         && widgets::icon_button(ui, Glyph::Pencil, "Filament settings", true)
                             .clicked()
                     {
                         edit = Some(tool);
+                    }
+                    if tools > 1
+                        && let Some(a) = crate::loading_plan::more_button(ui, tool, &menu)
+                    {
+                        row_act = Some(a);
                     }
                     if let Some(square) = &square {
                         let title = if tools > 1 {
@@ -1141,6 +1149,16 @@ impl App {
                 {
                     popover_action = Some((tool, a));
                 }
+                // Edits a switch of this filament set aside (UX C3).
+                if let Some(pending) = self
+                    .editor
+                    .preset_switch
+                    .as_ref()
+                    .filter(|s| s.kind == PresetKind::Filament && s.tool == tool)
+                    && let Some(a) = crate::preset_switch::card(ui, pending)
+                {
+                    switch_act = Some(a);
+                }
             }
             // More colors than the printer has tools: each plate prints the ones it uses.
             if physical > 1 {
@@ -1155,6 +1173,8 @@ impl App {
                     add = true;
                 }
             }
+            // Which filament goes on which tool, and where the print pauses (UX C4).
+            self.loading_plan_box(ui);
             // ColorMix can be switched off in Settings › Features.
             if self.prefs.features.color_mix {
                 self.mixed_colors_section(ui, &mut mix_draft, &mut mix_acts);
@@ -1162,6 +1182,12 @@ impl App {
         });
         self.mixes.draft = mix_draft;
         self.apply_mix_acts(mix_acts);
+        match row_act {
+            Some(crate::loading_plan::RowAct::Pin(f, t)) => pin = Some((f, t)),
+            Some(crate::loading_plan::RowAct::Remap(r)) => remap = Some(r),
+            Some(crate::loading_plan::RowAct::Remove(f)) => remove = Some(f),
+            None => {}
+        }
         if let Some(r) = remap
             && let Err(e) = self.remap_tool(r, None)
         {
@@ -1177,6 +1203,12 @@ impl App {
         }
         if add {
             self.add_filament();
+        }
+        if let Some(act) = switch_act {
+            self.preset_switch_act(act);
+        }
+        if fold {
+            self.set_card_folded(crate::card_fold::FILAMENTS, true);
         }
         if let Some((tool, action)) = popover_action {
             let id = ui
@@ -1246,8 +1278,9 @@ impl App {
         let mut save = false;
         let mut save_as = false;
         let mut discard = false;
+        let mut switch_act = None;
         let show_all = self.prefs.advanced;
-        // A new selection puts the scope bar on its deepest level.
+        // The scope follows the selection only to leave object scope on deselect (UX C1).
         self.follow_selection_scope();
         let tower = self.editor.tower_mode && self.tower().is_some();
         // With a selection the scope bar (Profile | object | part) replaces the scope line;
@@ -1294,19 +1327,24 @@ impl App {
                             ui.close();
                         }
                     });
+                    // On a system preset the save icon saves as a profile of your own (UX C3).
                     if widgets::icon_button(
                         ui,
                         Glyph::Save,
                         if is_user {
                             "Save changes into this profile"
                         } else {
-                            "System presets are read-only; use ⋯ › Save as"
+                            "Save as a profile of your own (system presets are read-only)"
                         },
-                        modified && is_user,
+                        modified,
                     )
                     .clicked()
                     {
-                        save = true;
+                        if is_user {
+                            save = true;
+                        } else {
+                            save_as = true;
+                        }
                     }
                 });
                 let label = preset_names::label_in(
@@ -1356,6 +1394,15 @@ impl App {
                             Some(MenuPick::ChooseVisible | MenuPick::AllFilaments) | None => {}
                         }
                     });
+                // Edits a switch set aside: carry over, save as or discard (UX C3).
+                if let Some(pending) = self
+                    .editor
+                    .preset_switch
+                    .as_ref()
+                    .filter(|s| s.kind == PresetKind::Print)
+                {
+                    switch_act = crate::preset_switch::card(ui, pending);
+                }
                 ui.add_space(10.);
                 scope_top = Some(ui.cursor().top());
                 if bar {
@@ -1405,12 +1452,16 @@ impl App {
             self.notify_error("The profile was not saved", e);
         }
         if save_as {
+            self.editor.save_switched = false;
             self.dialogs.save_as = Some(SaveAs {
                 kind: PresetKind::Print,
                 tool: 0,
                 name: format!("{current} - Copy"),
                 error: None,
             });
+        }
+        if let Some(act) = switch_act {
+            self.preset_switch_act(act);
         }
         if discard {
             self.record("Discard changes");
@@ -1420,10 +1471,7 @@ impl App {
         if let Some(pr) = choice
             && pr != current
         {
-            self.profiles.process = pr;
-            self.overlays.process_switched();
-            self.profiles.refresh();
-            self.settings_changed();
+            self.switch_process(pr);
         }
         if let Some(on) = other_printers {
             self.show_presets_for_other_printers(on);
@@ -1746,20 +1794,38 @@ impl App {
                 }
             })
             .collect();
-        // Cooling & temperatures (per tool) after Support.
+        // Cooling & temperatures (per tool) after Support: the tools the current plate prints
+        // with first; the others after them, folded (UX C10).
         let mut cooling = Vec::new();
-        for tool in 0..tools {
+        let used = self.plate_filaments(self.plates.current, true);
+        let unused = |t: usize| tools > 1 && !used.is_empty() && !used.contains(&t);
+        let mut order: Vec<usize> = (0..tools).collect();
+        order.sort_by_key(|&t| unused(t));
+        for tool in order {
             let suffix = if tools > 1 {
                 format!(
-                    " · tool {} · {}",
+                    " · tool {} · {}{}",
                     tool + 1,
-                    preset_names::display_name(&self.profiles.filaments[tool])
+                    preset_names::display_name(&self.profiles.filaments[tool]),
+                    if unused(tool) {
+                        " · not on this plate"
+                    } else {
+                        ""
+                    }
                 )
             } else {
                 String::new()
             };
             let tool_id = if tools > 1 {
-                format!(" · tool {}", tool + 1)
+                format!(
+                    " · tool {}{}",
+                    tool + 1,
+                    if unused(tool) {
+                        super::topics::UNUSED_TOOL
+                    } else {
+                        ""
+                    }
+                )
             } else {
                 String::new()
             };

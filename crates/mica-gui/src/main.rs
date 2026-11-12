@@ -15,6 +15,7 @@ mod brick_layers;
 mod brim_ears;
 mod builtin;
 mod calibration;
+mod card_fold;
 mod checks;
 #[cfg(test)]
 mod cli_parity_tests;
@@ -41,6 +42,7 @@ mod library_drop;
 #[cfg(test)]
 mod library_drop_tests;
 mod library_preview;
+mod loading_plan;
 mod mcp_live;
 #[cfg(test)]
 mod my_filaments_tests;
@@ -75,6 +77,7 @@ mod plates_ui_tests;
 #[cfg(test)]
 mod prepare_ux_tests;
 mod preset_names;
+mod preset_switch;
 mod preview;
 #[cfg(test)]
 mod preview_one_plate_tests;

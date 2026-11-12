@@ -341,6 +341,8 @@ impl App {
         let tool_colors = self.tool_colors_f32();
         self.color_section(ui, &preview, &summary, &tool_colors);
         self.totals_section(ui, &preview, &summary, &tool_colors);
+        // More filaments than tools: what to load, and where the print pauses (UX C4).
+        self.loading_plan_section(ui);
         self.layer_section(ui, &preview, &summary, &tool_colors);
     }
 

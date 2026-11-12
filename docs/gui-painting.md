@@ -19,6 +19,15 @@ shows up and can be edited.
   (or hold Shift), *Clear all*, and for supports *Show overhangs steeper than N°* with *Paint on
   overhangs only* and *Paint overhangs as enforcers*. The card's last line and the hint line
   read "Left-drag to paint · Shift-drag to erase · Alt-scroll to change brush size".
+- **Supports Off** (UX C2): painted enforcers and enforcer parts print only while Supports is on
+  (the engine, like PrusaSlicer, ignores them otherwise). The support card says which applies:
+  "Supports: Enforcers only", "Supports: automatic, plus the painted faces", or "⚠ Supports are
+  Off: painted supports will not print" with *Set Enforcers only* (Supports on, automatic
+  supports off; one undo step). The first enforcer stroke, *Paint overhangs* or an added
+  support enforcer part with Supports Off sets that itself, in the same undo step as the paint,
+  with a toast, as PrusaSlicer offers to. A project that already holds enforcers with Supports
+  Off gets a guard-rail notice with the same fix (`checks::enforcer_guards`); an object or
+  plate that turns supports off in its own settings is left alone and named.
 - **On the model**: a ring of the brush radius in the plane of the facet under the pointer (a
   sphere adds a faint second ring), in the tool's colour, red while erasing. Painted facets are an
   overlay. The model's base colour is always its filament or colour-painting colour (solid, in

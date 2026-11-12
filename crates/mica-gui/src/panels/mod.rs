@@ -32,6 +32,7 @@ pub mod print;
 pub mod printers;
 pub mod profiles;
 pub mod scope;
+pub mod search_more;
 pub mod settings_icons;
 pub mod shapes;
 pub mod shortcuts;
