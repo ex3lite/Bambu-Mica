@@ -52,6 +52,7 @@ const LAYOUTS: [&[Slot]; 5] = [
         T(Icon::Rotate),
         T(Icon::Scale),
         T(Icon::LayOnFace),
+        T(Icon::Snap),
         Sep,
         T(Icon::Cut),
         Group(Icon::Mesh, MESH),
@@ -64,7 +65,7 @@ const LAYOUTS: [&[Slot]; 5] = [
         T(Icon::Measure),
         T(Icon::Section),
     ],
-    // The per-object tools and the view tools fold into "more".
+    // Snap to face, the per-object tools and the view tools fold into "more".
     &[
         T(Icon::Add),
         T(Icon::Arrange),
@@ -82,6 +83,7 @@ const LAYOUTS: [&[Slot]; 5] = [
         Group(
             Icon::More,
             &[
+                &[Icon::Snap],
                 &[Icon::LayerHeights, Icon::BrimEars],
                 &[Icon::Measure, Icon::Section],
             ],
@@ -103,7 +105,7 @@ const LAYOUTS: [&[Slot]; 5] = [
         Group(
             Icon::More,
             &[
-                &[Icon::LayOnFace, Icon::Text],
+                &[Icon::LayOnFace, Icon::Snap, Icon::Text],
                 &[Icon::LayerHeights, Icon::BrimEars],
                 &[Icon::Measure, Icon::Section],
             ],
@@ -125,7 +127,7 @@ const LAYOUTS: [&[Slot]; 5] = [
         &[
             &[Icon::Add, Icon::Arrange],
             &[Icon::Move, Icon::Rotate, Icon::Scale],
-            &[Icon::LayOnFace, Icon::Cut, Icon::Text],
+            &[Icon::LayOnFace, Icon::Snap, Icon::Cut, Icon::Text],
             &[Icon::Boolean, Icon::Simplify, Icon::Repair],
             &[
                 Icon::PaintSupport,
@@ -141,7 +143,7 @@ const LAYOUTS: [&[Slot]; 5] = [
 ];
 const MORE_ALL: &[&[Icon]] = &[
     &[Icon::Arrange],
-    &[Icon::LayOnFace, Icon::Cut, Icon::Text],
+    &[Icon::LayOnFace, Icon::Snap, Icon::Cut, Icon::Text],
     &[Icon::Boolean, Icon::Simplify, Icon::Repair],
     &[
         Icon::PaintSupport,
@@ -237,6 +239,7 @@ impl Viewport {
             editing
                 && scene.selected.is_some()
                 && !self.lay_on_face
+                && !self.snap
                 && self.paint.is_none()
                 && self.object_tool.is_none()
                 && self.mode == mode
@@ -246,6 +249,7 @@ impl Viewport {
             Icon::Rotate => gizmo(gizmo::Mode::Rotate),
             Icon::Scale => gizmo(gizmo::Mode::Scale),
             Icon::LayOnFace => editing && self.lay_on_face,
+            Icon::Snap => editing && self.snap,
             Icon::Cut => scene.cut.is_some(),
             Icon::Boolean | Icon::Simplify => scene.mesh_tool == Some(icon),
             Icon::Text => self.emboss,
@@ -275,6 +279,10 @@ impl Viewport {
             Icon::Scale => Some(gizmo::Mode::Scale),
             _ => None,
         };
+        // Every other tool leaves Snap to face.
+        if icon != Icon::Snap {
+            self.snap = false;
+        }
         if let Some(mode) = mode {
             self.mode = mode;
             self.lay_on_face = false;
@@ -307,6 +315,19 @@ impl Viewport {
             Icon::LayOnFace => {
                 self.lay_on_face = !self.lay_on_face;
                 self.measure_on = false;
+                if self.paint.take().is_some() {
+                    actions.push(Action::PaintTool(None));
+                }
+                if self.object_tool.take().is_some() {
+                    actions.push(Action::ObjectTool(None));
+                }
+            }
+            Icon::Snap => {
+                if self.snap {
+                    self.snap = false;
+                } else {
+                    self.start_snap();
+                }
                 if self.paint.take().is_some() {
                     actions.push(Action::PaintTool(None));
                 }
@@ -658,6 +679,8 @@ pub(super) fn availability(icon: Icon, s: &Plate) -> Result<(), &'static str> {
     };
     match icon {
         Icon::Arrange | Icon::Measure if !s.any_object => Err(ADD_FIRST),
+        // Snap to face picks its pieces with clicks: no selection needed.
+        Icon::Snap if s.plate_objects == 0 => Err(ADD_FIRST),
         // Color painting needs more than one tool.
         Icon::PaintColour if s.tools < 2 => Err("needs two or more filaments loaded"),
         Icon::PaintTexture if !s.textures => Err("Textures are off in Settings › Features"),
@@ -788,7 +811,7 @@ mod tests {
     #[test]
     fn every_layout_has_every_tool_once() {
         let all = tools(LAYOUTS[0]);
-        assert_eq!(all.len(), 20);
+        assert_eq!(all.len(), 21);
         let mut dedup = all.clone();
         dedup.dedup();
         assert_eq!(dedup, all, "a tool appears twice");
@@ -886,9 +909,9 @@ mod tests {
     fn levels_per_size() {
         let at = |size, window| level_at(window, &Metrics::of(size));
         use icons::ToolbarSize::{Compact, Large, Normal};
-        // Compact: as before the sizes existed.
+        // Compact: as before the sizes existed (Snap to face took the room at 1440).
         assert_eq!(at(Compact, 1280.), 2);
-        assert_eq!(at(Compact, 1440.), 0);
+        assert_eq!(at(Compact, 1440.), 1);
         assert_eq!(at(Compact, 1920.), 0);
         // Normal: the gizmos and "more" at 1280, everything but the per-object and view tools
         // at 1440, everything at 1710 (a 15-inch laptop at full width).

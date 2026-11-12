@@ -134,6 +134,7 @@ free for it.
 | R | Rotate | Rotate | Rotate | Rotate, **toggles** |
 | S | Scale | Scale | Scale | Scale, **toggles** |
 | F | Lay on face | Place on face | Lay on face | Lay on face |
+| J | — | — | — | **Snap to face** (Mica's own; J again leaves it) |
 | C | Cut (Preview: G-code window) | Cut | Cut | Cut (Preview: pending: G-code window) |
 | L | FDM support painting (Preview: one-layer mode) | SLA support points / FDM supports | — | **Support painting** (Preview: one-layer mode) |
 | P | Seam painting | Seam painting | Perspective camera | **Seam painting** (perspective moved to K) |

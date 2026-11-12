@@ -902,9 +902,13 @@ impl App {
             Command::SplitToObjects => self.split(false),
             Command::SplitToParts => self.split(true),
             Command::Assemble => self.assemble(),
+            // The mode's instructions are its hint line and card; a status message would
+            // cover them (it takes the hint line for a few seconds).
             Command::SnapToFace => {
+                if self.viewport.paint.take().is_some() {
+                    self.handle(crate::viewport::Action::PaintTool(None), &[], ctx);
+                }
                 self.viewport.start_snap();
-                self.status = "Snap to face: click a flat face of the piece to move".into();
             }
             Command::ExportStl => self.export_stl(ctx),
             Command::BakeTexture => {

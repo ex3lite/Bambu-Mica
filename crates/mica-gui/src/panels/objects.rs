@@ -154,6 +154,11 @@ impl App {
     /// The floating tool card for the selected object, at the top right of the 3D view.
     pub(crate) fn object_window(&mut self, ctx: &egui::Context) {
         use crate::viewport::gizmo::Mode;
+        // Snap to face needs no selection; its card replaces the Move card.
+        if self.viewport.snap && !self.preview {
+            self.snap_card(ctx);
+            return;
+        }
         let Some(i) = self.selected else {
             // No card: an editor left open in it is dropped rather than reopened later.
             widgets::cancel_field_edit(ctx);

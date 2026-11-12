@@ -18,6 +18,8 @@ pub enum Icon {
     Rotate,
     Scale,
     LayOnFace,
+    /// Snap to face: two blocks meeting at a face.
+    Snap,
     Cut,
     /// A ruler (measure tool) and a box cut by a plane (section view).
     Measure,
@@ -66,6 +68,10 @@ impl Icon {
             Self::Rotate => ("Rotate", ""),
             Self::Scale => ("Scale", ""),
             Self::LayOnFace => ("Lay on face", "click the face that should rest on the bed"),
+            Self::Snap => (
+                "Snap to face",
+                "click a flat face of a piece, then the face it goes against",
+            ),
             Self::Cut => ("Cut", "split the object with a plane"),
             Self::Boolean => (
                 "Mesh boolean",
@@ -120,6 +126,7 @@ impl Icon {
             Self::Rotate => Act::Tool(Tool::Rotate),
             Self::Scale => Act::Tool(Tool::Scale),
             Self::LayOnFace => Act::Tool(Tool::LayOnFace),
+            Self::Snap => Act::Tool(Tool::SnapToFace),
             Self::Cut => Act::Tool(Tool::Cut),
             Self::Boolean => Act::Tool(Tool::MeshBoolean),
             Self::Text => Act::Tool(Tool::Emboss),
@@ -586,6 +593,26 @@ fn glyph_shapes(p: &Shapes, r: Rect, icon: Icon, c: Color32, stroke: f32, thin: 
             );
             p.add(Shape::line(vec![at(14., 4.), at(20., 4.), at(20., 10.)], s));
             p.line_segment([at(20., 4.), at(12., 12.)], s);
+        }
+        Icon::Snap => {
+            // A block below and one coming down onto it, with an arrow between.
+            p.rect_stroke(
+                Rect::from_min_max(at(4., 14.), at(20., 20.)),
+                0.5,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            p.rect_stroke(
+                Rect::from_min_max(at(8., 3.), at(16., 8.)),
+                0.5,
+                s,
+                egui::StrokeKind::Inside,
+            );
+            p.line_segment([at(12., 8.), at(12., 12.5)], thin);
+            p.add(Shape::line(
+                vec![at(10., 10.5), at(12., 12.5), at(14., 10.5)],
+                thin,
+            ));
         }
         Icon::LayOnFace => {
             p.line_segment([at(3., 20.), at(21., 20.)], s);

@@ -81,9 +81,16 @@ and projection keep the ordinary matrix.
 ## Snap to face
 
 For pieces without an assembly placement (a set of STLs), or a piece the file placed wrong.
-Right-click › **Snap to face…**, then click a flat face of the piece to move (it lights up teal),
-then the flat face it goes against. The piece turns so the faces meet, opposite each other,
-the first face's centre on the second's. Esc drops the first face, again leaves. One undo step.
+The **Snap to face** toolbar button (next to Lay on face), **J**, right-click › **Snap to
+face…** or Edit › Snap to face starts it; no selection is needed. Every flat face that can be
+picked is tinted (those of at least 5 mm²: on a sculpted surface each triangle is its own tiny
+"face", and snapping one of those turns the piece at random, so they are not offered; the hint
+line says "Not a flat face" over them). Click a tinted face of the piece to move (it lights up
+teal), then the flat face it goes against. The piece turns so the faces meet, opposite each
+other, the first face's centre on the second's. A card in place of the Move card shows the two
+steps, *Pick again* for the first face and *Snap here* for the suggested match; the mode's
+instructions stay in the hint line (no status message covers them). Esc drops the first face,
+again leaves; J or another tool leaves too. One undo step.
 
 - **A face** is the flat region around the clicked triangle: neighbours within 1° of its
   normal and 0.02 mm of its plane (`snap::flat_region`, over an edge adjacency cached per

@@ -72,6 +72,8 @@ mod plate_thumbs;
 mod plates;
 #[cfg(test)]
 mod plates_ui_tests;
+#[cfg(test)]
+mod prepare_ux_tests;
 mod preset_names;
 mod preview;
 #[cfg(test)]

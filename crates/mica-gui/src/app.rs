@@ -1174,7 +1174,11 @@ impl App {
         let current = self.snapshot();
         if let Some(s) = self.undo.undo(current) {
             self.restore(s);
-            self.status = "Undone".into();
+            let label = self.undo.redo_label().unwrap_or("change");
+            let redo = crate::keymap::shortcut_text(crate::keymap::Act::Redo);
+            self.announce(format!("Undid: {label} · {redo} redoes"));
+        } else {
+            self.announce("Nothing to undo".into());
         }
     }
 
@@ -1182,8 +1186,18 @@ impl App {
         let current = self.snapshot();
         if let Some(s) = self.undo.redo(current) {
             self.restore(s);
-            self.status = "Redone".into();
+            let label = self.undo.undo_label().unwrap_or("change");
+            self.announce(format!("Redid: {label}"));
+        } else {
+            self.announce("Nothing to redo".into());
         }
+    }
+
+    /// Sets a status message and shows it afresh even when the same text is already up
+    /// (a second undo of a step with the same name).
+    fn announce(&mut self, text: String) {
+        self.status = text;
+        self.last_status.clear();
     }
 
     // ----- change tracking ------------------------------------------------------------------
@@ -3807,8 +3821,6 @@ impl App {
                 "Ready to slice"
                     | "Open an STL or 3MF to begin"
                     | "Slice complete"
-                    | "Undone"
-                    | "Redone"
             )
             || [
                 "Preparing",
@@ -4688,7 +4700,7 @@ impl App {
         }
         if !self.preview {
             self.breadcrumb(&ctx);
-            if self.selected.is_some() {
+            if self.selected.is_some() || self.viewport.snap {
                 self.object_window(&ctx);
             } else if let Some(kind) = self.viewport.paint {
                 // A painting tool left open with nothing selected says what it needs.

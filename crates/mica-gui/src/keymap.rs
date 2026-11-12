@@ -35,6 +35,9 @@ pub enum Tool {
     Rotate,
     Scale,
     LayOnFace,
+    /// Snap to face: put one piece's flat face against another's (`crate::snap`; no key
+    /// upstream, J here).
+    SnapToFace,
     Cut,
     /// Mesh boolean card (Orca's GLGizmoMeshBoolean, key B).
     MeshBoolean,
@@ -356,6 +359,7 @@ pub const BINDINGS: &[Binding] = &[
     b(Key::R, M::NONE, S::Prepare, A::Tool(Tool::Rotate), G::Tools, "Rotate tool (press again to close it)"),
     b(Key::S, M::NONE, S::Prepare, A::Tool(Tool::Scale), G::Tools, "Scale tool (press again to close it)"),
     b(Key::F, M::NONE, S::Prepare, A::Tool(Tool::LayOnFace), G::Tools, "Lay on face: click a face to put it on the bed"),
+    b(Key::J, M::NONE, S::Prepare, A::Tool(Tool::SnapToFace), G::Tools, "Snap to face: click a flat face of the piece to move, then the face it goes against"),
     b(Key::C, M::NONE, S::Prepare, A::Tool(Tool::Cut), G::Tools, "Cut tool"),
     b(Key::B, M::NONE, S::Prepare, A::Tool(Tool::MeshBoolean), G::Tools, "Mesh boolean: join, subtract or intersect with another shape"),
     b(Key::T, M::NONE, S::Prepare, A::Tool(Tool::Emboss), G::Tools, "Text and SVG: add text to the selection (or a text object), or edit the selected text"),

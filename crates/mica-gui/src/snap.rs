@@ -123,8 +123,38 @@ impl LocalRegion {
     }
 }
 
-/// Flat regions smaller than this (mm²) are not offered as matches.
+/// Flat regions smaller than this (mm²) are not offered as matches, and a click on one picks
+/// nothing: on a sculpted surface every triangle is its own "flat region", and snapping one
+/// of those turns the piece at random. The tool tints the regions that are large enough.
 const MIN_MATCH_AREA: f32 = 5.;
+
+/// Whether `f` is large enough to snap with (see [`MIN_MATCH_AREA`]).
+pub fn pickable(f: &Face) -> bool {
+    area(&f.triangles) >= MIN_MATCH_AREA
+}
+
+/// The area of a picked face, mm².
+pub fn face_area(f: &Face) -> f32 {
+    area(&f.triangles)
+}
+
+/// Every flat region large enough to snap with ([`pickable`]) of the objects' bodies and
+/// model parts, placed in the world. The tool tints these while it is on.
+pub fn flat_faces(objects: &[Object], cache: &mut Cache) -> Vec<Face> {
+    let mut faces: Vec<Face> = vec![];
+    for o in objects {
+        let mut pieces = vec![(&o.mesh, o.transform(), None)];
+        for v in o.volumes.iter().filter(|v| v.kind == PartKind::Model) {
+            pieces.push((&v.mesh, o.volume_transform(v), Some(v.id)));
+        }
+        for (mesh, m, volume) in pieces {
+            for r in cache.regions(mesh).iter() {
+                faces.push(r.placed(m, o.id, volume));
+            }
+        }
+    }
+    faces
+}
 
 /// Adjacency and flat regions per mesh (by its `Arc`), kept while the mesh lives in the scene.
 #[derive(Default)]
@@ -422,18 +452,7 @@ const MIN_FACE_FOR_MATCH: f32 = 10.;
 /// piece already sits on) of a similar area whose outline matches `a`'s best. The two sides
 /// of a cut share their outline, so this finds the socket a split piece came out of.
 pub fn find_mate(objects: &[Object], cache: &mut Cache, a: &Face) -> Option<Face> {
-    let mut faces: Vec<Face> = vec![];
-    for o in objects {
-        let mut pieces = vec![(&o.mesh, o.transform(), None)];
-        for v in o.volumes.iter().filter(|v| v.kind == PartKind::Model) {
-            pieces.push((&v.mesh, o.volume_transform(v), Some(v.id)));
-        }
-        for (mesh, m, volume) in pieces {
-            for r in cache.regions(mesh).iter() {
-                faces.push(r.placed(m, o.id, volume));
-            }
-        }
-    }
+    let faces = flat_faces(objects, cache);
     let area_a = area(&a.triangles);
     // A small facet's outline matches too many others to mean anything.
     if area_a < MIN_FACE_FOR_MATCH {
@@ -489,7 +508,145 @@ pub struct Last {
     pub point: Vec3,
 }
 
+/// The name of the piece a face is on: its part's, else its object's.
+fn piece_name(objects: &[Object], f: &Face) -> Option<String> {
+    let o = objects.iter().find(|o| o.id == f.object)?;
+    Some(match f.volume.and_then(|v| o.volume(v)) {
+        Some(v) => v.name.clone(),
+        None => crate::panels::tree::short_name(&o.name),
+    })
+}
+
+/// What the Snap to face card shows: step ① (the face to move) and step ② (where it goes),
+/// as plain lines, so it can be tested without widgets.
+pub(crate) fn card_lines(
+    objects: &[Object],
+    first: Option<&Face>,
+    mate: Option<&Face>,
+) -> (String, String) {
+    let one = match first {
+        Some(f) => format!(
+            "{} · {:.0} mm²",
+            piece_name(objects, f).unwrap_or_else(|| "Face".into()),
+            face_area(f)
+        ),
+        None => "Click a tinted flat face of the piece to move".into(),
+    };
+    let two = match (first, mate) {
+        (None, _) => "Then the face it goes against".into(),
+        (Some(_), Some(m)) => format!(
+            "Click one, or snap onto the lit match on {}",
+            piece_name(objects, m).unwrap_or_else(|| "another piece".into())
+        ),
+        (Some(_), None) => "Click the face it goes against (no match found)".into(),
+    };
+    (one, two)
+}
+
 impl App {
+    /// The tool card while Snap to face is on (in place of the Move card): the two steps,
+    /// Redo for the first face, Snap here for the suggested match, and a close button.
+    pub(crate) fn snap_card(&mut self, ctx: &eframe::egui::Context) {
+        use crate::panels::widgets;
+        use crate::theme;
+        use eframe::egui;
+        let first = self.viewport.snap_first.clone();
+        let mate = self.viewport.snap_match.clone();
+        let (one, two) = card_lines(
+            &self.plates.current().objects,
+            first.as_ref(),
+            mate.as_ref(),
+        );
+        let (mut close, mut redo, mut go) = (false, false, false);
+        let width = 300.;
+        egui::Area::new(egui::Id::unique("snap-card"))
+            .order(egui::Order::Middle)
+            .fixed_pos(self.viewport_rect.right_top() + egui::vec2(-14. - width, 14.))
+            .show(ctx, |ui| {
+                let p = theme::of(ui);
+                theme::overlay_frame(ui)
+                    .inner_margin(egui::Margin::symmetric(12, 10))
+                    .show(ui, |ui| {
+                        ui.set_width(width - 24.);
+                        ui.spacing_mut().item_spacing = egui::vec2(6., 6.);
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(widgets::spaced_upper("Snap to face"))
+                                    .font(theme::semibold(11.))
+                                    .color(p.muted),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if widgets::icon_button(
+                                        ui,
+                                        widgets::Glyph::Close,
+                                        "Leave Snap to face (Esc)",
+                                        true,
+                                    )
+                                    .clicked()
+                                    {
+                                        close = true;
+                                    }
+                                },
+                            );
+                        });
+                        let step =
+                            |ui: &mut egui::Ui, n: &str, title: &str, text: &str, on: bool| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!("{n} {title}"))
+                                            .font(theme::medium(12.))
+                                            .color(if on { p.text } else { p.muted }),
+                                    );
+                                });
+                                ui.label(
+                                    egui::RichText::new(text)
+                                        .font(theme::sans(12.))
+                                        .color(if on { p.label } else { p.muted }),
+                                );
+                            };
+                        step(ui, "①", "Face to move", &one, first.is_none());
+                        if first.is_some()
+                            && widgets::styled_button(ui, "Pick again", true, false, 24.)
+                                .on_hover_text("Pick another face to move (Esc)")
+                                .clicked()
+                        {
+                            redo = true;
+                        }
+                        step(ui, "②", "Face it goes against", &two, first.is_some());
+                        if mate.is_some()
+                            && widgets::styled_button(ui, "Snap here  ⏎", true, true, 26.)
+                                .on_hover_text("Snap onto the lit match (Enter)")
+                                .clicked()
+                        {
+                            go = true;
+                        }
+                        ui.label(
+                            egui::RichText::new(
+                                "Tinted: flat faces you can pick. Curved areas can't be snapped.",
+                            )
+                            .font(theme::sans(11.))
+                            .color(p.muted),
+                        );
+                    });
+            });
+        if close {
+            self.viewport.snap = false;
+            self.viewport.snap_first = None;
+            self.viewport.snap_match = None;
+        } else if redo {
+            self.viewport.snap_first = None;
+            self.viewport.snap_match = None;
+        } else if go && let (Some(a), Some(b)) = (first, mate) {
+            self.viewport.snap = false;
+            self.viewport.snap_first = None;
+            self.viewport.snap_match = None;
+            self.snap(a, b);
+            self.end_gesture();
+        }
+    }
+
     fn index_of(&self, id: u64) -> Option<usize> {
         self.plates
             .current()
@@ -758,5 +915,38 @@ mod tests {
         let s = snap_transform(&a, &b);
         assert!((s.transform_point3(a.centre) - b.centre).length() < 1e-5);
         assert!((s.transform_vector3(a.normal) + b.normal).length() < 1e-5);
+    }
+
+    /// A sphere's facets are each their own tiny "flat face": none can be picked or is
+    /// tinted. A box's sides can, and are.
+    #[test]
+    fn only_real_flat_faces_are_offered() {
+        let ball = Object::new(mica_core::input::InputObject::plain(
+            "ball",
+            0,
+            0,
+            mica_core::mesh_edit::sphere(10., 24, 48),
+            mica_core::print_job::ToolAssignments([Some(0); 5]),
+            mica_core::config::Config::defaults(),
+        ));
+        let block = Object::new(mica_core::input::InputObject::plain(
+            "block",
+            1,
+            0,
+            mica_core::mesh_edit::cuboid([20., 20., 20.]),
+            mica_core::print_job::ToolAssignments([Some(0); 5]),
+            mica_core::config::Config::defaults(),
+        ));
+        let mut cache = Cache::default();
+        assert!(flat_faces(std::slice::from_ref(&ball), &mut cache).is_empty());
+        let sides = flat_faces(std::slice::from_ref(&block), &mut cache);
+        assert_eq!(sides.len(), 6);
+        assert!(sides.iter().all(pickable));
+        assert!(sides.iter().all(|f| (face_area(f) - 400.).abs() < 0.1));
+        // A ray straight down onto the ball finds a facet, which is not pickable.
+        let objects = [ball];
+        let hit = face_under(&objects, &mut cache, Vec3::new(0.3, 0.2, 100.), -Vec3::Z)
+            .expect("the ball is hit");
+        assert!(!pickable(&hit));
     }
 }

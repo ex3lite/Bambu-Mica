@@ -103,7 +103,7 @@ incremental (snapped increments when Shift is held), so the editor can record th
   plate is one undo step, keeps its objects (plate-local positions), settings, lock, tower
   and slice, and never re-slices: a plate's G-code does not depend on its position.
 - The Prepare toolbar (`viewport/toolbar.rs`) groups its tools as Orca's top bar does:
-  add / arrange | move / rotate / scale / lay on face | cut / mesh tools / text | painting /
+  add / arrange | move / rotate / scale / lay on face / snap to face | cut / mesh tools / text | painting /
   layer heights / brim ears | measure / section. The mesh tools (boolean, simplify, repair)
   and the four painting tools sit in fly-outs; while one of their tools is open the fly-out's
   button shows that tool's icon, highlighted. The toolbar never runs under the object list or

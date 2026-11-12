@@ -410,8 +410,10 @@ pub struct Viewport {
     pub snap: bool,
     pub snap_first: Option<crate::snap::Face>,
     snap_hover: Option<crate::snap::Face>,
+    /// The pointer is over a surface too small or curved to snap with (`snap::pickable`).
+    snap_not_flat: bool,
     /// The face the first one most likely goes against (`snap::find_mate`); Enter snaps there.
-    snap_match: Option<crate::snap::Face>,
+    pub snap_match: Option<crate::snap::Face>,
     snap_cache: crate::snap::Cache,
     /// The Text / SVG tool is open on a text volume: clicks on a model place the text (set by
     /// the editor).
@@ -528,6 +530,7 @@ impl Viewport {
             snap: false,
             snap_first: None,
             snap_hover: None,
+            snap_not_flat: false,
             snap_match: None,
             snap_cache: Default::default(),
             emboss: false,
@@ -921,6 +924,7 @@ impl Viewport {
                     }
                     let leave_paint = !matches!(tool, Tool::Paint(_));
                     // Any other tool closes the measure tool and Snap to face.
+                    let snapping = self.snap;
                     self.measure_on = false;
                     self.snap = false;
                     self.snap_first = None;
@@ -937,6 +941,19 @@ impl Viewport {
                         }
                         Tool::LayOnFace if has_selection => {
                             self.lay_on_face = !self.lay_on_face;
+                        }
+                        // J again leaves it, as its toolbar button does.
+                        Tool::SnapToFace if scene.plate_objects == 0 => {
+                            actions.push(Action::Hint(format!(
+                                "Snap to face: {}",
+                                toolbar::ADD_FIRST
+                            )));
+                            continue;
+                        }
+                        Tool::SnapToFace => {
+                            if !snapping {
+                                self.start_snap();
+                            }
                         }
                         Tool::Paint(kind) => {
                             if kind == PaintKind::Material && scene.tool_colors.len() < 2 {
@@ -1277,6 +1294,7 @@ impl Viewport {
         self.measure.retain(scene.objects);
         // Snap to face: the flat face under the pointer.
         self.snap_hover = None;
+        self.snap_not_flat = false;
         if self.snap
             && editing
             && let Some(p) = pointer
@@ -1284,8 +1302,9 @@ impl Viewport {
         {
             let (origin, dir) = self.camera.ray(uv(rect, p), aspect);
             self.snap_cache.retain(scene.objects);
-            self.snap_hover =
-                crate::snap::face_under(scene.objects, &mut self.snap_cache, origin, dir);
+            let face = crate::snap::face_under(scene.objects, &mut self.snap_cache, origin, dir);
+            self.snap_not_flat = face.as_ref().is_some_and(|f| !crate::snap::pickable(f));
+            self.snap_hover = face.filter(crate::snap::pickable);
         }
         // Enter snaps the first face onto its match.
         if self.snap
@@ -1909,9 +1928,14 @@ impl Viewport {
             } else if editing && scene.cut.is_some() {
                 // The cut tool keeps its object; clicks elsewhere do nothing.
             } else if editing && self.snap {
-                let face = self.snap_hover.clone().or_else(|| {
-                    crate::snap::face_under(scene.objects, &mut self.snap_cache, origin, dir)
-                });
+                // A curved or tiny surface is no face to snap with (it is not tinted).
+                let face = self
+                    .snap_hover
+                    .clone()
+                    .or_else(|| {
+                        crate::snap::face_under(scene.objects, &mut self.snap_cache, origin, dir)
+                    })
+                    .filter(crate::snap::pickable);
                 if let Some(f) = face {
                     match self.snap_first.take() {
                         Some(a) if !(a.object == f.object && a.volume == f.volume) => {
@@ -2309,6 +2333,33 @@ impl Viewport {
             }
         }
         if self.snap && editing {
+            // Every face that can be picked, faintly (those facing the camera, on this plate),
+            // so a sculpted piece shows where it has flat sides at all.
+            let here = &scene.objects[..scene.plate_objects.min(scene.objects.len())];
+            let eye = self.camera.eye();
+            let mut mesh = egui::Mesh::default();
+            let tint = measure::FIRST.gamma_multiply(0.22);
+            let mut drawn = 0;
+            for face in crate::snap::flat_faces(here, &mut self.snap_cache) {
+                if face.normal.dot(face.centre - eye) >= 0. {
+                    continue;
+                }
+                for t in face.triangles.iter() {
+                    let pts: Vec<Pos2> = t.iter().filter_map(|q| gp.project(*q)).collect();
+                    if pts.len() == 3 {
+                        let base = mesh.vertices.len() as u32;
+                        for p in pts {
+                            mesh.colored_vertex(p, tint);
+                        }
+                        mesh.add_triangle(base, base + 1, base + 2);
+                    }
+                    drawn += 1;
+                }
+                if drawn > 4 * crate::snap::DRAW_LIMIT {
+                    break;
+                }
+            }
+            painter.add(egui::Shape::mesh(mesh));
             // The face picked first (teal), the one under the pointer (the accent).
             for (face, colour) in [
                 (self.snap_first.as_ref(), measure::FIRST.gamma_multiply(0.7)),
@@ -2999,12 +3050,14 @@ impl Viewport {
             } else if self.emboss {
                 "Text: changes show as you type · click the model to move the text there · Done keeps it · Esc cancels"
             } else if self.snap {
-                if self.snap_first.is_some() && self.snap_match.is_some() {
-                    "Snap to face: its matching face is lit · Enter snaps it there, or click the face it goes against · Esc picks the first face again"
+                if self.snap_not_flat {
+                    "Not a flat face: curved or tiny surfaces can't be snapped · pick a tinted face · Esc leaves"
+                } else if self.snap_first.is_some() && self.snap_match.is_some() {
+                    "Snap to face ②: its matching face is lit · Enter snaps it there, or click the face it goes against · Esc picks the first face again"
                 } else if self.snap_first.is_some() {
-                    "Snap to face: no matching face found · click the face it goes against · Esc picks the first face again"
+                    "Snap to face ②: no matching face found · click the tinted face it goes against · Esc picks the first face again"
                 } else {
-                    "Snap to face: click a flat face of the piece to move · Esc leaves"
+                    "Snap to face ①: click a tinted flat face of the piece to move · Esc leaves"
                 }
             } else if self.lay_on_face {
                 "Lay on face: click a highlighted flat side to rest it on the bed · Esc cancels"
