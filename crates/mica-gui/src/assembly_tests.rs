@@ -346,7 +346,16 @@ fn snap_to_face_stands_a_piece_on_another_and_turns_it() {
     };
     threemf::write(&path, &p, Flavour::Orca).unwrap();
     let mut app = open(&ctx, &path);
-    let objects = app.plates.current().objects.clone();
+    // On a plate away from the first: the viewport picks faces among the plates' objects
+    // shifted by their plate's offset, which the snap must take back off.
+    let moved_pieces = std::mem::take(&mut app.plates.current_mut().objects);
+    app.plates.add();
+    let third = app.plates.add();
+    app.plates.plates[third].objects = moved_pieces;
+    app.select_plate(third);
+    let offset = app.plates.offset(third);
+    assert!(offset.length() > 100., "{offset}");
+    let objects: Vec<_> = app.scene_objects().0.into_iter().take(2).collect();
     let (base, slab) = (&objects[0], &objects[1]);
     let centre = |o: &crate::scene::Object| {
         let (a, b) = o.bounds();
@@ -395,9 +404,9 @@ fn snap_to_face_stands_a_piece_on_another_and_turns_it() {
     assert!((a.z - 10.).abs() < 1e-3, "on the base's top: {a}");
     let mid = (a + b) * 0.5;
     assert!(
-        (mid.truncate() - top.centre.truncate()).length() < 1e-3,
+        (mid.truncate() - (top.centre - offset).truncate()).length() < 1e-3,
         "centred on the top: {mid} vs {}",
-        top.centre
+        top.centre - offset
     );
     assert!(
         (o.bounds().1.z - 40.).abs() < 1e-3,

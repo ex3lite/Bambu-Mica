@@ -231,7 +231,12 @@ impl App {
     }
 
     /// Puts face `a`'s piece against face `b` (see the module notes). One undo step.
-    pub(crate) fn snap(&mut self, a: Face, b: Face) {
+    pub(crate) fn snap(&mut self, mut a: Face, mut b: Face) {
+        // The viewport shows each plate shifted by its offset (`App::scene_objects`): the
+        // faces come in that frame, the plate's objects are in their own.
+        let offset = self.plates.offset(self.plates.current);
+        a.centre -= offset;
+        b.centre -= offset;
         if a.same_piece(&b) {
             self.status = "Snap to face: pick a face of another piece".into();
             return;
