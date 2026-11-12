@@ -378,6 +378,15 @@ fn changed_count(sections: &[PlanSection<'_>]) -> usize {
     sections.iter().map(|s| s.changed).sum()
 }
 
+/// A topic's title over its list: the rail's word where the page has another name in Orca
+/// ("Colors", Orca's Multimaterial page; UX C7), else the topic's own.
+pub fn display_name(topic: &str) -> &str {
+    match topic {
+        "Multimaterial" => "Colors",
+        other => other,
+    }
+}
+
 /// The short rail label of a topic.
 pub fn short_name(topic: &str) -> &str {
     match topic {
@@ -770,7 +779,7 @@ impl App {
                     }
                     let n = per_topic[picked];
                     (
-                        topic.name.to_string(),
+                        display_name(topic.name).to_string(),
                         match (n, &scope) {
                             (0, _) => String::new(),
                             (n, Some(s)) => format!("{n} for this {}", s.what),

@@ -82,7 +82,11 @@ fuzzy-skin/prime-tower dependents, and the texture rows while Texture is Off and
 texture slot uses them). Hovering a label gives the explanation, unit, range and key. A label
 longer than its room wraps to a second line (the row grows) instead of being cut, plain number
 fields take a 96 px column instead of 132 px, and a dropdown's text ends in "…" on one line
-(UX C6). On a
+(UX C6). Tool settings (support / raft base, support interface, prime tower, wall and infill
+filament) are dropdowns of the filaments with their colour swatches, "Default" first where 0
+is allowed (whichever filament is printing), labelled "… filament"; the Multimaterial page
+reads "Colors" as on its rail button, and its rows say "Prime tower" throughout, the
+acceleration row "Prime tower acceleration" (UX C7). On a
 multi-tool printer *Cooling & temperatures* lists the tools the current plate prints with
 first; the other tools' sections follow, named "· not on this plate" and folded until clicked
 (UX C10; their fold state is the inverse of the remembered one, `topics::UNUSED_TOOL`).

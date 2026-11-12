@@ -853,6 +853,44 @@ pub fn prettify(raw: &str) -> String {
 }
 
 /// Current text of `key` for the edited tool.
+/// A tool setting's choices: "Default" (0: whichever filament is printing), then each
+/// filament (one-based) with its colour and preset, `T2 Generic PLA` (`F2 …` with more
+/// filaments than tools); a mixed color the value names is listed after them.
+pub fn tool_choices(
+    c: &Config,
+    current: usize,
+    default: bool,
+) -> Vec<(String, Option<[u8; 4]>, String)> {
+    let names = c
+        .raw("filament_settings_id")
+        .and_then(|r| mica_core::config::unescape_strings(&r).ok())
+        .unwrap_or_default();
+    let tools = c.vector_len("nozzle_diameter").max(1);
+    let n = c.vector_len("filament_colour").max(names.len()).max(tools);
+    let letter = if n > tools { 'F' } else { 'T' };
+    let mut out = vec![];
+    if default || current == 0 {
+        out.push(("0".to_string(), None, "Default".to_string()));
+    }
+    for f in 0..n {
+        let colour = c
+            .string_at("filament_colour", f)
+            .and_then(mica_core::color::parse_hex_rgba);
+        let name = names
+            .get(f)
+            .map_or("", |s| crate::preset_names::display_name(s));
+        out.push((
+            (f + 1).to_string(),
+            colour,
+            format!("{letter}{} {name}", f + 1).trim_end().to_string(),
+        ));
+    }
+    if current > n {
+        out.push((current.to_string(), None, format!("Mixed color {current}")));
+    }
+    out
+}
+
 fn raw_of(key: &str, ctx: &FieldContext<'_>) -> String {
     match ctx.element(key) {
         Some(tool) => tool_raw(ctx.config, key, tool),
@@ -885,6 +923,33 @@ fn control_widget(
     let id = ui.make_persistent_id(("mica-field", ctx.id, key, ctx.tool));
     if key == SUPPORT_MODE {
         support_mode(ui, id, rect, ctx, edits, accent);
+        return;
+    }
+    // A tool setting: the filaments with their colours, "Default" first (UX C7).
+    if settings::is_tool_selector(key) {
+        let raw = raw_of(key, ctx);
+        let current = raw.trim().parse::<usize>().unwrap_or(0);
+        // "Default" (0) only where the option allows it (infill and wall tools start at 1).
+        let default = settings::text()
+            .get(key)
+            .and_then(|t| t.min)
+            .is_none_or(|m| m <= 0.);
+        let choices = tool_choices(ctx.config, current, default);
+        if let Some(v) = widgets::tool_dropdown(
+            ui,
+            id,
+            rect,
+            &current.to_string(),
+            &choices,
+            enabled,
+            accent,
+        ) && v != current.to_string()
+        {
+            edits.push(Edit::Set {
+                key: key.to_string(),
+                raw: v,
+            });
+        }
         return;
     }
     if key == PRINT_ORDER {
@@ -1479,6 +1544,30 @@ mod tests {
         c.set_raw("support_material_auto", "0").unwrap();
         assert_eq!(hint("support_material", &c), Some("enforcers only"));
         assert!(disabled_reason("support_material_threshold", &c).is_some());
+    }
+
+    /// A tool setting lists "Default" and each filament with its colour (UX C7).
+    #[test]
+    fn tool_settings_offer_default_and_the_filaments() {
+        let mut c = Config::defaults();
+        c.set_raw("nozzle_diameter", "0.4,0.4").unwrap();
+        c.set_raw("filament_colour", "#FF0000;#0000FF").unwrap();
+        c.set_raw(
+            "filament_settings_id",
+            "\"Generic PLA @System\";\"Generic PETG\"",
+        )
+        .unwrap();
+        let choices = tool_choices(&c, 0, true);
+        let labels: Vec<&str> = choices.iter().map(|c| c.2.as_str()).collect();
+        assert_eq!(labels, ["Default", "T1 Generic PLA", "T2 Generic PETG"]);
+        assert_eq!(choices[1].1, Some([255, 0, 0, 255]));
+        assert_eq!(choices[0].1, None);
+        // A mixed color the value names stays listed.
+        assert_eq!(tool_choices(&c, 4, true).last().unwrap().2, "Mixed color 4");
+        // No "Default" where the option starts at 1 (wall and infill tools).
+        assert_eq!(tool_choices(&c, 1, false)[0].2, "T1 Generic PLA");
+        assert_eq!(control_width("support_material_extruder"), CONTROL_W);
+        assert_eq!(control_width("layer_height"), widgets::NUMBER_W);
     }
 
     /// Texture Off greys its rows, unless painted texture slots use them (UX C10).
