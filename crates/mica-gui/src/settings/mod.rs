@@ -296,7 +296,7 @@ pub fn pages(tab: Tab) -> &'static [Page] {
                 // Orca's table names one plate ("Cool Plate (SuperTack)") for the bed
                 // temperatures Mica keeps for the plate in use: no plate name here (the
                 // filament editor names the selected one, `with_bed_label`).
-                if BED_TEMPERATURES.contains(&key) {
+                if BED_TEMPERATURES.contains(key) {
                     label.clear();
                 }
                 let pages = out.entry(tab).or_default();

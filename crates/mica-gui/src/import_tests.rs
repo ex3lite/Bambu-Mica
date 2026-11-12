@@ -898,3 +898,81 @@ fn picker_labels_drop_compatibility_tags() {
     }
     assert!(checked > 0);
 }
+
+/// The filament picker: grouped by material with the tool's material first and open (the
+/// others folded), and a search that lists every match, whatever its material.
+#[test]
+fn filament_picker_searches_and_groups_by_material() {
+    use crate::panels::import::{FilamentFilter, grouped_presets_with, material_groups};
+    let ctx = egui::Context::default();
+    let Some(app) = app(&ctx, &temp("store"), &temp("empty-home"), None) else {
+        return;
+    };
+    let names = app.profiles.materials.clone();
+    let materials: std::collections::BTreeMap<String, String> = names
+        .iter()
+        .filter_map(|m| Some((m.clone(), app.profiles.filament_type(m)?)))
+        .collect();
+    let of = |n: &str| materials.get(n).cloned().unwrap_or_default();
+    assert!(names.iter().any(|n| of(n) == "PLA"), "{materials:?}");
+    assert!(names.iter().any(|n| of(n) == "PETG"), "{materials:?}");
+    let rows = |query: &str, current: &str| -> Vec<String> {
+        let mut rows = Vec::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let id = ui.make_persistent_id(("test-filament-picker", query, current));
+            let filter = FilamentFilter {
+                query,
+                current_material: Some(current),
+                materials: &materials,
+            };
+            grouped_presets_with(
+                ui,
+                id,
+                &app.profiles,
+                PresetKind::Filament,
+                &names,
+                "",
+                None,
+                Some(&filter),
+                |_, n, _| {
+                    rows.push(n.to_string());
+                    false
+                },
+            );
+        });
+        output.textures_delta.clear();
+        rows
+    };
+    // No search: only the tool's material is open.
+    let petg = rows("", "PETG");
+    assert!(!petg.is_empty());
+    assert!(petg.iter().all(|n| of(n) == "PETG"), "{petg:?}");
+    let pla = rows("", "PLA");
+    assert!(pla.iter().all(|n| of(n) == "PLA"), "{pla:?}");
+    // A search finds the matches of every material, folded or not.
+    let found = rows("petg", "PLA");
+    assert!(!found.is_empty());
+    assert!(
+        found
+            .iter()
+            .all(|n| n.to_lowercase().contains("petg") || of(n).eq_ignore_ascii_case("petg")),
+        "{found:?}"
+    );
+    assert!(rows("no such filament xyz", "PLA").is_empty());
+    // Group order: the current material first, then alphabetical, "Other" last.
+    let groups = material_groups(
+        ["a", "b", "c", "d"],
+        |n| {
+            match n {
+                "a" => "PLA",
+                "b" => "Other",
+                "c" => "ASA",
+                _ => "PETG",
+            }
+            .to_string()
+        },
+        Some("PETG"),
+    );
+    let order: Vec<&str> = groups.iter().map(|(m, _)| m.as_str()).collect();
+    assert_eq!(order, ["PETG", "ASA", "PLA", "Other"]);
+}

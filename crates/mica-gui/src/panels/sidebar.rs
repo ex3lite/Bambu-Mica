@@ -1048,19 +1048,20 @@ impl App {
                                 choose_acts.extend(acts.into_iter().map(|a| (tool, a)));
                                 return;
                             }
-                            // My filaments first (of this filament's material), then
-                            // the profiles.
+                            // One search for both lists, then My filaments (of this
+                            // filament's material), then the profiles.
+                            let focus = ui
+                                .data_mut(|d| d.remove_temp::<bool>(id.with("mine-focus")))
+                                .unwrap_or(false);
+                            let query = super::import::picker_search(ui, id, focus);
                             if mine_total > 0 {
-                                let focus_id = id.with("mine-focus");
-                                let focus = ui
-                                    .data_mut(|d| d.remove_temp::<bool>(focus_id))
-                                    .unwrap_or(false);
                                 if let Some(m) = super::my_filaments::menu_section(
                                     ui,
                                     id,
                                     &mine_rows,
                                     shorts[tool].2.as_deref(),
                                     focus,
+                                    Some(&query),
                                 ) {
                                     library_choice = Some((tool, super::colour::Choice::Mine(m)));
                                     ui.close();
@@ -1072,12 +1073,20 @@ impl App {
                                         .color(p.muted),
                                 );
                             }
+                            // A search also finds the filaments the list leaves out.
+                            let searching = !query.trim().is_empty();
                             let shown: Vec<String> = profiles
                                 .materials
                                 .iter()
-                                .filter(|m| !profiles.filament_hidden(prefs, m))
+                                .filter(|m| searching || !profiles.filament_hidden(prefs, m))
                                 .cloned()
                                 .collect();
+                            let materials = super::import::material_map(ui, profiles);
+                            let filter = super::import::FilamentFilter {
+                                query: &query,
+                                current_material: shorts[tool].2.as_deref(),
+                                materials: &materials,
+                            };
                             let hidden = profiles
                                 .materials
                                 .iter()
@@ -1086,7 +1095,7 @@ impl App {
                                         && profiles.filament_hidden(prefs, m)
                                 })
                                 .count();
-                            let pick = super::import::grouped_presets(
+                            let pick = super::import::grouped_presets_with(
                                 ui,
                                 id,
                                 profiles,
@@ -1094,6 +1103,7 @@ impl App {
                                 &shown,
                                 &name,
                                 Some(super::import::Visibility { hidden }),
+                                Some(&filter),
                                 |ui, m, label| {
                                     if let Some(c) = profiles.filament_colour_rgba(m) {
                                         swatch(ui, c, 12.);

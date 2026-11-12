@@ -203,6 +203,112 @@ pub(crate) fn origin_rank(origin: Origin) -> usize {
     }
 }
 
+/// The filament picker's search and material grouping (`grouped_presets_with`).
+pub(crate) struct FilamentFilter<'a> {
+    /// The picker's search text: every word must match the name or the material.
+    pub query: &'a str,
+    /// The material of the tool's filament now: its group comes first and opens.
+    pub current_material: Option<&'a str>,
+    /// Each preset's material (`material_map`).
+    pub materials: &'a BTreeMap<String, String>,
+}
+
+impl FilamentFilter<'_> {
+    fn material(&self, name: &str) -> &str {
+        self.materials
+            .get(name)
+            .map(String::as_str)
+            .unwrap_or("Other")
+    }
+
+    /// Whether a preset matches the search (no search: every one).
+    pub fn matches(&self, name: &str) -> bool {
+        let hay = format!(
+            "{} {} {}",
+            name,
+            preset_names::display_name(name),
+            self.material(name)
+        )
+        .to_lowercase();
+        self.query
+            .split_whitespace()
+            .all(|w| hay.contains(&w.to_lowercase()))
+    }
+}
+
+/// The material groups of `names` in picker order: the current material first, then the
+/// others alphabetically ("Other" last), each with its presets in list order.
+pub(crate) fn material_groups<'n>(
+    names: impl IntoIterator<Item = &'n str>,
+    material: impl Fn(&str) -> String,
+    current: Option<&str>,
+) -> Vec<(String, Vec<&'n str>)> {
+    let mut groups: Vec<(String, Vec<&'n str>)> = vec![];
+    for n in names {
+        let m = material(n);
+        match groups.iter_mut().find(|(g, _)| *g == m) {
+            Some((_, list)) => list.push(n),
+            None => groups.push((m, vec![n])),
+        }
+    }
+    let rank = |m: &str| {
+        if current.is_some_and(|c| super::my_filaments::same_material(m, c)) {
+            0
+        } else if m == "Other" {
+            2
+        } else {
+            1
+        }
+    };
+    groups.sort_by(|a, b| rank(&a.0).cmp(&rank(&b.0)).then_with(|| a.0.cmp(&b.0)));
+    groups
+}
+
+/// Every filament preset's material, read once per printer and list (the picker groups by it
+/// every frame it is open).
+pub(crate) fn material_map(
+    ui: &egui::Ui,
+    profiles: &Profiles,
+) -> std::sync::Arc<BTreeMap<String, String>> {
+    type Cached = (String, usize, std::sync::Arc<BTreeMap<String, String>>);
+    let key_id = egui::Id::unique("mica-filament-materials");
+    let key = format!("{}/{}", profiles.vendor_name(), profiles.printer);
+    let n = profiles.materials.len();
+    if let Some((k, len, map)) = ui.data(|d| d.get_temp::<Cached>(key_id))
+        && k == key
+        && len == n
+    {
+        return map;
+    }
+    let map: BTreeMap<String, String> = profiles
+        .materials
+        .iter()
+        .filter_map(|m| Some((m.clone(), profiles.filament_type(m)?)))
+        .collect();
+    let map = std::sync::Arc::new(map);
+    ui.data_mut(|d| d.insert_temp(key_id, (key, n, map.clone())));
+    map
+}
+
+/// The filament picker's search field, at the top of the popup: focused when the popup opens
+/// (and when `focus` asks); its text lives until the popup closes (`reset_chooser`).
+pub(crate) fn picker_search(ui: &mut egui::Ui, id: egui::Id, focus: bool) -> String {
+    let text_id = id.with("picker-search");
+    let opened_id = id.with("picker-search-opened");
+    let mut text = ui
+        .data(|d| d.get_temp::<String>(text_id))
+        .unwrap_or_default();
+    widgets::search_field(ui, text_id, &mut text, "Search filaments", "");
+    let first = !ui.data(|d| d.get_temp::<bool>(opened_id)).unwrap_or(false);
+    if first || focus {
+        ui.memory_mut(|m| m.request_focus(text_id.with("search")));
+        ui.data_mut(|d| d.insert_temp(opened_id, true));
+    }
+    ui.data_mut(|d| d.insert_temp(text_id, text.clone()));
+    ui.add_space(4.);
+    text
+}
+
 /// A print or filament picker's list: My profiles, Imported (folded when long) and System
 /// groups, then, with "Show all", the presets made for other printers. `row` draws one
 /// preset's row and says whether it was clicked. `visibility`: the filament picker's footer.
@@ -215,8 +321,37 @@ pub(crate) fn grouped_presets(
     names: &[String],
     current: &str,
     visibility: Option<Visibility>,
+    row: impl FnMut(&mut egui::Ui, &str, &Label) -> bool,
+) -> Option<MenuPick> {
+    grouped_presets_with(
+        ui, id, profiles, kind, names, current, visibility, None, row,
+    )
+}
+
+/// [`grouped_presets`] with the filament picker's search and material groups: only matching
+/// presets, the System group split by material (the current one first and open, the others
+/// folded unless searching). The list never runs past the bottom of the window.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn grouped_presets_with(
+    ui: &mut egui::Ui,
+    id: egui::Id,
+    profiles: &Profiles,
+    kind: PresetKind,
+    names: &[String],
+    current: &str,
+    visibility: Option<Visibility>,
+    filter: Option<&FilamentFilter>,
     mut row: impl FnMut(&mut egui::Ui, &str, &Label) -> bool,
 ) -> Option<MenuPick> {
+    let filtered: Vec<String>;
+    let names: &[String] = match filter {
+        Some(f) if !f.query.trim().is_empty() => {
+            filtered = names.iter().filter(|n| f.matches(n)).cloned().collect();
+            &filtered
+        }
+        _ => names,
+    };
+    let searching = filter.is_some_and(|f| !f.query.trim().is_empty());
     let mut groups: [(&str, Vec<(&String, Label)>); 4] = [
         ("My profiles", vec![]),
         ("Imported", vec![]),
@@ -249,12 +384,95 @@ pub(crate) fn grouped_presets(
         .map_or(frame, |(opened, _)| opened);
     ui.data_mut(|d| d.insert_temp(seen_id, (opened, frame)));
     let opening = frame - opened < 3;
+    // Clamped to the room left above the window's bottom (the footer below needs about 96 px,
+    // the filament picker's row of folded materials about 160 more, with margins).
+    let footer = if filter.is_some() { 270. } else { 110. };
+    let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - footer;
+    // The filament picker's folded materials, shown as a row under the list.
+    let mut folded: Vec<(String, usize)> = vec![];
     egui::ScrollArea::vertical()
         .id_salt(id.with("scroll"))
-        .max_height(420.)
+        .max_height(room.clamp(120., 420.))
         .show(ui, |ui| {
+            if searching && names.is_empty() {
+                ui.label(
+                    egui::RichText::new("No filament profile matches")
+                        .font(theme::sans(12.))
+                        .color(theme::of(ui).muted),
+                );
+            }
             for (gi, (title, list)) in groups.iter().enumerate() {
                 if list.is_empty() {
+                    continue;
+                }
+                // The filament picker's System group: one fold per material.
+                if gi == 2
+                    && let Some(f) = filter
+                {
+                    if headed {
+                        group_header(ui, title);
+                    }
+                    let labels: BTreeMap<&str, &Label> =
+                        list.iter().map(|(n, l)| (n.as_str(), l)).collect();
+                    let by_material = material_groups(
+                        list.iter().map(|(n, _)| n.as_str()),
+                        |n| f.material(n).to_string(),
+                        f.current_material,
+                    );
+                    let single = by_material.len() == 1;
+                    for (gi2, (material, items)) in by_material.iter().enumerate() {
+                        let fold_id = id.with(("material-open", material.as_str()));
+                        let holds_current = items.contains(&current);
+                        let first_current = gi2 == 0
+                            && f.current_material
+                                .is_some_and(|c| super::my_filaments::same_material(material, c));
+                        let open = searching
+                            || single
+                            || ui
+                                .data(|d| d.get_temp::<bool>(fold_id))
+                                .unwrap_or(holds_current || first_current);
+                        // A folded material waits in the row under the list (always in
+                        // view); an open one has a header that folds it.
+                        if !open {
+                            folded.push((material.clone(), items.len()));
+                            continue;
+                        }
+                        if !single {
+                            let label = format!("▾ {material} ({})", items.len());
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        egui::RichText::new(label)
+                                            .font(theme::sans(11.5))
+                                            .color(theme::of(ui).label),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_text(format!("Fold the {material} filaments"))
+                                .clicked()
+                                && !searching
+                            {
+                                ui.data_mut(|d| d.insert_temp(fold_id, false));
+                            }
+                        }
+                        for n in items {
+                            let Some(label) = labels.get(n) else { continue };
+                            let r = ui.horizontal(|ui| {
+                                let clicked = row(ui, n, label);
+                                preset_badge(ui, profiles, kind, n);
+                                clicked
+                            });
+                            if opening && *n == current {
+                                r.response.scroll_to_me_animation(
+                                    Some(Align::Center),
+                                    egui::style::ScrollAnimation::none(),
+                                );
+                            }
+                            if r.inner {
+                                pick = Some(MenuPick::Choose(n.to_string()));
+                            }
+                        }
+                    }
                     continue;
                 }
                 let mut open = true;
@@ -305,6 +523,43 @@ pub(crate) fn grouped_presets(
                 }
             }
         });
+    if !folded.is_empty() {
+        ui.add_space(2.);
+        // Rows of at most 300 px, laid out here: a wrapped layout would widen the popup (it
+        // sizes itself to its content).
+        let label = |(m, n): &(String, usize)| format!("{m} ({n})");
+        let mut rows: Vec<Vec<&(String, usize)>> = vec![vec![]];
+        let mut x = 0.;
+        for f in &folded {
+            let w = ui
+                .painter()
+                .layout_no_wrap(label(f), theme::sans(13.), egui::Color32::WHITE)
+                .size()
+                .x
+                + 12.;
+            if x + w > 300. && !rows.last().is_some_and(Vec::is_empty) {
+                rows.push(vec![]);
+                x = 0.;
+            }
+            x += w;
+            rows.last_mut().expect("one row").push(f);
+        }
+        for row in rows {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.;
+                for f in row {
+                    if widgets::link(ui, &label(f))
+                        .on_hover_text(format!("List the {} filaments", f.0))
+                        .clicked()
+                    {
+                        ui.data_mut(|d| {
+                            d.insert_temp(id.with(("material-open", f.0.as_str())), true)
+                        });
+                    }
+                }
+            });
+        }
+    }
     let others = profiles.hidden_count(kind);
     ui.separator();
     let mut all = profiles.show_incompatible;
@@ -506,6 +761,8 @@ pub(crate) fn visible_chooser(
 /// Forgets the visible-filament list's opening order, search and focus: it opens fresh.
 pub(crate) fn reset_chooser(ctx: &egui::Context, id: egui::Id) {
     ctx.data_mut(|d| {
+        d.remove::<String>(id.with("picker-search"));
+        d.remove::<bool>(id.with("picker-search-opened"));
         d.remove::<(Vec<String>, usize)>(id.with("choose-order"));
         d.remove::<String>(id.with("choose-search"));
         d.remove::<bool>(id.with("choose-focus"));

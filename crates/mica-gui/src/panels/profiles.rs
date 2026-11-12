@@ -910,6 +910,29 @@ impl Profiles {
         mica_core::color::parse_hex_rgba(&self.filament_colour_text(name)?)
     }
 
+    /// The material of a filament preset (`filament_type`: PLA, PETG, …), as the preset says.
+    pub fn filament_type(&self, name: &str) -> Option<String> {
+        let (_, v) = self.vendors.get(self.vendor)?;
+        let raw = match v {
+            Vendor::Prusa(b) => b
+                .flatten(Kind::Filament, name)
+                .ok()?
+                .get("filament_type")
+                .cloned(),
+            Vendor::Orca(b) => b
+                .flatten(orca::Kind::Filament, name)
+                .ok()?
+                .get("filament_type")
+                .and_then(|v| {
+                    v.as_str()
+                        .map(str::to_string)
+                        .or_else(|| v.as_array()?.first()?.as_str().map(str::to_string))
+                }),
+        }?;
+        let t = raw.trim().trim_matches('"').trim();
+        (!t.is_empty()).then(|| t.to_string())
+    }
+
     /// The preset's colour text as written (unquoted, trimmed), hex or not.
     pub fn filament_colour_text(&self, name: &str) -> Option<String> {
         let (_, v) = self.vendors.get(self.vendor)?;

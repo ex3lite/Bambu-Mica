@@ -13,12 +13,16 @@ filament, saving one), the colour popup in `crates/mica-gui/src/panels/colour.rs
 - **Printer › My filaments…**: the window. The list on the left (search, a row per filament: its
   colours, brand and name, material and profile); on the right the selected filament's details,
   each change saved at once, or **+ Add filament**.
-- **The filament's profile list** (the arrow next to its profile): a My filaments section above
-  the profiles, with a search and a row per filament (colours, name; muted when its profile is
-  not for this printer, then only its colour is set). It lists only the filaments of the
-  material of the filament's current profile ("Search my PETG filaments"); **All materials**
-  shows the rest, for switching to another material. Recently used ones come first. A click sets
-  the filament's profile and colour.
+- **The filament's profile list** (the arrow next to its profile): one search at the top,
+  focused when the list opens, filters both parts: a My filaments section with a row per
+  filament (colours, name; muted when its profile is not for this printer, then only its colour
+  is set), then the profiles. My filaments lists only the material of the filament's current
+  profile; **All materials** shows the rest, for switching to another material. Recently used
+  ones come first. A click sets the filament's profile and colour. The system profiles are
+  grouped by material: the current material's group is open, the others wait as a row of
+  links under the list ("ABS (21) · ASA (13) · …") that open them. A search lists every match
+  of every material, also filaments the visible-filament list leaves out. The list never runs
+  past the bottom of the window, so the footer links stay in reach.
 - **The colour square**: a short row of at most 8 of the same material's filaments ("My PETG
   filaments"): the ones whose colour the linked printer reports as loaded, then the most
   recently used, then library order. **All N…** opens the profile list on its My filaments
