@@ -1973,6 +1973,9 @@ impl App {
             self.begin_gesture(crate::paint::tool_name(kind));
             session.store(&mut self.plates.current_mut().objects[i]);
             self.changed();
+            if kind == mica_core::painting::PaintKind::Supports {
+                self.enforcers_need_supports();
+            }
         }
         self.paint_session = Some(session);
     }
@@ -1990,6 +1993,7 @@ impl App {
             self.record("Paint overhangs");
             session.store(&mut self.plates.current_mut().objects[i]);
             self.changed();
+            self.enforcers_need_supports();
         }
         self.status = format!(
             "{count} overhang facet{} painted as support enforcers",
@@ -2343,7 +2347,7 @@ impl App {
     /// counterparts) from `target`'s overlay when they no longer change anything: every one
     /// is what the presets (with the project's values and the other edits) give without
     /// them, as after a reset. A value set back to the profile's is no change.
-    fn drop_unchanged_edits(&mut self, target: Target, keys: &[String]) {
+    pub(crate) fn drop_unchanged_edits(&mut self, target: Target, keys: &[String]) {
         // An explicit tower position edit wins over the plates' own placements
         // (`plate_config`), so it stays while any plate has one.
         let placed = self

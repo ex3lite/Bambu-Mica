@@ -58,6 +58,59 @@ pub fn relative_e_fix() -> Fix {
     )
 }
 
+/// PrusaSlicer's "Supports: For support enforcers only": supports on, automatic supports off.
+/// Painted enforcers and enforcer parts print only while supports are on (the engine, like
+/// PrusaSlicer, ignores them otherwise), so painting them with Supports Off sets this (UX C2).
+pub fn enforcers_only_fix() -> Fix {
+    Fix {
+        label: "Set Enforcers only".into(),
+        settings: vec![
+            ("support_material".into(), "1".into()),
+            ("support_material_auto".into(), "0".into()),
+        ],
+    }
+}
+
+/// Whether the object holds support enforcers: painted faces or an enforcer part.
+pub fn has_support_enforcers(o: &Object) -> bool {
+    o.volumes
+        .iter()
+        .any(|v| v.kind == mica_core::threemf::PartKind::SupportEnforcer)
+        || o.painting.supports.states().contains(&1)
+}
+
+/// Whether the object prints supports at all: its own Supports override, else `config`'s.
+pub fn supports_on(config: &Config, o: &Object) -> bool {
+    match o.overrides.get("support_material") {
+        Some(v) => matches!(v.trim(), "1" | "true"),
+        None => config.bool("support_material").unwrap_or(false),
+    }
+}
+
+/// Objects with support enforcers while Supports is Off: the enforcers would not print.
+/// The fix sets "Enforcers only" in the profile, unless an object turns supports off itself.
+fn enforcer_guards(config: &Config, objects: &[Object], out: &mut Vec<Guard>) {
+    let off: Vec<&Object> = objects
+        .iter()
+        .filter(|o| has_support_enforcers(o) && !supports_on(config, o))
+        .collect();
+    if off.is_empty() {
+        return;
+    }
+    let names: Vec<&str> = off.iter().map(|o| short(&o.name)).collect();
+    let own = off
+        .iter()
+        .any(|o| o.overrides.contains_key("support_material"));
+    out.push(Guard {
+        message: format!(
+            "{} {} painted supports but Supports is Off: they will not print.",
+            names.join(", "),
+            if names.len() == 1 { "has" } else { "have" },
+        ),
+        fix: (!own).then(enforcers_only_fix),
+    });
+}
+
 /// Checks the plate configuration against the objects on it.
 pub fn guard_rails(config: &Config, objects: &[Object]) -> Vec<Guard> {
     let mut out = Vec::new();
@@ -158,6 +211,7 @@ pub fn guard_rails(config: &Config, objects: &[Object]) -> Vec<Guard> {
         }
     }
     support_filament_guards(config, objects, &mut out);
+    enforcer_guards(config, objects, &mut out);
     // Settings the editor hides because Mica does not implement them: a profile value that
     // would change the G-code upstream is kept (and saved) but has no effect here.
     let unimplemented = crate::settings::unimplemented::in_use(config);
@@ -521,6 +575,62 @@ mod tests {
         let mut squat = object;
         squat.scale.z = 0.1;
         assert!(guard_rails(&c, &[squat]).is_empty());
+    }
+
+    /// Painted enforcers or an enforcer part with Supports Off: a notice with the
+    /// "Enforcers only" fix; none once supports are on, or without enforcers (UX C2).
+    #[test]
+    fn enforcers_with_supports_off_get_the_enforcers_only_fix() {
+        let mut c = base();
+        c.set_raw("support_material", "0").unwrap();
+        let mesh = mica_core::mesh::TriangleMesh {
+            vertices: vec![[0., 0., 0.], [10., 0., 0.], [0., 10., 0.], [5., 5., 10.]],
+            faces: vec![[0, 1, 2], [0, 1, 3], [1, 2, 3], [2, 0, 3]],
+        };
+        let mut object = Object::new(mica_core::input::InputObject::plain(
+            "boat.stl",
+            0,
+            0,
+            mesh.clone(),
+            mica_core::print_job::ToolAssignments([Some(0); 5]),
+            Config::defaults(),
+        ));
+        assert!(guard_rails(&c, std::slice::from_ref(&object)).is_empty());
+        // A blocker alone is no reason.
+        let mut painting = mica_core::painting::FacetPainting::default();
+        painting.supports.push(0, "8").unwrap();
+        object.painting = std::sync::Arc::new(painting.clone());
+        assert!(!has_support_enforcers(&object));
+        painting.supports.push(1, "4").unwrap();
+        object.painting = std::sync::Arc::new(painting);
+        assert!(has_support_enforcers(&object));
+        let g = guard_rails(&c, std::slice::from_ref(&object));
+        assert_eq!(g.len(), 1, "{g:?}");
+        assert_eq!(
+            g[0].message,
+            "boat has painted supports but Supports is Off: they will not print."
+        );
+        assert_eq!(g[0].fix, Some(enforcers_only_fix()));
+        // Applying the fix ends it.
+        for (k, v) in &enforcers_only_fix().settings {
+            c.set_raw(k, v).unwrap();
+        }
+        assert!(guard_rails(&c, std::slice::from_ref(&object)).is_empty());
+        // An enforcer part counts as well; an object that turns supports off itself gets no
+        // profile fix (it would not help).
+        c.set_raw("support_material", "0").unwrap();
+        let mut part = object.clone();
+        part.painting = Default::default();
+        assert!(!has_support_enforcers(&part));
+        part.volumes.push(crate::scene::Volume::new(
+            "Supports here",
+            mica_core::threemf::PartKind::SupportEnforcer,
+            mesh,
+        ));
+        part.overrides.insert("support_material".into(), "0".into());
+        let g = guard_rails(&c, std::slice::from_ref(&part));
+        assert_eq!(g.len(), 1, "{g:?}");
+        assert!(g[0].fix.is_none());
     }
 
     /// A nozzle temperature outside the filament's declared range slices into G-code that

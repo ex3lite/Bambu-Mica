@@ -309,7 +309,9 @@ impl App {
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if widgets::link(ui, "Back to profile")
-                                .on_hover_text("Edit the profile again: every object prints with it")
+                                .on_hover_text(
+                                    "Edit the profile again: every object prints with it",
+                                )
                                 .clicked()
                             {
                                 back = true;

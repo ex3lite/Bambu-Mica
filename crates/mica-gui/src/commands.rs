@@ -1146,6 +1146,9 @@ impl App {
         self.sub = Some(Sub::Volume(id));
         self.editor.object_mode = true;
         self.changed();
+        if kind == PartKind::SupportEnforcer {
+            self.enforcers_need_supports();
+        }
     }
 
     /// A new height range above the last one (or from the bottom), 5 mm tall, selected.

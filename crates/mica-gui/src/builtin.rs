@@ -220,6 +220,9 @@ impl App {
         self.sub = Some(Sub::Volume(id));
         self.editor.object_mode = true;
         self.changed();
+        if kind == PartKind::SupportEnforcer {
+            self.enforcers_need_supports();
+        }
         model.name().to_string()
     }
 }
