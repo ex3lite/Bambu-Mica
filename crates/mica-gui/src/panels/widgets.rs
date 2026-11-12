@@ -30,6 +30,27 @@ pub const ICON_BUTTON: f32 = 28.;
 const RADIUS: f32 = 5.;
 const PAD: f32 = 8.;
 
+/// The narrower control column of a plain number field (UX C6): the label gets the rest.
+pub const NUMBER_W: f32 = 96.;
+
+/// `text` on one line of at most `width`, ending in "…" when it does not fit.
+pub fn elided_job(text: &str, font: FontId, color: Color32, width: f32) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    job
+}
+
+/// A row's control rect `width` wide: right-aligned in the column, vertically centred.
+pub fn control_rect_w(row: Rect, width: f32) -> Rect {
+    Rect::from_min_size(
+        Pos2::new(
+            row.right() - MARGIN - width,
+            row.center().y - CONTROL_H / 2.,
+        ),
+        Vec2::new(width, CONTROL_H),
+    )
+}
+
 /// The control rect of a row: right-aligned in the column, vertically centred.
 pub fn control_rect(row: Rect) -> Rect {
     Rect::from_min_size(
@@ -476,12 +497,13 @@ pub fn dropdown_with(
     }
     let right = rect.right() - PAD - 12.;
     let painter = ui.painter();
-    let galley = painter.layout(
-        current_label.to_string(),
+    // One line, elided with "…" (UX C6), not wrapped and clipped mid-word.
+    let galley = painter.layout_job(elided_job(
+        current_label,
         body_font(),
         text_color,
         (right - left).max(10.),
-    );
+    ));
     let clip = Rect::from_min_max(Pos2::new(left, rect.top()), Pos2::new(right, rect.bottom()));
     painter.with_clip_rect(clip).galley(
         Pos2::new(

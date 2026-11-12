@@ -399,14 +399,37 @@ pub fn row_indented(
     let p = theme::of(ui);
     // An override at an object or part scope carries a line under its label.
     let scope_line = ctx.inherit.is_some() && ctx.modified(key);
-    let height = if scope_line {
-        ROW_H + SCOPE_LINE_H
-    } else {
-        ROW_H
-    };
+    let text = settings::text().get(key);
+    // "Print order" everywhere, also where callers pass the table's "Print sequence".
+    let label = label.filter(|_| key != PRINT_ORDER);
+    let name = label.map(str::to_string).unwrap_or_else(|| match key {
+        SUPPORT_MODE => "Supports".to_string(),
+        TOP_BOTTOM => "Top / bottom layers".to_string(),
+        PRINT_ORDER => "Print order".to_string(),
+        _ => text.map_or_else(|| key.to_string(), |t| t.label.clone()),
+    });
+    // A label longer than its room wraps to a second line instead of being cut (UX C6).
+    let control_w = control_width(key);
+    let room = ui.available_width()
+        - LEFT
+        - indent
+        - 8.
+        - if ctx.modified(key) { RESET_W } else { 0. }
+        - MARGIN
+        - control_w;
+    let two_lines = !is_multiline(key)
+        && ui
+            .painter()
+            .layout_no_wrap(name.clone(), theme::sans(13.), p.label)
+            .size()
+            .x
+            > room;
+    let height = ROW_H
+        + if scope_line { SCOPE_LINE_H } else { 0. }
+        + if two_lines { SECOND_LINE_H } else { 0. };
     let (row_rect, row_response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    let control = widgets::control_rect(row_rect);
+    let control = widgets::control_rect_w(row_rect, control_w);
     if indent > 0. {
         // Guide line between the changed-marker bar and the indented label.
         let x = row_rect.left() + LEFT + indent * 0.45;
@@ -418,15 +441,6 @@ pub fn row_indented(
             egui::Stroke::new(1., p.border_raised),
         );
     }
-    let text = settings::text().get(key);
-    // "Print order" everywhere, also where callers pass the table's "Print sequence".
-    let label = label.filter(|_| key != PRINT_ORDER);
-    let name = label.map(str::to_string).unwrap_or_else(|| match key {
-        SUPPORT_MODE => "Supports".to_string(),
-        TOP_BOTTOM => "Top / bottom layers".to_string(),
-        PRINT_ORDER => "Print order".to_string(),
-        _ => text.map_or_else(|| key.to_string(), |t| t.label.clone()),
-    });
     let modified = ctx.modified(key);
     let preset_mod = !modified && ctx.preset_modified(key);
     let disabled = disabled_reason(key, ctx.config);
@@ -488,7 +502,7 @@ pub fn row_indented(
                 p.scope_text,
             );
     }
-    let job = widgets::highlighted(
+    let mut job = widgets::highlighted(
         &name,
         ctx.search,
         theme::sans(13.),
@@ -496,12 +510,19 @@ pub fn row_indented(
         p.mark_bg,
         p.mark_fg,
     );
+    job.wrap = egui::text::TextWrapping {
+        max_width: label_rect.width().max(10.),
+        max_rows: if two_lines { 2 } else { 1 },
+        break_anywhere: false,
+        overflow_character: Some('…'),
+    };
+    let galley = ui.painter().layout_job(job);
     let label_response = ui
         .scope_builder(
             egui::UiBuilder::new()
                 .max_rect(label_rect)
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
-            |ui| ui.add(egui::Label::new(job).truncate().selectable(false)),
+            |ui| ui.add(egui::Label::new(galley).selectable(false)),
         )
         .inner;
     let label_end = label_rect.left() + label_response.rect.width().min(label_rect.width());
@@ -647,6 +668,36 @@ pub fn row_indented(
         .on_hover_text(r);
     }
     let _ = row_response;
+}
+
+/// The extra height of a row whose label wraps to a second line.
+pub const SECOND_LINE_H: f32 = 16.;
+
+/// The control column of `key`'s row: plain number fields are narrower ([`widgets::NUMBER_W`])
+/// so long labels have room (UX C6); toggles, dropdowns, pairs and text keep [`CONTROL_W`].
+pub fn control_width(key: &str) -> f32 {
+    if matches!(key, SUPPORT_MODE | PRINT_ORDER | TOP_BOTTOM)
+        || key == crate::textures::TEXTURE_KEY
+        || settings::is_tool_selector(key)
+    {
+        return CONTROL_W;
+    }
+    if crate::brim_ears::ear_option(key).is_some() {
+        return widgets::NUMBER_W;
+    }
+    match option_defs().get(key).map(|d| d.ty) {
+        Some(
+            OptType::Int
+            | OptType::Ints
+            | OptType::Float
+            | OptType::Floats
+            | OptType::Percent
+            | OptType::Percents
+            | OptType::FloatOrPercent
+            | OptType::FloatsOrPercents,
+        ) => widgets::NUMBER_W,
+        _ => CONTROL_W,
+    }
 }
 
 /// Options PrusaSlicer and Orca mark `multiline` (G-code templates, notes, post-processing):

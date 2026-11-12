@@ -79,7 +79,10 @@ an accent bar at the row's left and a ↺ reset on hover; values a user profile 
 to its system preset show an orange bar. Settings with no effect are greyed out with the reason
 on hover (brim width with no brim, support style/angle with supports off, raft/skirt/ironing/
 fuzzy-skin/prime-tower dependents, and the texture rows while Texture is Off and no painted
-texture slot uses them). Hovering a label gives the explanation, unit, range and key. On a
+texture slot uses them). Hovering a label gives the explanation, unit, range and key. A label
+longer than its room wraps to a second line (the row grows) instead of being cut, plain number
+fields take a 96 px column instead of 132 px, and a dropdown's text ends in "…" on one line
+(UX C6). On a
 multi-tool printer *Cooling & temperatures* lists the tools the current plate prints with
 first; the other tools' sections follow, named "· not on this plate" and folded until clicked
 (UX C10; their fold state is the inverse of the remembered one, `topics::UNUSED_TOOL`).
