@@ -557,3 +557,97 @@ fn preview_draws_on_its_own_plate() {
         glam::Mat4::IDENTITY
     );
 }
+
+/// Switching the process or a filament preset with edits (UX C3): the switch is one undo step
+/// that brings the old preset back with its edits; the edits wait on the card, which carries
+/// them over, saves them as a profile of the old preset, or drops them.
+#[test]
+fn a_preset_switch_is_an_undo_step_and_sets_the_edits_aside() {
+    use crate::preset_switch::SwitchAct;
+    let ctx = egui::Context::default();
+    let mut a = app(&ctx);
+    let from = a.profiles.process.clone();
+    let to = a
+        .profiles
+        .processes
+        .iter()
+        .find(|p| **p != from)
+        .cloned()
+        .unwrap();
+    let edit = |a: &mut App, target: Target, key: &str, raw: &str| {
+        a.apply_edit(
+            Some(target),
+            Edit::Set {
+                key: key.into(),
+                raw: raw.into(),
+            },
+        );
+        a.end_gesture();
+    };
+    edit(&mut a, Target::Print, "fill_density", "37%");
+    a.switch_process(to.clone());
+    assert_eq!(a.profiles.process, to);
+    assert!(a.overlays.print.is_empty());
+    let pending = a.editor.preset_switch.clone().unwrap();
+    assert_eq!(pending.from, from);
+    assert_eq!(
+        pending.edits.get("fill_density").map(String::as_str),
+        Some("37%")
+    );
+    // ⌘Z: the old preset with its edits.
+    a.undo();
+    assert_eq!(a.profiles.process, from);
+    assert_eq!(
+        a.overlays.print.get("fill_density").map(String::as_str),
+        Some("37%")
+    );
+    assert!(a.editor.preset_switch.is_none());
+    a.redo();
+    assert_eq!(a.profiles.process, to);
+    assert!(a.overlays.print.is_empty());
+    // Carry over.
+    a.undo();
+    a.switch_process(to.clone());
+    a.preset_switch_act(SwitchAct::CarryOver);
+    assert_eq!(a.profiles.process, to);
+    assert_eq!(
+        a.overlays.print.get("fill_density").map(String::as_str),
+        Some("37%")
+    );
+    assert!(a.editor.preset_switch.is_none());
+    // Save as: a profile of the preset the edits were made on; the selection stays.
+    a.switch_process(from.clone());
+    a.preset_switch_act(SwitchAct::SaveAs);
+    assert!(a.dialogs.save_as.is_some() && a.editor.save_switched);
+    a.save_switched_as("Denser infill").unwrap();
+    assert_eq!(a.profiles.process, from);
+    assert!(a.profiles.processes.iter().any(|p| p == "Denser infill"));
+    assert!(a.editor.preset_switch.is_none());
+    // Discard.
+    edit(&mut a, Target::Print, "perimeters", "5");
+    a.switch_process(to.clone());
+    a.preset_switch_act(SwitchAct::Discard);
+    assert!(a.editor.preset_switch.is_none() && a.overlays.print.is_empty());
+    // A filament switch does the same for that filament.
+    let old = a.profiles.filaments[0].clone();
+    let other = a
+        .profiles
+        .materials
+        .iter()
+        .find(|m| **m != old)
+        .cloned()
+        .unwrap();
+    edit(&mut a, Target::Filament(0), "temperature", "231");
+    a.switch_filament(0, other.clone());
+    let pending = a.editor.preset_switch.clone().unwrap();
+    assert_eq!((pending.from.as_str(), pending.tool), (old.as_str(), 0));
+    assert!(a.overlays.filaments[0].is_empty());
+    a.undo();
+    assert_eq!(a.profiles.filaments[0], old);
+    assert_eq!(
+        a.overlays.filaments[0]
+            .get("temperature")
+            .map(String::as_str),
+        Some("231")
+    );
+}

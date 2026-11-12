@@ -656,6 +656,7 @@ impl App {
         let mut pin: Option<(usize, Option<usize>)> = None;
         let mut remove: Option<usize> = None;
         let mut add = false;
+        let mut switch_act = None;
         card(ui, |ui| {
             widgets::card_header(ui, if tools > 1 { "Filaments" } else { "Filament" }, |ui| {
                 if tools == 1
@@ -1066,6 +1067,16 @@ impl App {
                 {
                     popover_action = Some((tool, a));
                 }
+                // Edits a switch of this filament set aside (UX C3).
+                if let Some(pending) = self
+                    .editor
+                    .preset_switch
+                    .as_ref()
+                    .filter(|s| s.kind == PresetKind::Filament && s.tool == tool)
+                    && let Some(a) = crate::preset_switch::card(ui, pending)
+                {
+                    switch_act = Some(a);
+                }
             }
             // More colors than the printer has tools: each plate prints the ones it uses.
             if physical > 1 {
@@ -1102,6 +1113,9 @@ impl App {
         }
         if add {
             self.add_filament();
+        }
+        if let Some(act) = switch_act {
+            self.preset_switch_act(act);
         }
         if let Some((tool, action)) = popover_action {
             let id = ui
@@ -1171,6 +1185,7 @@ impl App {
         let mut save = false;
         let mut save_as = false;
         let mut discard = false;
+        let mut switch_act = None;
         let show_all = self.prefs.advanced;
         // The scope follows the selection only to leave object scope on deselect (UX C1).
         self.follow_selection_scope();
@@ -1219,19 +1234,24 @@ impl App {
                             ui.close();
                         }
                     });
+                    // On a system preset the save icon saves as a profile of your own (UX C3).
                     if widgets::icon_button(
                         ui,
                         Glyph::Save,
                         if is_user {
                             "Save changes into this profile"
                         } else {
-                            "System presets are read-only; use ⋯ › Save as"
+                            "Save as a profile of your own (system presets are read-only)"
                         },
-                        modified && is_user,
+                        modified,
                     )
                     .clicked()
                     {
-                        save = true;
+                        if is_user {
+                            save = true;
+                        } else {
+                            save_as = true;
+                        }
                     }
                 });
                 let label = preset_names::label_in(
@@ -1281,6 +1301,15 @@ impl App {
                             Some(MenuPick::ChooseVisible | MenuPick::AllFilaments) | None => {}
                         }
                     });
+                // Edits a switch set aside: carry over, save as or discard (UX C3).
+                if let Some(pending) = self
+                    .editor
+                    .preset_switch
+                    .as_ref()
+                    .filter(|s| s.kind == PresetKind::Print)
+                {
+                    switch_act = crate::preset_switch::card(ui, pending);
+                }
                 ui.add_space(10.);
                 scope_top = Some(ui.cursor().top());
                 if bar {
@@ -1330,12 +1359,16 @@ impl App {
             self.notify_error("The profile was not saved", e);
         }
         if save_as {
+            self.editor.save_switched = false;
             self.dialogs.save_as = Some(SaveAs {
                 kind: PresetKind::Print,
                 tool: 0,
                 name: format!("{current} - Copy"),
                 error: None,
             });
+        }
+        if let Some(act) = switch_act {
+            self.preset_switch_act(act);
         }
         if discard {
             self.record("Discard changes");
@@ -1345,10 +1378,7 @@ impl App {
         if let Some(pr) = choice
             && pr != current
         {
-            self.profiles.process = pr;
-            self.overlays.process_switched();
-            self.profiles.refresh();
-            self.settings_changed();
+            self.switch_process(pr);
         }
         if let Some(on) = other_printers {
             self.show_presets_for_other_printers(on);

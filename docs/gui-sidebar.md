@@ -37,7 +37,16 @@ the two data tables it reads are generated from upstream (see PROVENANCE.md, "M6
 **Cards.** Printer (combo of *My printers* + *All printers…*, a one-line summary, the Snapmaker
 plate type, ✎ opens the printer editor), Filament (one row per tool: colour swatch, combo, ✎
 opens the filament editor; models in the 3D view use the swatch colour), Process (combo, 💾
-saves into a user profile, ⋯ holds *Save as*, *Discard changes* and *Show all settings*).
+saves into a user profile, or on a system preset opens *Save as*; ⋯ holds *Save as*, *Discard
+changes* and *Show all settings*).
+
+**Switching a preset with edits** (UX C3, `preset_switch.rs`). Picking another process or
+filament preset is one undo step (the undo snapshot holds the selected presets, so ⌘Z brings
+the old preset back with its edits). The edits made on the old preset are set aside and a small
+card under the combo reads "You had 6 changes on 0.20 Standard." with *Carry over* (apply them to
+the new preset), *Save as…* (a profile of your own based on the old preset; the selection stays)
+and *Discard*, and the first two changes in words. Comparing two presets therefore loses
+nothing. PrusaSlicer asks the same in a modal dialog (Transfer / Save / Discard).
 
 **Scope line.** "Settings for: All objects ▾". Picking an object (or selecting one and using the
 link) switches to "*Benchy* (overrides)" with "← back to all objects"; that scope shows only the

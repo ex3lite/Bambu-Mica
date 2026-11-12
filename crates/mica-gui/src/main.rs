@@ -73,6 +73,7 @@ mod plates;
 #[cfg(test)]
 mod plates_ui_tests;
 mod preset_names;
+mod preset_switch;
 mod preview;
 #[cfg(test)]
 mod preview_one_plate_tests;

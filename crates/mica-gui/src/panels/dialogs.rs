@@ -544,8 +544,17 @@ impl App {
                     dialog.error = Some("Give the profile a name".into());
                     return;
                 }
-                match self.save_profile(kind, tool, &name) {
-                    Ok(()) => self.dialogs.save_as = None,
+                // "Save as…" on a preset switch's card saves the edits it set aside.
+                let saved = if self.editor.save_switched {
+                    self.save_switched_as(&name)
+                } else {
+                    self.save_profile(kind, tool, &name)
+                };
+                match saved {
+                    Ok(()) => {
+                        self.dialogs.save_as = None;
+                        self.editor.save_switched = false;
+                    }
                     Err(e) => {
                         if let Some(d) = &mut self.dialogs.save_as {
                             d.error = Some(e);
@@ -553,7 +562,10 @@ impl App {
                     }
                 }
             }
-            Some(false) => self.dialogs.save_as = None,
+            Some(false) => {
+                self.dialogs.save_as = None;
+                self.editor.save_switched = false;
+            }
             None => {}
         }
     }
