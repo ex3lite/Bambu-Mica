@@ -1076,6 +1076,18 @@ impl App {
         }
     }
 
+    /// "Edit printer…" from the Machine view or the Print dialog: My printers opens on the
+    /// form of the printer at `index` (a refused key, a wrong address).
+    pub(crate) fn edit_printer(&mut self, index: usize) {
+        let Some(printer) = self.printers.list.get(index).cloned() else {
+            return;
+        };
+        self.dialogs.my_printers = true;
+        self.printers_editor.view = View::Settings;
+        self.printers_editor.selected = Some(index);
+        self.begin_edit(Some(index), printer);
+    }
+
     fn begin_edit(&mut self, index: Option<usize>, printer: Printer) {
         let e = &mut self.printers_editor;
         e.login = printer.username.is_some();

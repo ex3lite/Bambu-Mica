@@ -30,6 +30,8 @@ pub struct MachineView {
     pub cameras: CameraViews,
     /// "Cancel the print?" is open.
     pub confirm_cancel: bool,
+    /// "Edit printer…" was pressed for this printer (`Printer::id`); opened next frame.
+    pub edit: Option<u64>,
     /// The decoded preview picture of the shown job: printer id, job name, texture (`None`:
     /// the printer's picture could not be decoded).
     thumbnail: Option<(u64, String, Option<egui::TextureHandle>)>,
@@ -58,7 +60,23 @@ pub fn state_word(state: Option<PrinterState>) -> &'static str {
         Some(PrinterState::Finished) => "Finished",
         Some(PrinterState::Error) => "Error",
         Some(PrinterState::Offline) => "Offline",
-        None => "Not connected",
+        None => "Checking…",
+    }
+}
+
+/// The state word of a printer whose last request failed, from the kind of failure: a
+/// refused key, no answer at all, a busy refusal, an unexpected answer, or no way to
+/// connect (a missing secret, a bad address).
+pub fn failure_word(live: &Live) -> &'static str {
+    if live.unavailable.is_some() {
+        return "Not set up";
+    }
+    match live.error.as_ref().map(|e| e.kind) {
+        Some(mica_printhost::ErrorKind::Unauthorised) => "Key refused",
+        Some(mica_printhost::ErrorKind::Unreachable) => "Unreachable",
+        Some(mica_printhost::ErrorKind::Busy) => "Busy",
+        Some(mica_printhost::ErrorKind::Protocol) => "Unexpected answer",
+        None => "No answer",
     }
 }
 
@@ -726,10 +744,25 @@ impl App {
         {
             watching = (0..self.printers.list.len()).collect();
         }
-        for &i in &watching {
+        if let Some(i) = self
+            .machine_view
+            .edit
+            .take()
+            .and_then(|id| self.printers.position(id))
+        {
+            self.edit_printer(i);
+        }
+        // The Machine view lists every printer beside the chosen one: those keep a slow
+        // watch, so the list shows their state rather than nothing.
+        let listed: Vec<usize> = if self.machine {
+            (0..self.printers.list.len()).collect()
+        } else {
+            vec![]
+        };
+        for &i in watching.iter().chain(&listed) {
             self.printers.watcher(i, wake.clone());
         }
-        self.printers.schedule(&watching, window);
+        self.printers.schedule(&watching, &listed, window);
         if self.printers.drain() {
             ctx.request_repaint();
         }
@@ -738,15 +771,29 @@ impl App {
             self.finish_pending_sync();
         }
         self.check_file_identity();
+        // A job Mica asked to start is watched in the background until it ends, so its
+        // "finished" or "error" arrives wherever the app is.
+        let follow = |d: &crate::printhost::job::Dialog| {
+            d.target
+                .as_ref()
+                .filter(|t| d.start_after && t.kind != crate::printhost::config::Kind::PrusaConnect)
+                .map(|t| t.id)
+        };
+        let mut followed = None;
         if let Some(d) = &mut self.print_job
             && d.poll()
             && matches!(d.stage, crate::printhost::job::Stage::Done { .. })
         {
+            followed = follow(d);
             self.finish_upload();
         }
         // All plates: every file sent (or skipped).
         if self.print_job.as_ref().is_some_and(|d| d.batch_complete()) {
+            followed = self.print_job.as_ref().and_then(follow);
             self.finish_upload_all();
+        }
+        if let Some(i) = followed.and_then(|id| self.printers.position(id)) {
+            self.printers.follow(i, wake.clone());
         }
         if (self.machine || self.dialogs.my_printers) && !watching.is_empty() {
             // The "x s ago" labels and the camera frame age.
@@ -933,10 +980,9 @@ impl App {
             } else {
                 state_colour(p, state)
             };
-            let word = if failed {
-                "No answer"
-            } else {
-                state_word(state)
+            let word = match live.filter(|l| l.failed()) {
+                Some(l) => failure_word(l),
+                None => state_word(state),
             };
             let g = ui
                 .painter()
@@ -1027,7 +1073,7 @@ impl App {
                 state_colour(p, state)
             };
             let word = if live.failed() {
-                "No answer"
+                failure_word(live)
             } else {
                 state_word(state)
             };
@@ -1071,8 +1117,10 @@ impl App {
                 .font(theme::sans(12.))
                 .color(p.muted_alt),
         );
+        let mut edit = false;
         if let Some(e) = &live.unavailable {
             warn_card(ui, &format!("Mica cannot connect to {}", printer.name), e);
+            edit = widgets::button(ui, "Edit printer…", true).clicked();
         } else if let Some(e) = &live.error {
             let x = crate::printhost::explain::explain(
                 e,
@@ -1081,6 +1129,16 @@ impl App {
                 &printer.address,
             );
             warn_card(ui, &x.headline, &x.advice);
+            // A refused key or a wrong address is fixed in the printer's settings.
+            if matches!(
+                e.kind,
+                mica_printhost::ErrorKind::Unauthorised | mica_printhost::ErrorKind::Unreachable
+            ) {
+                edit = widgets::button(ui, "Edit printer…", true).clicked();
+            }
+        }
+        if edit {
+            self.machine_view.edit = Some(printer.id);
         }
         if let Some((c, Err(e))) = &live.last_command {
             let x = crate::printhost::explain::explain(
@@ -1406,6 +1464,30 @@ mod tests {
     /// The detail area's width for a window `w` wide (printer list, margins).
     fn detail(w: f32) -> f32 {
         w - LIST_W - 1. - 44.
+    }
+
+    /// D7: the state chip says what kind of failure it is, and a printer not answered yet
+    /// is being checked, not "not connected".
+    #[test]
+    fn failure_words_follow_the_error_kind() {
+        use mica_printhost::{Error, ErrorKind};
+        let mut live = Live::default();
+        assert_eq!(state_word(None), "Checking…");
+        for (kind, word) in [
+            (ErrorKind::Unauthorised, "Key refused"),
+            (ErrorKind::Unreachable, "Unreachable"),
+            (ErrorKind::Busy, "Busy"),
+            (ErrorKind::Protocol, "Unexpected answer"),
+        ] {
+            live.error = Some(Error {
+                kind,
+                message: String::new(),
+                http_status: None,
+            });
+            assert_eq!(failure_word(&live), word);
+        }
+        live.unavailable = Some("no key".into());
+        assert_eq!(failure_word(&live), "Not set up");
     }
 
     #[test]

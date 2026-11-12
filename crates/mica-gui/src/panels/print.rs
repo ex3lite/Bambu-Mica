@@ -320,6 +320,7 @@ impl App {
         let mut close = false;
         let mut add_printer = false;
         let mut cancel_upload = false;
+        let mut edit_printer = false;
         let d = self.print_job.as_mut().expect("dialog state");
         let uploading = matches!(d.stage, Stage::Uploading { .. });
         // A busy printer cannot start the job now (the check turned the option off).
@@ -492,9 +493,15 @@ impl App {
                         }
                         Stage::CheckFailed(x) => {
                             warn_card(ui, &x.headline, &x.advice);
-                            if widgets::button(ui, "Try again", true).clicked() {
-                                retry = true;
-                            }
+                            ui.horizontal(|ui| {
+                                if widgets::button(ui, "Try again", true).clicked() {
+                                    retry = true;
+                                }
+                                // A refused key or a wrong address is fixed in My printers.
+                                if widgets::button(ui, "Edit printer…", true).clicked() {
+                                    edit_printer = true;
+                                }
+                            });
                         }
                         Stage::CloudReady => {
                             warn_card(ui, "Send via Connect", "Printer readiness, loaded tools, materials and bed are unknown. Verify them in Prusa Connect. Acceptance does not confirm that printing has started.");
@@ -734,6 +741,15 @@ impl App {
         }
         if cancel_upload && let Some(d) = &mut self.print_job {
             d.cancel_upload();
+        }
+        if edit_printer
+            && let Some(i) = self
+                .print_job
+                .as_ref()
+                .and_then(|d| d.target.as_ref())
+                .and_then(|t| self.printers.position(t.id))
+        {
+            self.edit_printer(i);
         }
         if let Some(all) = plates_choice {
             if let Some(d) = &mut self.print_job {

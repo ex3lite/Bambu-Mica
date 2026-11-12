@@ -83,7 +83,16 @@ backend protocol logic stays in `mica-printhost` and is registered there.
   these in the project". Live state comes from one monitor thread per printer
   (`printhost/monitor.rs`), polled at 2 s while printing or paused, 10 s idle, 15 s after a
   failure (`mica-printers/src/poll.rs`), and **not at all** while the view is hidden or the window is in
-  the background; only the printer being looked at polls. Commands run even while hidden.
+  the background; the printer being looked at polls at those rates, the other printers in the
+  list keep a 10 s watch while the Machine view is open (so the list shows their state; one not
+  answered yet reads "Checking…"). A failure names its kind on the chip ("Key refused",
+  "Unreachable", "Busy", "Unexpected answer", "Not set up"); a refused key or unreachable
+  address offers *Edit printer…* (also in the Print dialog's failed check), and the camera tile
+  says it waits for the key instead of "Looking for a camera…". A job Mica sends with *Start
+  printing* is watched in the background until it ends (at most 3 minutes when it never
+  starts), so "finished" and "error" notifications arrive while you work in Prepare; a dot on
+  the Machine tab shows running jobs (hover: printer, job, progress, time left). Commands run
+  even while hidden.
 - **Filament sync** (`panels/sync.rs`): the Filament card gets a sync button when the profile
   has a linked printer; it sets each tool's colour (overlay `filament_colour`) and, when the
   printer reports a material the current preset is not, switches to a matching preset
