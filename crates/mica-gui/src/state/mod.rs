@@ -91,6 +91,9 @@ pub struct Prefs {
     pub tour_seen: bool,
     /// The Mica version that ran last: a different one shows its What's new once.
     pub last_version: String,
+    /// The currency symbol filament costs are shown with (`€`, `$`, `kr.`); empty: the
+    /// region's (`money::format`).
+    pub currency: String,
 }
 
 /// The size of the 3D view's floating toolbars (`toolbar_size` in mica.toml: `compact`,
@@ -276,6 +279,7 @@ impl Default for Prefs {
             welcome_seen: false,
             tour_seen: false,
             last_version: String::new(),
+            currency: String::new(),
         }
     }
 }

@@ -529,6 +529,7 @@ async fn render(
                                 clearance: &[],
                                 warned: &[],
                                 failed: None,
+                                outdated: false,
                                 movable: &[],
                                 adhesion_outlines: &[],
                             },

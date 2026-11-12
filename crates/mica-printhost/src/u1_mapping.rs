@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: ported
 // Source: snapmaker-orca@b1831e5dcb src/slic3r/GUI/filamentsync/FilamentSyncAlgorithm.cpp :: compute_color_match, rgb_to_lab, srgb_to_linear, lab_f; src/slic3r/Utils/ColorSpaceConvert.cpp :: DeltaE00; src/slic3r/GUI/filamentsync/FilamentData.hpp :: is_none_filament, getMainColor
-// Changes: maps the job's used tools (not every project filament) onto the U1's slots; types compare trimmed and case-insensitively; a slot the printer reports as empty counts as NONE; per-tool verdicts (type mismatch = warning, empty slot = error) for the proposal and for manual overrides; f64 math.
+// Changes: maps the job's used tools (not every project filament) onto the U1's slots; types compare trimmed and case-insensitively; a slot the printer reports as empty counts as NONE; deviates from upstream's independent per-tool pick: assigns greedily by smallest ΔE over all tool/slot pairs and does not reuse a slot while a free slot of the same type is left (upstream can map two tools onto one slot); per-tool verdicts (type mismatch, shared slot and far color = warnings, empty slot = error) for the proposal and for manual overrides; f64 math.
 
 //! Proposes which U1 slot feeds each tool of a sliced job: a slot with the same filament
 //! type and the perceptually nearest color (CIEDE2000), else the nearest color among all
-//! loaded slots, as Snapmaker Orca's filament sync does.
+//! loaded slots, as Snapmaker Orca's filament sync does. Unlike upstream, the tools are
+//! matched together: two tools only share a slot when no free slot of their type is left.
 
 use crate::U1Slot;
 
@@ -27,6 +28,12 @@ pub enum MapIssue {
     SlotEmpty,
     /// An error: no slot holds filament, so nothing could be proposed.
     NoSlot,
+    /// A warning: other tools (zero based) print from the same slot, so they all come out
+    /// in one color.
+    SharedSlot { with: Vec<u32> },
+    /// A warning: the slot's color looks different from the project's (CIEDE2000 at or above
+    /// `colour::SAME_COLOUR_DELTA_E`), by name: `wanted` is the project's, `loaded` the slot's.
+    ColourDiffers { wanted: String, loaded: String },
 }
 impl MapIssue {
     pub fn is_error(&self) -> bool {
@@ -40,6 +47,20 @@ impl MapIssue {
             }
             Self::SlotEmpty => format!("T{}: {slot} is empty", tool + 1),
             Self::NoSlot => format!("T{}: no slot holds filament", tool + 1),
+            Self::SharedSlot { with } => format!(
+                "T{}: same {slot} as {}, so they print in one color",
+                tool + 1,
+                with.iter()
+                    .map(|t| format!("T{}", t + 1))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+            Self::ColourDiffers { wanted, loaded } => {
+                format!(
+                    "T{}: prints {loaded} instead of {wanted} ({slot})",
+                    tool + 1
+                )
+            }
         }
     }
 }
@@ -95,41 +116,107 @@ pub fn assess(tool: &MapTool, slot: Option<u32>, slots: &[U1Slot]) -> Vec<MapIss
             loaded: l.trim().into(),
         });
     }
+    // Only a color both sides state is compared (an unreadable slot color is not news).
+    if let (Some(want), Some(have)) = (
+        tool.colour,
+        s.colour.as_deref().and_then(mica_core::color::parse_hex),
+    ) && !crate::colour::same_colour(want, have)
+    {
+        let (wanted, loaded) = crate::colour::contrast_names(want, have);
+        issues.push(MapIssue::ColourDiffers { wanted, loaded });
+    }
     issues
 }
 
-/// Upstream `compute_color_match` over the job's tools and the printer's slots.
-pub fn propose(tools: &[MapTool], slots: &[U1Slot]) -> Vec<MapChoice> {
-    let lab: Vec<[f64; 3]> = slots.iter().map(|s| rgb_to_lab(slot_rgb(s))).collect();
+/// The verdicts for every tool at once: `assess` per tool, plus `SharedSlot` where several
+/// tools print from one slot. `chosen[i]` is `tools[i]`'s slot.
+pub fn assess_all(
+    tools: &[MapTool],
+    chosen: &[Option<u32>],
+    slots: &[U1Slot],
+) -> Vec<Vec<MapIssue>> {
     tools
         .iter()
-        .map(|t| {
-            let design = rgb_to_lab(t.colour.unwrap_or(DEFAULT_COLOUR));
-            let pick = |same: bool| {
-                let mut best: Option<(f64, usize)> = None;
-                for (j, s) in slots.iter().enumerate() {
-                    if is_none(s) {
-                        continue;
-                    }
-                    if same {
-                        match (&t.material, &s.material) {
-                            (Some(w), Some(l)) if same_type(w, l) => {}
-                            _ => continue,
-                        }
-                    }
-                    let d = delta_e00(design, lab[j]);
-                    if best.is_none_or(|(b, _)| d < b) {
-                        best = Some((d, j));
-                    }
-                }
-                best.map(|(_, j)| slots[j].index)
-            };
-            let slot = pick(true).or_else(|| pick(false));
-            MapChoice {
-                tool: t.tool,
-                slot,
-                issues: assess(t, slot, slots),
+        .zip(chosen)
+        .map(|(t, &slot)| {
+            let mut issues = assess(t, slot, slots);
+            let with: Vec<u32> = tools
+                .iter()
+                .zip(chosen)
+                .filter(|(o, s)| o.tool != t.tool && slot.is_some() && **s == slot)
+                .map(|(o, _)| o.tool)
+                .collect();
+            if !with.is_empty() && !issues.iter().any(MapIssue::is_error) {
+                issues.insert(0, MapIssue::SharedSlot { with });
             }
+            issues
+        })
+        .collect()
+}
+
+/// Upstream `compute_color_match` over the job's tools and the printer's slots, matched
+/// together: the closest same-type tool/slot pairs are taken first and a taken slot is not
+/// offered again. A tool left without a free slot of its type shares the nearest one of its
+/// type (flagged `SharedSlot`); a tool whose type is not loaded takes the nearest free slot
+/// of any type (flagged `TypeMismatch`), and only shares one when none is free.
+pub fn propose(tools: &[MapTool], slots: &[U1Slot]) -> Vec<MapChoice> {
+    let lab: Vec<[f64; 3]> = slots.iter().map(|s| rgb_to_lab(slot_rgb(s))).collect();
+    let design: Vec<[f64; 3]> = tools
+        .iter()
+        .map(|t| rgb_to_lab(t.colour.unwrap_or(DEFAULT_COLOUR)))
+        .collect();
+    let loaded: Vec<usize> = (0..slots.len()).filter(|&j| !is_none(&slots[j])).collect();
+    let same = |t: usize, j: usize| match (&tools[t].material, &slots[j].material) {
+        (Some(w), Some(l)) => same_type(w, l),
+        _ => false,
+    };
+    let mut chosen: Vec<Option<usize>> = vec![None; tools.len()];
+    let mut used = vec![false; slots.len()];
+    // Greedy over pairs by distance; ties keep tool, then slot order.
+    let mut assign = |chosen: &mut Vec<Option<usize>>, typed: bool| {
+        let mut pairs: Vec<(f64, usize, usize)> = (0..tools.len())
+            .filter(|&t| chosen[t].is_none())
+            .filter(|&t| typed || !loaded.iter().any(|&j| same(t, j)))
+            .flat_map(|t| loaded.iter().map(move |&j| (t, j)))
+            .filter(|&(t, j)| !used[j] && (!typed || same(t, j)))
+            .map(|(t, j)| (delta_e00(design[t], lab[j]), t, j))
+            .collect();
+        pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)).then(a.2.cmp(&b.2)));
+        for (_, t, j) in pairs {
+            if chosen[t].is_none() && !used[j] {
+                chosen[t] = Some(j);
+                used[j] = true;
+            }
+        }
+    };
+    assign(&mut chosen, true);
+    assign(&mut chosen, false);
+    // Whoever is left shares: the nearest slot of its type, else the nearest loaded slot.
+    for t in 0..tools.len() {
+        if chosen[t].is_some() {
+            continue;
+        }
+        let nearest = |typed: bool| {
+            loaded
+                .iter()
+                .copied()
+                .filter(|&j| !typed || same(t, j))
+                .min_by(|&a, &b| {
+                    delta_e00(design[t], lab[a]).total_cmp(&delta_e00(design[t], lab[b]))
+                })
+        };
+        chosen[t] = nearest(true).or_else(|| nearest(false));
+    }
+    let chosen: Vec<Option<u32>> = chosen.iter().map(|c| c.map(|j| slots[j].index)).collect();
+    let issues = assess_all(tools, &chosen, slots);
+    tools
+        .iter()
+        .zip(chosen)
+        .zip(issues)
+        .map(|((t, slot), issues)| MapChoice {
+            tool: t.tool,
+            slot,
+            issues,
         })
         .collect()
 }
@@ -289,10 +376,17 @@ pub(crate) mod tests {
         let mut v = sample_u1();
         v["filament_type"] = json!(["PLA", "PETG", "pla", "PLA"]);
         let cfg = parse_task_config(&v);
-        // A white PETG part goes to the PETG slot (2, white) even with whiter PLA elsewhere.
+        // A red PETG part goes to the only PETG slot (2, white) even though it is white,
+        // and says so.
         let p = propose(&[tool(0, "PETG", [0xFF, 0x00, 0x00])], &cfg.slots);
         assert_eq!(p[0].slot, Some(1));
-        assert!(p[0].issues.is_empty());
+        assert_eq!(
+            p[0].issues,
+            [MapIssue::ColourDiffers {
+                wanted: "red".into(),
+                loaded: "white".into()
+            }]
+        );
         // Case-insensitive type match: brown PLA picks the "pla" brown slot.
         let p = propose(&[tool(0, "PLA", [0x6F, 0x4C, 0x2F])], &cfg.slots);
         assert_eq!(p[0].slot, Some(2));
@@ -338,6 +432,85 @@ pub(crate) mod tests {
         assert_eq!(
             assess(&tool(0, "PLA", [0; 3]), Some(0), &cfg.slots),
             [MapIssue::SlotEmpty]
+        );
+    }
+
+    /// The review case: an orange and a blue PLA tool on a U1 holding yellow, white, brown
+    /// and black PLA. Upstream picks per tool and puts both on white; Mica gives each its
+    /// own slot and says the colors differ.
+    #[test]
+    fn tools_get_their_own_slots_while_same_type_slots_are_free() {
+        let cfg = parse_task_config(&sample_u1());
+        let tools = [
+            tool(0, "PLA", [0xFF, 0x80, 0x00]),
+            tool(1, "PLA", [0x20, 0x40, 0xF0]),
+        ];
+        let p = propose(&tools, &cfg.slots);
+        assert_ne!(p[0].slot, p[1].slot);
+        assert!(p.iter().all(|c| c.slot.is_some()));
+        for c in &p {
+            assert!(
+                c.issues
+                    .iter()
+                    .any(|i| matches!(i, MapIssue::ColourDiffers { .. })),
+                "{c:?}"
+            );
+            assert!(c.issues.iter().all(|i| !i.is_error()));
+        }
+        // Gold and black: black goes to the black slot, gold to yellow; no sharing.
+        let p = propose(
+            &[
+                tool(0, "PLA", [0xE8, 0xBC, 0x10]),
+                tool(1, "PLA", [0, 0, 0]),
+            ],
+            &cfg.slots,
+        );
+        assert_eq!(
+            p.iter().map(|c| c.slot).collect::<Vec<_>>(),
+            [Some(0), Some(3)]
+        );
+        assert!(p[1].issues.is_empty());
+        assert_eq!(
+            p[0].issues,
+            [MapIssue::ColourDiffers {
+                wanted: "gold".into(),
+                loaded: "yellow".into()
+            }]
+        );
+        assert_eq!(
+            p[0].issues[0].text(0, p[0].slot),
+            "T1: prints yellow instead of gold (slot 1)"
+        );
+    }
+
+    #[test]
+    fn more_tools_than_same_type_slots_share_and_say_so() {
+        let mut v = sample_u1();
+        v["filament_type"] = json!(["PLA", "PETG", "PETG", "PETG"]);
+        let cfg = parse_task_config(&v);
+        // Two PLA tools, one PLA slot: the second shares it rather than taking PETG.
+        let tools = [
+            tool(0, "PLA", [0xFF, 0xFF, 0x00]),
+            tool(1, "PLA", [0xF0, 0xF0, 0x00]),
+        ];
+        let p = propose(&tools, &cfg.slots);
+        assert_eq!(p[0].slot, Some(0));
+        assert_eq!(p[1].slot, Some(0));
+        assert_eq!(p[0].issues, [MapIssue::SharedSlot { with: vec![1] }]);
+        assert_eq!(p[1].issues[0], MapIssue::SharedSlot { with: vec![0] });
+        assert_eq!(
+            p[0].issues[0].text(0, Some(0)),
+            "T1: same slot 1 as T2, so they print in one color"
+        );
+        // A manual choice that shares is flagged the same way; moving one away clears it.
+        let issues = assess_all(&tools, &[Some(0), Some(0)], &cfg.slots);
+        assert!(matches!(issues[1][0], MapIssue::SharedSlot { .. }));
+        let issues = assess_all(&tools, &[Some(0), Some(1)], &cfg.slots);
+        assert!(
+            issues
+                .iter()
+                .flatten()
+                .all(|i| !matches!(i, MapIssue::SharedSlot { .. }))
         );
     }
 

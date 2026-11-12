@@ -183,7 +183,8 @@ fn a_failed_slice_shows_its_reason_until_the_next_edit() {
         .expect("an error notification");
     assert_eq!(n.title, "Slice failed: brim doesn't fit on the bed");
     assert_eq!(n.text, error.message);
-    assert!(n.actions.iter().any(|(l, _)| l == "Move inside"));
+    assert!(n.actions.iter().any(|(l, _)| l == "Move inside and slice"));
+    assert!(!n.actions.iter().any(|(l, _)| l == "Slice again"));
     // The same words as `mica slice` (both go through `PreparedPlate::finish`).
     let out = std::env::temp_dir().join(format!("mica-slice-error-{}.gcode", std::process::id()));
     let cli = mica_cli::run(
@@ -229,6 +230,54 @@ fn a_failed_slice_shows_its_reason_until_the_next_edit() {
             .visible(Some(app.plates.current().id))
             .iter()
             .any(|n| n.level == Level::Error)
+    );
+}
+
+/// D5: an object outside the bed fails the slice once: one error card that says where it
+/// sticks out and offers the fixes (no "Slice again", which would fail the same way); no
+/// separate warning card; the fix slices again by itself.
+#[test]
+fn an_object_outside_the_bed_is_one_card_with_its_fixes() {
+    let ctx = egui::Context::default();
+    let mut app = editor(&ctx);
+    app.prefs.auto_slice = false;
+    place(&mut app, 300., 110.);
+    slice(&mut app, &ctx);
+    let plate = app.plates.current();
+    assert!(plate.slice_error.is_some());
+    let shown = app.notifications.visible(Some(plate.id));
+    let errors: Vec<_> = shown.iter().filter(|n| n.level == Level::Error).collect();
+    assert_eq!(
+        errors.len(),
+        1,
+        "{:?}",
+        shown.iter().map(|n| &n.title).collect::<Vec<_>>()
+    );
+    let n = errors[0];
+    assert!(n.text.contains("sticks out"), "{}", n.text);
+    let labels: Vec<&str> = n.actions.iter().map(|(l, _)| l.as_str()).collect();
+    assert!(labels.contains(&"Move inside and slice"), "{labels:?}");
+    assert!(labels.contains(&"Arrange"), "{labels:?}");
+    assert!(!labels.contains(&"Slice again"), "{labels:?}");
+    assert!(
+        !shown
+            .iter()
+            .any(|w| w.level == Level::Warning && w.title.contains("outside the printable area")),
+        "the outside warning is folded into the error"
+    );
+    // The fix moves it and slices.
+    let (id, action) = n
+        .actions
+        .iter()
+        .find(|(l, _)| l == "Move inside and slice")
+        .map(|(_, a)| (n.id, a.clone()))
+        .unwrap();
+    app.run_notification_action(id, action, &ctx);
+    wait_idle(&mut app, &ctx);
+    assert!(
+        app.finished().is_some(),
+        "{:?}",
+        app.plates.current().slice_error
     );
 }
 

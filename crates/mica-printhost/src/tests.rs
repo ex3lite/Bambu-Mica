@@ -1139,3 +1139,127 @@ fn preflight_requires_reported_t0_and_distinguishes_empty_from_unknown_inventory
     host.tools = None;
     assert_eq!(host.preflight(&job)[0].kind, IssueKind::UnknownTools);
 }
+
+/// A real loopback HTTP server for the upload stall limit: reads the request headers, then
+/// the body at `chunk` bytes per `pause` (or stops reading after `stop_after` bytes), and
+/// answers 201 once the whole body is in.
+fn slow_server(chunk: usize, pause: Duration, stop_after: Option<usize>) -> String {
+    use std::io::{BufRead, BufReader};
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    thread::spawn(move || {
+        let Ok((mut stream, _)) = listener.accept() else {
+            return;
+        };
+        let mut reader = BufReader::new(stream.try_clone().unwrap());
+        let mut length = 0usize;
+        loop {
+            let mut line = String::new();
+            if reader.read_line(&mut line).unwrap_or(0) == 0 {
+                return;
+            }
+            if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                length = v.trim().parse().unwrap();
+            }
+            if line == "\r\n" {
+                break;
+            }
+        }
+        let mut buf = vec![0u8; chunk];
+        let mut read = 0;
+        while read < length {
+            if stop_after.is_some_and(|s| read >= s) {
+                thread::sleep(Duration::from_secs(5));
+                return;
+            }
+            let n = (length - read).min(chunk);
+            if reader.read_exact(&mut buf[..n]).is_err() {
+                return;
+            }
+            read += n;
+            thread::sleep(pause);
+        }
+        let _ = stream
+            .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    });
+    address
+}
+
+fn slow_host(address: String, stall: Duration) -> PrusaLink {
+    PrusaLink::new(
+        PrinterConfig {
+            name: "slow".into(),
+            kind: PrinterKind::PrusaLink,
+            address,
+            credentials: Credentials::None,
+        },
+        Timeouts {
+            upload: stall,
+            ..Timeouts::default()
+        },
+    )
+    .unwrap()
+}
+
+#[test]
+fn a_slow_upload_may_take_longer_than_the_stall_limit() {
+    let file = Temp::new(&vec![b'X'; 4 * 1024 * 1024]);
+    let address = slow_server(64 * 1024, Duration::from_millis(10), None);
+    let h = slow_host(address, Duration::from_millis(300));
+    let start = Instant::now();
+    let job = h.upload(&file.0, "slow.gcode", false).unwrap();
+    assert_eq!(job.name, "slow.gcode");
+    assert!(
+        start.elapsed() > Duration::from_millis(300),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn a_stalled_upload_fails_after_the_stall_limit_and_says_how_far_it_got() {
+    let file = Temp::new(&vec![b'X'; 32 * 1024 * 1024]);
+    let address = slow_server(64 * 1024, Duration::ZERO, Some(64 * 1024));
+    let h = slow_host(address, Duration::from_millis(300));
+    let start = Instant::now();
+    let mut last = 0;
+    let e = h
+        .upload_with_progress(&file.0, "stuck.gcode", true, &mut |p| last = p.sent)
+        .unwrap_err();
+    assert_eq!(e.kind, ErrorKind::Unreachable);
+    assert!(e.is_stall(), "{e}");
+    assert!(e.message.contains("of 32.0 MB"), "{e}");
+    assert!(last > 0 && last < 32 * 1024 * 1024);
+    assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        start.elapsed()
+    );
+}
+
+#[test]
+fn a_canceled_upload_stops_streaming() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let file = Temp::new(&vec![b'X'; 8 * 1024 * 1024]);
+    let address = slow_server(64 * 1024, Duration::from_millis(20), None);
+    let h = slow_host(address, Duration::from_secs(5));
+    let flag = Arc::new(AtomicBool::new(false));
+    let start = Instant::now();
+    let e = cancellable(&flag, || {
+        h.upload_with_progress(&file.0, "cancel.gcode", true, &mut |p| {
+            if p.sent > 1024 * 1024 {
+                flag.store(true, Ordering::Relaxed);
+            }
+        })
+    })
+    .unwrap_err();
+    assert!(e.is_canceled(), "{e}");
+    assert!(!e.is_stall());
+    assert!(
+        start.elapsed() < Duration::from_secs(4),
+        "{:?}",
+        start.elapsed()
+    );
+    // The flag only applies inside `cancellable`.
+    assert!(!crate::http::canceled());
+}

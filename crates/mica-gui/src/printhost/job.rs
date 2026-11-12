@@ -20,8 +20,13 @@ use mica_printhost::{
 };
 use std::{
     path::PathBuf,
-    sync::{Arc, mpsc},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
+    time::Instant,
 };
 
 /// Keeps a slice's temporary folder (and so its file) alive.
@@ -234,6 +239,87 @@ fn read_slicer(h: &dyn mica_printhost::PrinterHost, remote: &str) -> Option<Stri
     None
 }
 
+/// The upload's speed: an average over the last few seconds, for the rate and time left.
+#[derive(Clone, Debug, Default)]
+pub struct UploadClock {
+    /// When the last sample was taken and how much had been sent then.
+    last: Option<(Instant, u64)>,
+    /// Bytes per second, smoothed.
+    rate: Option<f64>,
+}
+impl UploadClock {
+    /// A progress report: `sent` bytes so far at `now`.
+    pub fn sample(&mut self, now: Instant, sent: u64) {
+        let Some((at, before)) = self.last else {
+            self.last = Some((now, sent));
+            return;
+        };
+        let dt = now.duration_since(at).as_secs_f64();
+        // Short gaps say little; a sample every half second is plenty.
+        if dt < 0.5 {
+            return;
+        }
+        let now_rate = sent.saturating_sub(before) as f64 / dt;
+        self.rate = Some(match self.rate {
+            Some(r) => r * 0.7 + now_rate * 0.3,
+            None => now_rate,
+        });
+        self.last = Some((now, sent));
+    }
+    /// `0.8 MB/s · about 20 s left` once the rate is known.
+    pub fn text(&self, sent: u64, total: u64) -> Option<String> {
+        rate_text(self.rate?, total.saturating_sub(sent))
+    }
+}
+
+/// `0.8 MB/s · about 20 s left`; `None` while nothing moves.
+pub fn rate_text(bytes_per_s: f64, left: u64) -> Option<String> {
+    if bytes_per_s.is_nan() || bytes_per_s <= 0. {
+        return None;
+    }
+    let mb = bytes_per_s / 1_048_576.;
+    let rate = if mb < 10. {
+        format!("{mb:.1} MB/s")
+    } else {
+        format!("{mb:.0} MB/s")
+    };
+    let secs = (left as f64 / bytes_per_s).ceil();
+    let left = if secs < 1. {
+        return Some(rate);
+    } else if secs < 60. {
+        format!("about {} s left", (secs / 5.).ceil() as u64 * 5)
+    } else if secs < 3600. {
+        format!("about {} min left", (secs / 60.).round().max(1.) as u64)
+    } else {
+        let m = (secs / 60.).round() as u64;
+        format!("about {} h {} min left", m / 60, m % 60)
+    };
+    Some(format!("{rate} · {left}"))
+}
+
+/// `31.4 MB` (MiB, as the progress line counts).
+pub fn megabytes(bytes: u64) -> String {
+    let mb = bytes as f64 / 1_048_576.;
+    if mb < 10. {
+        format!("{mb:.1} MB")
+    } else {
+        format!("{mb:.0} MB")
+    }
+}
+
+/// Why "Start printing after upload" is off and greyed out while the printer is in `state`
+/// (`None`: it can start).
+pub fn start_blocked(state: mica_printhost::PrinterState) -> Option<&'static str> {
+    use mica_printhost::PrinterState as S;
+    match state {
+        S::Idle | S::Finished => None,
+        S::Printing => Some("not possible while the printer is printing"),
+        S::Paused => Some("not possible while a print is paused"),
+        S::Error => Some("not possible while the printer reports an error"),
+        S::Offline => Some("not possible while the printer is offline"),
+    }
+}
+
 /// Who the dialog talks to, for messages and the connection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Target {
@@ -268,6 +354,21 @@ pub struct Dialog {
     pub identity_reports: Option<mpsc::Sender<SlicerReport>>,
     /// This plate / All plates, when the project has several plates with objects.
     pub plates: Option<Plates>,
+    /// One line under the title: plate, object, print time and filament
+    /// (`Plate 1 · 3DBenchy · 1h 39m · 12.1 g`).
+    pub summary: Option<String>,
+    /// The filament loading plan when the job swaps filaments on a tool, shown under the
+    /// summary line (set by the app from the plate's loading-plan text; `None`: no swaps).
+    pub loading_plan: Option<String>,
+    /// The preflight found the printer busy and turned "Start printing" off; a later check
+    /// that finds it free turns it back on.
+    pub start_held: bool,
+    /// Set to stop the running upload ("Cancel upload").
+    cancel: Option<Arc<AtomicBool>>,
+    /// The running upload's rate.
+    pub clock: UploadClock,
+    /// Whether the running upload was asked to start the print.
+    printing: bool,
     rx: Option<mpsc::Receiver<(u64, Event)>>,
     /// Sending all plates: events tagged with the file's index.
     batch_rx: Option<mpsc::Receiver<(u64, usize, Event)>>,
@@ -290,6 +391,12 @@ impl Dialog {
             reported_model: None,
             identity_reports: None,
             plates: None,
+            summary: None,
+            loading_plan: None,
+            start_held: false,
+            cancel: None,
+            clock: UploadClock::default(),
+            printing: false,
             rx: None,
             batch_rx: None,
             generation: 0,
@@ -724,6 +831,10 @@ impl Dialog {
         }
         self.generation += 1;
         self.stage = Stage::Uploading { sent: 0, total: 0 };
+        self.clock = UploadClock::default();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = Some(cancel.clone());
+        self.printing = self.start_after;
         let connect = match connect {
             Ok(c) => c,
             Err(e) => return self.unavailable(e),
@@ -776,7 +887,7 @@ impl Dialog {
                                 wake();
                             }
                         };
-                        match (&mapped, h.as_u1()) {
+                        mica_printhost::cancellable(&cancel, || match (&mapped, h.as_u1()) {
                             (Some(o), Some(u1)) => {
                                 match u1.start_with_mapping(&path, &remote, o, &mut report) {
                                     Ok(s) => Event::StartedU1(s),
@@ -799,7 +910,7 @@ impl Dialog {
                                     Err(e) => Event::UploadFailed(e),
                                 }
                             }
-                        }
+                        })
                     }
                 };
                 let uploaded = matches!(event, Event::Uploaded(_) | Event::StartedU1(_));
@@ -821,6 +932,46 @@ impl Dialog {
                 drop(hold);
             })
             .ok();
+    }
+
+    /// "Cancel upload": stops the running upload. The dialog says at once how far it got;
+    /// the thread stops at its next block and its answer is ignored.
+    pub fn cancel_upload(&mut self) {
+        let Stage::Uploading { sent, total } = self.stage else {
+            return;
+        };
+        if let Some(c) = self.cancel.take() {
+            c.store(true, Ordering::Relaxed);
+        }
+        self.generation += 1;
+        self.rx = None;
+        let name = self
+            .target
+            .as_ref()
+            .map_or("the printer".to_string(), |t| t.name.clone());
+        self.stage = Stage::Failed(Explanation {
+            headline: if total > 0 && sent < total {
+                format!(
+                    "Upload canceled at {} of {}",
+                    megabytes(sent),
+                    megabytes(total)
+                )
+            } else {
+                "Upload canceled".into()
+            },
+            advice: if total > 0 && sent >= total {
+                format!(
+                    "The whole file had already been sent, so {name} may keep it{}. Check the \
+                     Machine view.",
+                    if self.printing { " and start it" } else { "" }
+                )
+            } else {
+                format!(
+                    "Nothing was started. Part of the file may be left on {name}; sending again \
+                     replaces it."
+                )
+            },
+        });
     }
 
     /// Applies the threads' events; true when the stage changed.
@@ -893,6 +1044,17 @@ impl Dialog {
                 if self.u1.is_some() {
                     p.rows.clear();
                 }
+                // A busy printer cannot start the job: default to uploading only (Prusa
+                // Connect has its own queue and is never checked here).
+                if start_blocked(p.state).is_some() {
+                    if self.start_after {
+                        self.start_after = false;
+                        self.start_held = true;
+                    }
+                } else if self.start_held {
+                    self.start_after = true;
+                    self.start_held = false;
+                }
                 self.stage = Stage::Checked(Box::new(p));
             }
             (Stage::Checking, Event::Checked(Err(e))) => {
@@ -905,6 +1067,7 @@ impl Dialog {
                 });
             }
             (Stage::Uploading { .. }, Event::Progress(sent, total)) => {
+                self.clock.sample(Instant::now(), sent);
                 self.stage = Stage::Uploading { sent, total };
             }
             (Stage::Uploading { .. }, Event::Uploaded(job)) => {
@@ -924,8 +1087,18 @@ impl Dialog {
                     warning: false,
                 };
             }
-            (Stage::Uploading { .. }, Event::UploadFailed(e)) => {
-                self.stage = Stage::Failed(explained(&e));
+            (&Stage::Uploading { sent, total }, Event::UploadFailed(e)) => {
+                self.stage = Stage::Failed(upload_failure(
+                    &e,
+                    explained(&e),
+                    &target.name,
+                    self.printing,
+                    (sent, total),
+                ));
+                // A busy printer refused the start: offer the upload alone next.
+                if e.kind == mica_printhost::ErrorKind::Busy && self.printing {
+                    self.start_after = false;
+                }
             }
             (Stage::Uploading { .. }, Event::Unavailable(e)) => {
                 self.stage = Stage::Failed(Explanation {
@@ -937,6 +1110,54 @@ impl Dialog {
         }
         true
     }
+}
+
+/// What a failed single upload says, where the general explanation is not enough: a
+/// stall says how far it got, and a busy printer that refused a start says what Mica knows
+/// about the file. `(sent, total)` is the last progress seen.
+pub fn upload_failure(
+    e: &Error,
+    general: Explanation,
+    name: &str,
+    printing: bool,
+    (sent, total): (u64, u64),
+) -> Explanation {
+    if e.is_stall() {
+        return Explanation {
+            headline: if total > 0 {
+                format!(
+                    "Upload stalled at {} of {}",
+                    megabytes(sent),
+                    megabytes(total)
+                )
+            } else {
+                "Upload stalled".into()
+            },
+            advice: format!(
+                "{name} stopped accepting data for {} s. Nothing was started; part of the file \
+                 may be on the printer (sending again replaces it). A weak Wi-Fi link is the \
+                 usual cause.",
+                mica_printhost::Timeouts::default().upload.as_secs()
+            ),
+        };
+    }
+    if e.kind == mica_printhost::ErrorKind::Busy && printing {
+        let status = e.http_status.map(|s| format!("{s}: ")).unwrap_or_default();
+        return Explanation {
+            headline: format!("{status}{name} is busy and did not start the print"),
+            advice: if total > 0 && sent >= total {
+                "The whole file was sent, but Mica cannot tell whether the printer kept it. \
+                 Check its file list in the Machine view, or send it again with \"Upload only\"."
+                    .into()
+            } else {
+                "The printer refused before the whole file was sent, so it is not on the \
+                 printer. Send it with \"Upload only\" and start it when the current job is \
+                 done."
+                    .into()
+            },
+        };
+    }
+    general
 }
 
 /// The read-only checks, on the worker thread.
@@ -1047,6 +1268,136 @@ mod tests {
             }
         );
         assert_eq!(*fake.state.lock().unwrap(), PrinterState::Printing);
+    }
+
+    /// D3: a busy printer turns "Start printing" off (upload only); a check that finds it
+    /// free again turns it back on. A start the user had turned off stays off.
+    #[test]
+    fn a_busy_printer_defaults_to_upload_only() {
+        let mut d = Dialog::new(file(), "x".into());
+        d.choose(Some(target()));
+        let fake = Arc::new(Fake::new(PrinterState::Printing, 5));
+        let f = fake.clone();
+        let connect: Connector =
+            Arc::new(move || Ok(Box::new(Handle(f.clone())) as Box<dyn PrinterHost>));
+        d.check(Ok(connect.clone()), || {});
+        settle(&mut d);
+        let p = d.preflight().expect("checked");
+        assert_eq!(
+            start_blocked(p.state),
+            Some("not possible while the printer is printing")
+        );
+        assert!(!d.start_after && d.start_held);
+        assert!(d.can_upload());
+        *fake.state.lock().unwrap() = PrinterState::Idle;
+        d.check(Ok(connect.clone()), || {});
+        settle(&mut d);
+        assert!(d.start_after && !d.start_held);
+        d.start_after = false;
+        d.check(Ok(connect), || {});
+        settle(&mut d);
+        assert!(!d.start_after);
+    }
+
+    /// D1 / D3: a stall says how far it got; a busy printer refusing a start says whether
+    /// the file can be on it and switches to upload only; a cancel says the same at once.
+    #[test]
+    fn upload_failures_say_how_far_they_got() {
+        let mut d = Dialog::new(file(), "x".into());
+        d.choose(Some(target()));
+        d.printing = true;
+        d.stage = Stage::Uploading {
+            sent: 33 * 1_048_576 / 10,
+            total: 48 * 1_048_576,
+        };
+        assert!(d.apply(Event::UploadFailed(Error {
+            kind: ErrorKind::Unreachable,
+            message:
+                "upload stalled at 3.3 MB of 48.0 MB: the printer accepted no data for 30 s".into(),
+            http_status: None,
+        })));
+        match &d.stage {
+            Stage::Failed(x) => {
+                assert_eq!(x.headline, "Upload stalled at 3.3 MB of 48 MB");
+                assert!(x.advice.contains("XL stopped accepting data for 30 s"));
+                assert!(x.advice.contains("Nothing was started"));
+            }
+            s => panic!("{s:?}"),
+        }
+        // 409 after the whole body: Mica cannot know whether the file stayed.
+        d.stage = Stage::Uploading {
+            sent: 4096,
+            total: 4096,
+        };
+        assert!(d.start_after);
+        assert!(d.apply(Event::UploadFailed(Error {
+            kind: ErrorKind::Busy,
+            message: "printer returned HTTP 409".into(),
+            http_status: Some(409),
+        })));
+        match &d.stage {
+            Stage::Failed(x) => {
+                assert_eq!(x.headline, "409: XL is busy and did not start the print");
+                assert!(x.advice.contains("cannot tell whether the printer kept it"));
+            }
+            s => panic!("{s:?}"),
+        }
+        assert!(!d.start_after, "the retry is an upload only");
+        // Cancel mid-way.
+        d.stage = Stage::Uploading {
+            sent: 1_048_576,
+            total: 4 * 1_048_576,
+        };
+        d.cancel_upload();
+        match &d.stage {
+            Stage::Failed(x) => {
+                assert_eq!(x.headline, "Upload canceled at 1.0 MB of 4.0 MB");
+                assert!(x.advice.starts_with("Nothing was started"));
+            }
+            s => panic!("{s:?}"),
+        }
+        // A real upload canceled through the flag: its late answer is ignored.
+        let fake = Arc::new(Fake::new(PrinterState::Idle, 5));
+        let f = fake.clone();
+        d.stage = Stage::Failed(Explanation {
+            headline: String::new(),
+            advice: String::new(),
+        });
+        d.upload(
+            Ok(Arc::new(move || {
+                thread::sleep(Duration::from_millis(50));
+                Ok(Box::new(Handle(f.clone())) as Box<dyn PrinterHost>)
+            })),
+            || {},
+        );
+        d.cancel_upload();
+        thread::sleep(Duration::from_millis(150));
+        assert!(!d.poll());
+        assert!(matches!(d.stage, Stage::Failed(_)));
+    }
+
+    #[test]
+    fn upload_rate_and_time_left_read_plainly() {
+        assert_eq!(rate_text(0., 100), None);
+        let mb = 1_048_576.;
+        assert_eq!(
+            rate_text(0.8 * mb, 16 * 1_048_576).as_deref(),
+            Some("0.8 MB/s · about 20 s left")
+        );
+        assert_eq!(
+            rate_text(0.5 * mb, 60 * 1_048_576).as_deref(),
+            Some("0.5 MB/s · about 2 min left")
+        );
+        assert_eq!(rate_text(12. * mb, 0).as_deref(), Some("12 MB/s"));
+        let mut c = UploadClock::default();
+        let t = Instant::now();
+        c.sample(t, 0);
+        assert_eq!(c.text(0, 100), None);
+        c.sample(t + Duration::from_secs(1), 1_048_576);
+        assert_eq!(
+            c.text(1_048_576, 3 * 1_048_576).as_deref(),
+            Some("1.0 MB/s · about 5 s left")
+        );
     }
 
     #[test]

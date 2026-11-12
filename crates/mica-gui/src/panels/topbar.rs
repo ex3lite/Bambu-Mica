@@ -466,6 +466,28 @@ impl App {
         // An opened G-code file has no Prepare: closing it returns to the plate.
         let doc = self.viewing_gcode();
         let ctx = ui.ctx().clone();
+        // Jobs running on the printers Mica watches: a dot on the Machine tab.
+        let running: Vec<String> = self
+            .printers
+            .running()
+            .into_iter()
+            .map(|(name, s)| {
+                let mut line = format!("{name} printing");
+                if let Some(j) = &s.job_name {
+                    line.push_str(&format!(" {j}"));
+                }
+                if let Some(p) = s.progress {
+                    line.push_str(&format!(" · {p:.0} %"));
+                }
+                if let Some(l) = s.remaining.filter(|l| *l > 0.) {
+                    line.push_str(&format!(
+                        " · {} left",
+                        crate::preview::stats::format_time(l)
+                    ));
+                }
+                line
+            })
+            .collect();
         let current = if self.library.shown {
             3
         } else if self.machine {
@@ -516,7 +538,15 @@ impl App {
                 font.clone(),
                 color,
             );
-            let response = response.on_hover_text(if i == 0 && doc {
+            let running_tip = (i == 2 && !running.is_empty()).then(|| {
+                ui.painter().circle_filled(
+                    Pos2::new(r.right() - 9., r.center().y),
+                    3.5,
+                    p.accent_bright,
+                );
+                running.join("\n")
+            });
+            let tip = if i == 0 && doc {
                 "Close the G-code file to arrange and set up the plate"
             } else if i == 0 {
                 "Arrange and set up the plate (Tab)"
@@ -530,7 +560,11 @@ impl App {
                 "Slice the plate, then show the toolpaths (Tab)"
             } else {
                 "Add a model to the plate, then slice it to see the toolpaths"
-            });
+            };
+            let response = match running_tip {
+                Some(jobs) => response.on_hover_text(format!("{tip}\n\n{jobs}")),
+                None => response.on_hover_text(tip),
+            };
             if enabled && response.clicked() {
                 self.library.shown = i == 3;
                 if i == 3 {

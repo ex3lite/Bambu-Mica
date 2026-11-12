@@ -24,7 +24,7 @@ mod websocket;
 
 pub use camera::{CameraInfo, CameraService, is_rtsp, web_origin};
 pub use connect::{CONNECT_URL, PrusaConnect};
-pub use http::fetch_snapshot;
+pub use http::{cancellable, fetch_snapshot};
 pub use moonraker::Moonraker;
 pub use preflight::{Issue, IssueKind, JobRequirements, ToolRequirement, preflight};
 pub use prusa::PrusaLink;
@@ -91,6 +91,9 @@ pub struct PrinterConfig {
 pub struct Timeouts {
     pub connect: Duration,
     pub request: Duration,
+    /// The upload's stall limit, not a cap on the whole upload: an upload fails when the
+    /// printer accepts no file data for this long (and when it does not answer within twice
+    /// this after the last byte). A big file over a slow link may take as long as it needs.
     pub upload: Duration,
 }
 impl Default for Timeouts {
@@ -98,7 +101,7 @@ impl Default for Timeouts {
         Self {
             connect: Duration::from_secs(5),
             request: Duration::from_secs(10),
-            upload: Duration::from_secs(60),
+            upload: Duration::from_secs(30),
         }
     }
 }
@@ -124,6 +127,15 @@ impl Error {
             message: message.into(),
             http_status: None,
         }
+    }
+    /// An upload that stopped because the printer accepted no data for the stall limit
+    /// (`Timeouts::upload`). The kind is `Unreachable`; the message says how far it got.
+    pub fn is_stall(&self) -> bool {
+        self.message.starts_with(http::STALLED)
+    }
+    /// An upload stopped by its `cancellable` flag.
+    pub fn is_canceled(&self) -> bool {
+        self.message == http::CANCELED
     }
 }
 impl fmt::Display for Error {

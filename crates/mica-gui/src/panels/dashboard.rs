@@ -78,8 +78,8 @@ fn degrees(t: &Temperature) -> String {
 pub fn state_pill(p: &theme::Palette, live: Option<&Live>) -> (&'static str, Color32) {
     let failed = live.is_some_and(Live::failed);
     let state = live.and_then(|l| l.status.as_ref()).map(|s| s.state);
-    if failed {
-        ("No answer", theme::DANGER)
+    if let Some(l) = live.filter(|_| failed) {
+        (machine::failure_word(l), theme::DANGER)
     } else if live.is_none() || state.is_none() {
         ("Connecting…", p.muted)
     } else {
@@ -170,7 +170,21 @@ impl App {
         let choice = match cameras::choose(&printer, reported.as_deref(), role) {
             Ok(c) => c,
             Err(NoCamera::Unknown) => {
-                centre_text(ui, "Looking for a camera…", p.muted);
+                // A refused key means no answer about cameras either: say so, not "looking".
+                let refused = self
+                    .printers
+                    .live(index)
+                    .and_then(|l| l.error.as_ref())
+                    .is_some_and(|e| e.kind == mica_printhost::ErrorKind::Unauthorised);
+                centre_text(
+                    ui,
+                    if refused {
+                        "No camera until the printer accepts the key"
+                    } else {
+                        "Looking for a camera…"
+                    },
+                    p.muted,
+                );
                 return;
             }
             Err(NoCamera::None) => {

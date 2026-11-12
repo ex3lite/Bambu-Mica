@@ -50,8 +50,14 @@ on older firmware. No upload/control command is retried after a transport failur
 only by the connection and caller; the crate never saves them. Moonraker supports an optional
 `X-Api-Key`, or no credentials; Prusa digest credentials are rejected for Moonraker.
 
-Defaults: 5 seconds to connect, 10 seconds for an ordinary request, 60 seconds for the upload request
-(including its response). All three can be changed through `Timeouts`; zero is rejected. Uploads
+Defaults: 5 seconds to connect, 10 seconds for an ordinary request, and a 30-second **stall limit**
+for uploads: an upload has no total time limit, it fails only when the printer accepts no file data
+for 30 seconds (each socket write may block that long; a custom ureq connector applies it) or does
+not answer within 60 seconds of the last byte. A stalled upload is `Unreachable` with
+`Error::is_stall()` and a message that says how far it got (`upload stalled at 31.4 MB of 48.0 MB:
+…`). All three can be changed through `Timeouts`; zero is rejected. `cancellable(flag, || …)` runs an
+upload so that setting the flag from another thread stops it at the next block
+(`Error::is_canceled()`; a U1 start that was not sent yet is not sent). Uploads
 stream file bytes, use explicit Content-Length and report file bytes read to the network through
 `UploadProgress { sent, total }`. Progress reaching 100% is **not** printer acknowledgement. The
 callback runs synchronously on the calling thread and must not panic or block. Multipart overhead
@@ -137,7 +143,9 @@ been confirmed. No RFID data is synthesized.
 
 **Starting with a slot map** (`SnapmakerU1::start_with_mapping`, `src/u1.rs`): the G-code names
 T0…T3; the user (or the proposal, `src/u1_mapping.rs`, ported from Snapmaker Orca's
-`compute_color_match`: same type, then nearest CIEDE2000 color) picks the slot for each used tool.
+`compute_color_match`: same type, then nearest CIEDE2000 color; unlike upstream the tools are
+matched together, so two tools only share a slot when no free slot of their type is left) picks
+the slot for each used tool.
 Mica uploads with `print` unset, reads the firmware version (`GET /machine/system_info` →
 `system_info.product_info.firmware_version`, else a plain dotted version in `/printer/info`), then:
 

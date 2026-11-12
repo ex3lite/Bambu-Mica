@@ -349,6 +349,41 @@ pub fn length(mm: f64) -> String {
     }
 }
 
+/// What the colors of one sliced plate cost, for Preview › Totals: the tool changes and what
+/// the prime / wipe tower took, as (label, value, hover). Empty for a one-tool plate.
+pub fn tool_change_rows(s: &crate::worker::Summary) -> Vec<(String, String, String)> {
+    let mut rows = vec![];
+    if s.tools.len() < 2 && s.tool_changes == 0 {
+        return rows;
+    }
+    if s.tool_changes > 0 {
+        rows.push((
+            "Tool changes".to_string(),
+            s.tool_changes.to_string(),
+            "Each one costs time and purge filament".to_string(),
+        ));
+    }
+    let tower: f64 = s.tools.iter().map(|t| t.tower_grams).sum();
+    if let Some(name) = &s.tower
+        && tower > 0.
+    {
+        let share = if s.grams > 0. {
+            tower / s.grams * 100.
+        } else {
+            0.
+        };
+        rows.push((
+            name.clone(),
+            format!("{} · {share:.0} % of all", weight(tower)),
+            format!(
+                "Of the filament above, what the {} took: priming and purging at tool changes",
+                name.to_lowercase()
+            ),
+        ));
+    }
+    rows
+}
+
 fn plural(n: usize, word: &str) -> String {
     if n == 1 {
         word.to_string()
@@ -362,6 +397,33 @@ mod tests {
     use super::*;
     use crate::worker::{Summary, ToolUsage};
     use std::sync::Arc;
+
+    /// D6: a two-tool plate shows its tool changes and tower in Preview › Totals; one tool
+    /// shows nothing extra.
+    #[test]
+    fn tool_change_rows_for_one_multi_tool_plate() {
+        let tool = |tool, grams, tower_grams| ToolUsage {
+            tool,
+            grams,
+            tower_grams,
+            ..Default::default()
+        };
+        let mut s = Summary {
+            grams: 7.7,
+            tools: vec![tool(0, 4.3, 1.5), tool(1, 3.4, 1.4)],
+            tool_changes: 99,
+            tower: Some("Prime tower".into()),
+            ..Default::default()
+        };
+        let rows = tool_change_rows(&s);
+        assert_eq!(rows[0].0, "Tool changes");
+        assert_eq!(rows[0].1, "99");
+        assert_eq!(rows[1].0, "Prime tower");
+        assert_eq!(rows[1].1, "2.9 g · 38 % of all");
+        s.tools.truncate(1);
+        s.tool_changes = 0;
+        assert!(tool_change_rows(&s).is_empty());
+    }
 
     fn plate(index: usize, name: Option<&str>, status: PlateStatus) -> Plate {
         Plate {

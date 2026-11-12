@@ -2750,8 +2750,10 @@ impl App {
                 if !warnings.is_empty() {
                     // An export reports its file here; anything else is an import warning.
                     for w in &warnings {
-                        if w.starts_with("Exported ") {
-                            self.notify_info(w.clone());
+                        if let Some(path) = w.strip_prefix("Exported ") {
+                            self.notify(crate::plate_batch::export_notice(std::path::Path::new(
+                                path,
+                            )));
                         } else {
                             self.notify(
                                 crate::notifications::Notification::new(
@@ -4126,6 +4128,7 @@ impl App {
                         clearance: &clearance,
                         warned: &warned,
                         failed,
+                        outdated: self.plates.current().previous.is_some(),
                         movable: &movable,
                         adhesion_outlines: &adhesion_outlines,
                     },
@@ -4755,11 +4758,17 @@ impl App {
             self.gcode_chip(&ctx);
         }
         self.dialogs(&ctx);
-        // The 3D view's corner, above the totals card (Prepare) or the legend's foot.
+        // The 3D view's corner, above the totals card and the hint row (Prepare) or the
+        // legend's foot.
         let r = self.viewport_rect;
         let corner = egui::pos2(
             r.right() - 14.,
-            r.bottom() - if self.preview { 40. } else { 74. },
+            r.bottom()
+                - if self.preview {
+                    40.
+                } else {
+                    crate::notifications::prepare_bottom(&ctx)
+                },
         );
         self.notifications_ui(&ctx, corner, true);
         self.sync_recent_colours(&ctx);

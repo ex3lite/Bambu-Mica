@@ -129,6 +129,9 @@ pub struct Scene<'a> {
     pub warned: &'a [(usize, String)],
     /// The current plate's slice failed: the reason in a few words, for the totals card.
     pub failed: Option<String>,
+    /// The current plate changed since its last slice (the header keeps the old totals):
+    /// the totals card says "out of date" rather than "not sliced yet".
+    pub outdated: bool,
     /// Objects (scene indices) past the bed's edge, or with a skirt or brim past it, that fit
     /// when moved: their menu offers "Move inside".
     pub movable: &'a [usize],
@@ -3186,10 +3189,11 @@ impl Viewport {
             )
         } else if let Some(progress) = scene.progress {
             (format!("slicing… {:.0} %", progress * 100.), None)
-        } else if let Some(reason) = &scene.failed {
-            ("slice failed".into(), Some(reason.clone()))
-        } else if scene.objects.is_empty() {
+        } else if scene.failed.is_some() || scene.objects.is_empty() {
+            // A failed slice is said by its notification and the header; not a fourth time.
             return;
+        } else if scene.outdated {
+            ("out of date · slice again".into(), None)
         } else {
             ("not sliced yet".into(), None)
         };

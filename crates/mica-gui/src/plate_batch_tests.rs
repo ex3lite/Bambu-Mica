@@ -272,7 +272,7 @@ fn export_all_writes_one_file_per_plate_named_and_equal_to_single_exports() {
         app.notifications
             .list
             .iter()
-            .any(|n| n.title.starts_with("Exported 3 files to ")
+            .any(|n| n.title == "Exported 3 files"
                 && n.actions
                     .iter()
                     .any(|(l, _)| l == crate::plate_batch::reveal_label())),
@@ -743,9 +743,11 @@ fn send_all_case(printer: Option<&str>, flag: &str, kind: Kind, ext: &str) {
     app.finish_upload_all();
     assert!(app.print_job.is_none() && !app.dialogs.print);
     assert!(
-        app.notifications.list.iter().any(|n| n
-            .title
-            .starts_with("Uploaded 3 plates to Mock · Plate 1 printing")),
+        app.notifications
+            .list
+            .iter()
+            .any(|n| n.title == "Plate 1 printing on Mock"
+                && n.text.starts_with("Uploaded 3 plates to Mock")),
         "{:?}",
         app.notifications
             .list
@@ -920,5 +922,35 @@ fn statuses_read_without_color() {
     assert_eq!(
         Totals::of(&[PlateStatus::NotSliced]).note(),
         "none sliced yet"
+    );
+}
+
+/// D9: an export says the outcome first, the folder on the next line (home as `~`), and a
+/// plate left out on a line of its own.
+#[test]
+fn export_messages_put_the_outcome_first() {
+    use crate::plate_batch::{export_message, export_notice, home_relative};
+    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
+    let dir = home.join("Desktop/prints");
+    assert_eq!(home_relative(&dir), "~/Desktop/prints");
+    assert_eq!(home_relative(std::path::Path::new("/tmp/x")), "/tmp/x");
+    assert_eq!(
+        export_message(4, &dir, &[]),
+        ("Exported 4 files".into(), "~/Desktop/prints".into())
+    );
+    let (title, text) = export_message(1, &dir, &["Lid (an object is outside the bed)".into()]);
+    assert_eq!(title, "Exported 1 of 2 plates");
+    assert_eq!(
+        text,
+        "~/Desktop/prints\nNot exported: Lid (an object is outside the bed)"
+    );
+    let n = export_notice(&dir.join("3DBenchy.bgcode"));
+    assert_eq!(n.title, "Exported 3DBenchy.bgcode");
+    assert_eq!(n.text, "~/Desktop/prints");
+    assert_eq!(n.level, crate::notifications::Level::Info);
+    assert!(
+        n.actions
+            .iter()
+            .any(|(l, _)| l == crate::plate_batch::reveal_label())
     );
 }

@@ -142,6 +142,7 @@ fn frame(
                         clearance: &[],
                         warned: &[],
                         failed: None,
+                        outdated: false,
                         movable: &[],
                         adhesion_outlines: &[],
                     },

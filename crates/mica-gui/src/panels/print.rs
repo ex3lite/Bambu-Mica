@@ -20,22 +20,13 @@ use crate::app::App;
 use crate::printhost::{
     config::{Fit, Kind},
     explain::{JobTool, Verdict},
-    job::{Dialog, JobFile, Stage},
+    job::{Dialog, JobFile, Stage, megabytes, start_blocked},
 };
 use crate::theme;
 use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, Vec2};
 use mica_printhost::FileFormat;
 
 const DIALOG_W: f32 = 560.;
-
-fn megabytes(bytes: u64) -> String {
-    let mb = bytes as f64 / 1_048_576.;
-    if mb < 10. {
-        format!("{mb:.1} MB")
-    } else {
-        format!("{mb:.0} MB")
-    }
-}
 
 impl App {
     /// "Print…": builds the job from the sliced plate and opens the dialog on the profile's
@@ -55,7 +46,9 @@ impl App {
             return;
         };
         let file = self.job_file(f);
+        let summary = self.job_summary(f);
         let mut dialog = Dialog::new(file, self.export_stem());
+        dialog.summary = Some(summary);
         // Several plates with objects: This plate / All plates.
         let count = (0..self.plates.len())
             .filter(|&i| self.sliceable(i))
@@ -114,6 +107,26 @@ impl App {
             bed_type: None,
             hold,
         }
+    }
+
+    /// The dialog's job line: `Plate 2 · 3DBenchy · 1h 39m · 12.1 g` (the plate only with
+    /// several plates).
+    pub(crate) fn job_summary(&self, f: &crate::worker::Finished) -> String {
+        let plate = self.plates.current();
+        let mut parts = vec![];
+        if self.plates.len() > 1 {
+            parts.push(plate.name.clone());
+        }
+        if let Some(o) = plate.objects.first() {
+            parts.push(if plate.objects.len() > 1 {
+                format!("{} and {} more", o.name, plate.objects.len() - 1)
+            } else {
+                o.name.clone()
+            });
+        }
+        parts.push(crate::preview::stats::format_time(f.summary.time_s));
+        parts.push(format!("{:.1} g", f.summary.grams));
+        parts.join(" · ")
     }
 
     /// The start options last sent to this U1, if any.
@@ -206,8 +219,10 @@ impl App {
         } else {
             format!("{sent} plates")
         };
-        let mut text = if target.kind == Kind::PrusaConnect {
-            let mut t = format!("Prusa Connect accepted {plates} for {}", target.name);
+        // The outcome first (the title); the details on their own lines.
+        let mut lines = vec![];
+        let title = if target.kind == Kind::PrusaConnect {
+            let mut t = format!("For {}", target.name);
             if d.start_after {
                 t.push_str(" · print of the first requested");
             }
@@ -215,29 +230,35 @@ impl App {
                 t.push_str(&format!(" · {queued} in the queue"));
             }
             t.push_str(". Printing is not confirmed.");
-            t
+            lines.push(t);
+            format!("Prusa Connect accepted {plates}")
         } else {
-            let mut t = format!("Uploaded {plates} to {}", target.name);
+            lines.push(format!("Uploaded {plates} to {}", target.name));
             match &started {
-                Some(plate) => t.push_str(&format!(" · {plate} printing")),
+                Some(plate) => format!("{plate} printing on {}", target.name),
                 None if d.start_after => {
-                    t.push_str(" · the printer did not confirm a start; check its screen")
+                    lines.push(
+                        "The printer did not confirm a start; start it there or from the \
+                         Machine view."
+                            .into(),
+                    );
+                    format!("{} has the files but did not start one", target.name)
                 }
-                None => {}
+                None => format!("Uploaded {plates} to {}", target.name),
             }
-            t
         };
         if !skipped.is_empty() {
-            text.push_str(&format!(" · not sent: {}", skipped.join(", ")));
+            lines.push(format!("Not sent: {}", skipped.join(", ")));
         }
+        let text = lines.join("\n");
         let id = target.id;
-        let level = if warning || !skipped.is_empty() {
+        let level = if warning || !skipped.is_empty() || (started.is_none() && d.start_after) {
             crate::notifications::Level::Warning
         } else {
             crate::notifications::Level::Info
         };
         self.notify(
-            crate::notifications::Notification::new(level, text.clone(), text).action(
+            crate::notifications::Notification::new(level, title, text).action(
                 "Open Machine view",
                 crate::notifications::Action::OpenMachine(id),
             ),
@@ -306,8 +327,12 @@ impl App {
         let mut retry = false;
         let mut close = false;
         let mut add_printer = false;
+        let mut cancel_upload = false;
+        let mut edit_printer = false;
         let d = self.print_job.as_mut().expect("dialog state");
         let uploading = matches!(d.stage, Stage::Uploading { .. });
+        // A busy printer cannot start the job now (the check turned the option off).
+        let blocked = d.preflight().and_then(|p| start_blocked(p.state));
         egui::Window::new("Send to printer")
             .id(egui::Id::unique("print-dialog"))
             .open(&mut open)
@@ -320,6 +345,18 @@ impl App {
                 ui.set_width(DIALOG_W);
                 ui.spacing_mut().item_spacing.y = 10.;
                 ui.add_space(2.);
+                // The job in one line, and the loading plan when it swaps filaments.
+                if d.summary.is_some() || d.loading_plan.is_some() {
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 2.;
+                        if let Some(s) = &d.summary {
+                            ui.label(egui::RichText::new(s).font(theme::sans(13.)).color(p.label));
+                        }
+                        if let Some(plan) = &d.loading_plan {
+                            ui.label(egui::RichText::new(plan).font(theme::sans(12.)).color(p.muted));
+                        }
+                    });
+                }
                 // Printer picker.
                 widgets::group_title(ui, "Printer");
                 if self.printers.list.is_empty() {
@@ -464,9 +501,15 @@ impl App {
                         }
                         Stage::CheckFailed(x) => {
                             warn_card(ui, &x.headline, &x.advice);
-                            if widgets::button(ui, "Try again", true).clicked() {
-                                retry = true;
-                            }
+                            ui.horizontal(|ui| {
+                                if widgets::button(ui, "Try again", true).clicked() {
+                                    retry = true;
+                                }
+                                // A refused key or a wrong address is fixed in My printers.
+                                if widgets::button(ui, "Edit printer…", true).clicked() {
+                                    edit_printer = true;
+                                }
+                            });
                         }
                         Stage::CloudReady => {
                             warn_card(ui, "Send via Connect", "Printer readiness, loaded tools, materials and bed are unknown. Verify them in Prusa Connect. Acceptance does not confirm that printing has started.");
@@ -496,8 +539,11 @@ impl App {
                                 ui.selectable_value(&mut d.start_after, false, "Add all to the queue");
                             });
                         } else {
-                            ui.checkbox(&mut d.start_after, "Start printing the first plate after upload")
-                                .on_hover_text("The other plates' files are uploaded; start them from the printer or the Machine view");
+                            ui.add_enabled_ui(blocked.is_none(), |ui| {
+                                ui.checkbox(&mut d.start_after, "Start printing the first plate after upload")
+                                    .on_hover_text("The other plates' files are uploaded; start them from the printer or the Machine view");
+                            });
+                            start_blocked_note(ui, blocked);
                         }
                         if let Some(plan) = &mut d.u1 {
                             ui.add_enabled_ui(d.start_after, |ui| start_options(ui, plan));
@@ -514,7 +560,10 @@ impl App {
                         d.queue = action == 2;
                         d.start_after = action == 1;
                     } else {
-                        ui.checkbox(&mut d.start_after, "Start printing after upload");
+                        ui.add_enabled_ui(blocked.is_none(), |ui| {
+                            ui.checkbox(&mut d.start_after, "Start printing after upload");
+                        });
+                        start_blocked_note(ui, blocked);
                     }
                     if let Some(plan) = &mut d.u1 {
                         ui.add_enabled_ui(d.start_after, |ui| start_options(ui, plan));
@@ -563,6 +612,9 @@ impl App {
                             .font(theme::sans(13.))
                             .color(p.label),
                         );
+                        if let Some(rate) = d.clock.text(*sent, *total) {
+                            ui.label(egui::RichText::new(rate).font(theme::sans(12.)).color(p.muted));
+                        }
                         let (row, _) =
                             ui.allocate_exact_size(Vec2::new(ui.available_width(), 8.), Sense::hover());
                         super::machine::bar(ui, row, fraction, p.accent);
@@ -579,6 +631,17 @@ impl App {
                         egui::RichText::new("Choose a loaded slot for every tool to start the print.")
                             .font(theme::sans(12.))
                             .color(theme::DANGER),
+                    );
+                } else if d.start_after
+                    && let Some(plan) = &d.u1
+                    && let Some(summary) = plan.summary()
+                    && !uploading
+                {
+                    // What the slot map means for the print, right above the button.
+                    ui.label(
+                        egui::RichText::new(format!("⚠  {summary}"))
+                            .font(theme::sans(12.))
+                            .color(p.warn_text),
                     );
                 }
                 if d.asking_errors && !uploading {
@@ -618,11 +681,11 @@ impl App {
                             } else if failed > 0 {
                                 format!("Retry {}", if n == 1 { "1 file".to_string() } else { format!("{n} files") })
                             } else if connect {
-                                format!("Send {n} plates via Connect")
+                                format!("Send {} via Connect", plates_text(n))
                             } else if d.start_after {
-                                format!("Upload {n} plates and print the first")
+                                format!("Upload {} and print the first", plates_text(n))
                             } else {
-                                format!("Upload {n} plates")
+                                format!("Upload {}", plates_text(n))
                             };
                             if widgets::primary_button(ui, &label, d.can_upload_all() && !checking).clicked() {
                                 upload_all = true;
@@ -646,9 +709,9 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 8.;
                         let label = if d.target.as_ref().is_some_and(|t| t.kind == Kind::PrusaConnect) { "Send via Connect" } else { match (&d.stage, d.start_after) {
                             (Stage::Failed(_), true) => "Try again",
-                            (Stage::Failed(_), false) => "Try again",
+                            (Stage::Failed(_), false) => "Try again · upload only",
                             (_, true) => "Upload and print",
-                            (_, false) => "Upload",
+                            (_, false) => "Upload only",
                         }};
                         if widgets::primary_button(
                             ui,
@@ -659,17 +722,15 @@ impl App {
                         {
                             upload = true;
                         }
-                        if widgets::button(ui, "Close", !uploading).clicked() {
+                        if uploading {
+                            if widgets::button(ui, "Cancel upload", true)
+                                .on_hover_text("Stop sending; nothing is started")
+                                .clicked()
+                            {
+                                cancel_upload = true;
+                            }
+                        } else if widgets::button(ui, "Close", true).clicked() {
                             close = true;
-                        }
-                        if let Stage::Checked(pre) = &d.stage
-                            && !pre.ready
-                        {
-                            ui.label(
-                                egui::RichText::new("The printer is busy: the file is uploaded, printing starts only when it is free")
-                                    .font(theme::sans(11.))
-                                    .color(p.warn_dim),
-                            );
                         }
                     });
                 });
@@ -685,6 +746,18 @@ impl App {
         }
         if retry {
             self.start_check(ctx);
+        }
+        if cancel_upload && let Some(d) = &mut self.print_job {
+            d.cancel_upload();
+        }
+        if edit_printer
+            && let Some(i) = self
+                .print_job
+                .as_ref()
+                .and_then(|d| d.target.as_ref())
+                .and_then(|t| self.printers.position(t.id))
+        {
+            self.edit_printer(i);
         }
         if let Some(all) = plates_choice {
             if let Some(d) = &mut self.print_job {
@@ -970,7 +1043,7 @@ fn preflight_card(ui: &mut egui::Ui, pre: &crate::printhost::explain::Preflight,
                     let (text, colour) = match r.verdict {
                         Verdict::Missing => ("no such tool".to_string(), theme::DANGER),
                         Verdict::Unknown => ("not reported".to_string(), p.muted),
-                        Verdict::Match | Verdict::Differs => (
+                        Verdict::Match | Verdict::TypeDiffers | Verdict::ColourDiffers => (
                             crate::printhost::explain::loaded_text(
                                 r.loaded_material.as_deref(),
                                 r.loaded_colour,
@@ -1002,9 +1075,25 @@ fn preflight_card(ui: &mut egui::Ui, pre: &crate::printhost::explain::Preflight,
                                 s,
                             );
                         }
-                        Verdict::Differs => {
+                        Verdict::ColourDiffers => {
+                            // Only a note: the same material in another color.
                             let g = ui.painter().layout_no_wrap(
-                                "differs".into(),
+                                "color differs".into(),
+                                theme::sans(11.),
+                                p.muted,
+                            );
+                            ui.painter().galley(
+                                Pos2::new(
+                                    row.right() - g.size().x,
+                                    row.center().y - g.size().y / 2.,
+                                ),
+                                g,
+                                p.muted,
+                            );
+                        }
+                        Verdict::TypeDiffers => {
+                            let g = ui.painter().layout_no_wrap(
+                                "type differs".into(),
                                 theme::medium(11.),
                                 p.warn_text,
                             );
@@ -1048,7 +1137,35 @@ fn preflight_card(ui: &mut egui::Ui, pre: &crate::printhost::explain::Preflight,
                         }
                     });
             }
+            for n in &pre.notes {
+                ui.label(egui::RichText::new(n).font(theme::sans(12.)).color(p.muted));
+            }
         });
+}
+
+/// Under a greyed-out "Start printing": why, and what happens to the file instead.
+fn start_blocked_note(ui: &mut egui::Ui, blocked: Option<&str>) {
+    let Some(why) = blocked else { return };
+    let p = theme::of(ui);
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.;
+        ui.horizontal(|ui| {
+            ui.add_space(24.);
+            ui.label(
+                egui::RichText::new(why)
+                    .font(theme::sans(11.5))
+                    .color(p.warn_dim),
+            );
+        });
+        ui.label(
+            egui::RichText::new(
+                "The file will wait on the printer; start it there or from the Machine view when \
+                 the current job is done.",
+            )
+            .font(theme::sans(12.))
+            .color(p.label),
+        );
+    });
 }
 
 /// The U1 slot map: one row per used tool, `T1 [swatch] PLA · preset → [slot dropdown]`,
@@ -1110,10 +1227,16 @@ fn slot_map(ui: &mut egui::Ui, plan: &mut crate::printhost::u1map::Plan) {
             let chosen = row
                 .slot
                 .and_then(|s| plan.slots.iter().find(|x| x.index == s));
-            let (trailing, colour) = if row.issues.iter().any(|i| i.is_error()) {
+            use mica_printhost::u1_mapping::MapIssue;
+            let has = |f: fn(&MapIssue) -> bool| row.issues.iter().any(f);
+            let (trailing, colour) = if has(MapIssue::is_error) {
                 ("empty", Some(theme::DANGER))
-            } else if !row.issues.is_empty() {
+            } else if has(|i| matches!(i, MapIssue::SharedSlot { .. })) {
+                ("shared", Some(p.warn_text))
+            } else if has(|i| matches!(i, MapIssue::TypeMismatch { .. })) {
                 ("type differs", Some(p.warn_text))
+            } else if has(|i| matches!(i, MapIssue::ColourDiffers { .. })) {
+                ("color differs", Some(p.warn_text))
             } else {
                 ("", None)
             };
@@ -1230,6 +1353,15 @@ fn start_options(ui: &mut egui::Ui, plan: &mut crate::printhost::u1map::Plan) {
                     .color(p.warn_dim),
             );
         }
+    }
+}
+
+/// `1 plate`, `3 plates`.
+fn plates_text(n: usize) -> String {
+    if n == 1 {
+        "1 plate".into()
+    } else {
+        format!("{n} plates")
     }
 }
 

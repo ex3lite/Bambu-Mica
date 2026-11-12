@@ -132,8 +132,10 @@ cut / mesh tools / text / painting / layer heights / brim ears / measure / secti
 see gui-viewport.md), so those are not repeated in menus.
 
 **Preview** replaces the sidebar with the slice summary (print time, filament length / weight /
-cost per tool with swatches, layers, output format, warnings); legend and sliders live in the
-3D view.
+cost per tool with swatches — the cost with the symbol of Settings › General › Currency, by
+default the region's from the locale, `money.rs` —, layers, output format, warnings; a plate using several tools also
+shows its tool changes and what the prime / wipe tower took, "2.9 g · 38 % of all", even with
+one plate where the project summary is not offered); legend and sliders live in the 3D view.
 
 ### Intuitiveness choices (where they beat Orca parity)
 

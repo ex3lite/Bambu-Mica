@@ -7,15 +7,117 @@ use crate::{
 };
 use serde_json::Value;
 use std::{
+    cell::{Cell, RefCell},
     fs::File,
     io::{self, Read},
     path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 use ureq::{
-    Agent, Body, SendBody,
+    Agent, Body, SendBody, Timeout,
     http::{Request, Response, Uri},
+    unversioned::{
+        resolver::DefaultResolver,
+        transport::{
+            Buffers, ConnectionDetails, Connector, DefaultConnector, NextTimeout, Transport,
+        },
+    },
 };
+
+/// The start of a stalled upload's message (`Error::is_stall`).
+pub(crate) const STALLED: &str = "upload stalled";
+/// A canceled upload's message (`Error::is_canceled`).
+pub(crate) const CANCELED: &str = "upload canceled";
+
+thread_local! {
+    static CANCEL: RefCell<Option<Arc<AtomicBool>>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` (an upload, on this thread) so that setting `flag` from another thread stops it:
+/// the file stops streaming at the next block, the upload fails with `Error::is_canceled`,
+/// and a U1 start that has not been sent yet is not sent.
+pub fn cancellable<R>(flag: &Arc<AtomicBool>, f: impl FnOnce() -> R) -> R {
+    let old = CANCEL.with(|c| c.replace(Some(flag.clone())));
+    let r = f();
+    CANCEL.with(|c| *c.borrow_mut() = old);
+    r
+}
+
+/// Whether the upload running on this thread was canceled (`cancellable`).
+pub(crate) fn canceled() -> bool {
+    CANCEL.with(|c| {
+        c.borrow()
+            .as_ref()
+            .is_some_and(|f| f.load(Ordering::Relaxed))
+    })
+}
+
+pub(crate) fn canceled_error() -> Error {
+    Error::protocol(CANCELED)
+}
+
+/// The connector of the upload agent: every socket write may block for at most the stall
+/// limit. ureq's own timeouts cover a whole phase (all of the body); this makes the limit
+/// "no progress for this long" instead.
+#[derive(Debug)]
+struct StallConnector {
+    inner: DefaultConnector,
+    stall: Duration,
+}
+impl Connector for StallConnector {
+    type Out = StallTransport;
+    fn connect(
+        &self,
+        details: &ConnectionDetails,
+        chained: Option<()>,
+    ) -> std::result::Result<Option<StallTransport>, ureq::Error> {
+        Ok(self
+            .inner
+            .connect(details, chained)?
+            .map(|inner| StallTransport {
+                inner,
+                stall: self.stall,
+            }))
+    }
+}
+#[derive(Debug)]
+struct StallTransport {
+    inner: Box<dyn Transport>,
+    stall: Duration,
+}
+impl Transport for StallTransport {
+    fn buffers(&mut self) -> &mut dyn Buffers {
+        self.inner.buffers()
+    }
+    fn transmit_output(
+        &mut self,
+        amount: usize,
+        timeout: NextTimeout,
+    ) -> std::result::Result<(), ureq::Error> {
+        let capped = if self.stall < *timeout.after {
+            NextTimeout {
+                after: self.stall.into(),
+                reason: Timeout::SendBody,
+            }
+        } else {
+            timeout
+        };
+        self.inner.transmit_output(amount, capped)
+    }
+    fn await_input(&mut self, timeout: NextTimeout) -> std::result::Result<bool, ureq::Error> {
+        self.inner.await_input(timeout)
+    }
+    fn is_open(&mut self) -> bool {
+        self.inner.is_open()
+    }
+    fn is_tls(&self) -> bool {
+        self.inner.is_tls()
+    }
+}
 
 pub(crate) struct Http {
     pub base: String,
@@ -71,7 +173,35 @@ impl Http {
             Agent::new_with_config(config)
         };
         let normal = agent(timeouts.request);
-        let upload = agent(timeouts.upload);
+        // Uploads have no total limit: each write may stall for `upload`, the answer after
+        // the last byte may take twice that (the printer stores and indexes the file).
+        let upload = {
+            let config = Agent::config_builder()
+                .timeout_connect(Some(timeouts.connect))
+                .timeout_send_request(Some(timeouts.request))
+                .timeout_recv_response(Some(timeouts.upload.saturating_mul(2)))
+                .timeout_recv_body(Some(timeouts.request))
+                .max_redirects(0)
+                .http_status_as_error(false)
+                .proxy(None)
+                .build();
+            let stalling = |config| {
+                Agent::with_parts(
+                    config,
+                    StallConnector {
+                        inner: DefaultConnector::new(),
+                        stall: timeouts.upload,
+                    },
+                    DefaultResolver::default(),
+                )
+            };
+            #[cfg(test)]
+            let agent = crate::tests::memory_agent(&base, config.clone())
+                .unwrap_or_else(|| stalling(config));
+            #[cfg(not(test))]
+            let agent = stalling(config);
+            agent
+        };
         Ok(Self {
             base,
             timeouts,
@@ -271,10 +401,14 @@ impl Http {
         } else {
             None
         };
+        if canceled() {
+            return Err(canceled_error());
+        }
         progress(UploadProgress { sent: 0, total });
+        let sent = Cell::new(0u64);
         let tracked = ProgressReader {
             reader: (&mut file).take(total),
-            sent: 0,
+            sent: &sent,
             total,
             callback: progress,
         };
@@ -290,28 +424,55 @@ impl Http {
             .header("Content-Length", length)
             .body(SendBody::from_reader(&mut reader))
             .map_err(|_| Error::protocol("invalid upload headers"))?;
-        Self::checked(self.upload.run(req).map_err(network_error)?)
+        let result = self.upload.run(req);
+        drop(reader);
+        let response = result.map_err(|e| {
+            if canceled() {
+                return canceled_error();
+            }
+            let stalled = matches!(e, ureq::Error::Timeout(Timeout::SendBody));
+            let mut e = network_error(e);
+            if stalled {
+                e.message = stall_message(sent.get(), total, self.timeouts.upload);
+            }
+            e
+        })?;
+        Self::checked(response)
     }
 }
-struct ProgressReader<'a, 'b, R> {
+/// `upload stalled at 31.4 MB of 48.0 MB: the printer accepted no data for 30 s`.
+fn stall_message(sent: u64, total: u64, stall: Duration) -> String {
+    let mb = |b: u64| b as f64 / 1_048_576.; // MiB, as Mica's progress line counts
+    format!(
+        "{STALLED} at {:.1} MB of {:.1} MB: the printer accepted no data for {} s",
+        mb(sent),
+        mb(total),
+        stall.as_secs_f64().round()
+    )
+}
+struct ProgressReader<'a, 'b, 'c, R> {
     reader: R,
-    sent: u64,
+    sent: &'c Cell<u64>,
     total: u64,
     callback: &'a mut ProgressCallback<'b>,
 }
-impl<R: Read> Read for ProgressReader<'_, '_, R> {
+impl<R: Read> Read for ProgressReader<'_, '_, '_, R> {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if canceled() {
+            return Err(io::Error::other(CANCELED));
+        }
         let n = self.reader.read(buf)?;
-        if n == 0 && self.sent != self.total {
+        let sent = self.sent.get();
+        if n == 0 && sent != self.total {
             return Err(io::Error::new(
                 io::ErrorKind::UnexpectedEof,
                 "upload file shortened",
             ));
         }
         if n > 0 {
-            self.sent += n as u64;
+            self.sent.set(sent + n as u64);
             (self.callback)(UploadProgress {
-                sent: self.sent,
+                sent: sent + n as u64,
                 total: self.total,
             });
         }

@@ -1617,7 +1617,9 @@ impl App {
                     mica_core::mesh_edit::write_stl(&merged, &stem, &mut w)
                 });
                 match result {
-                    Ok(()) => app.notify_info(format!("Exported {}", path.display())),
+                    Ok(()) => {
+                        app.notify(crate::plate_batch::export_notice(path));
+                    }
                     Err(e) => app.notify_error(
                         "The STL was not exported",
                         format!("Export to {} failed: {e}", path.display()),

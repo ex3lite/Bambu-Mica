@@ -127,6 +127,10 @@ pub struct Printers {
     pub warning: Option<String>,
     /// Live monitors by printer name, created when first looked at.
     pub watchers: HashMap<String, Watcher>,
+    /// Printers Mica just sent a job to, by name: watched in the background (wherever the
+    /// app is) until the job ends, so "finished" and "error" arrive. The time is when it was
+    /// sent; the flag says whether the printer has been seen printing since.
+    pub followed: HashMap<String, (std::time::Instant, bool)>,
     pub tests: HashMap<String, Test>,
     /// The next `Printer::id` to hand out.
     next_id: u64,
@@ -149,6 +153,7 @@ impl Printers {
             dirty: false,
             warning,
             watchers: HashMap::new(),
+            followed: HashMap::new(),
             tests: HashMap::new(),
         }
     }
@@ -480,19 +485,66 @@ impl Printers {
 
     /// Polling intervals for this frame (see `poll::wanted`): the printers on screen
     /// (`watching`: the dashboard's tiles or the Machine view's printer) poll at the rate
-    /// their state asks for; a running job elsewhere keeps a slow watch; nothing polls while
-    /// the window is minimised (`window` false).
-    pub fn schedule(&mut self, watching: &[usize], window: bool) {
+    /// their state asks for; printers only `listed` (the Machine view's list beside another
+    /// printer) and a running job elsewhere keep a slow watch; nothing polls while the window
+    /// is minimised (`window` false).
+    pub fn schedule(&mut self, watching: &[usize], listed: &[usize], window: bool) {
         let watched: Vec<&str> = watching
             .iter()
             .filter_map(|&i| self.list.get(i))
             .map(|p| p.name.as_str())
             .collect();
+        let listed: Vec<&str> = listed
+            .iter()
+            .filter_map(|&i| self.list.get(i))
+            .map(|p| p.name.as_str())
+            .collect();
+        let followed = &mut self.followed;
         for (name, w) in &mut self.watchers {
             let visible = watched.contains(&name.as_str());
-            let state = w.live.status.as_ref().map(|s| s.state);
-            w.set_interval(poll::wanted(visible, window, state, w.live.failed()));
+            let mut state = w.live.status.as_ref().map(|s| s.state);
+            if let Some(f) = followed.get_mut(name) {
+                match follow_step(f, state, std::time::Instant::now()) {
+                    // Still starting: watch it as if it printed.
+                    Some(true) => state = Some(PrinterState::Printing),
+                    Some(false) => {}
+                    None => {
+                        followed.remove(name);
+                    }
+                }
+            }
+            let failed = w.live.failed();
+            let mut interval = poll::wanted(visible, window, state, failed);
+            if interval.is_none() && window && listed.contains(&name.as_str()) {
+                interval = Some(poll::interval(None, failed));
+            }
+            w.set_interval(interval);
         }
+    }
+
+    /// After a job was sent to the printer at `index`: start its monitor (if it has none)
+    /// and keep watching it in the background until the job ends.
+    pub fn follow(&mut self, index: usize, wake: impl Fn() + Send + 'static) {
+        let Some(name) = self.list.get(index).map(|p| p.name.clone()) else {
+            return;
+        };
+        if self.watcher(index, wake).is_some() {
+            self.followed
+                .insert(name, (std::time::Instant::now(), false));
+        }
+    }
+
+    /// The printers printing (or paused) right now, as their monitors last saw them, by
+    /// name, for the Machine tab's indicator.
+    pub fn running(&self) -> Vec<(&str, &mica_printhost::PrinterStatus)> {
+        self.list
+            .iter()
+            .filter_map(|p| {
+                let s = self.watchers.get(&p.name)?.live.status.as_ref()?;
+                matches!(s.state, PrinterState::Printing | PrinterState::Paused)
+                    .then_some((p.name.as_str(), s))
+            })
+            .collect()
     }
 
     /// Drains every monitor; true when any changed.
@@ -562,6 +614,29 @@ fn test_host(h: &dyn PrinterHost) -> mica_printhost::Result<TestReport> {
     })
 }
 
+/// How long a printer Mica sent a job to is watched before it has been seen printing (a
+/// start that never happened stops the watch).
+const FOLLOW_START: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// One frame of following a sent job: `f` is (sent at, seen printing). `Some(true)`: keep
+/// watching as if printing (it has not been seen printing yet); `Some(false)`: keep watching
+/// by its own state (it prints); `None`: the job ended or never started, stop following.
+fn follow_step(
+    f: &mut (std::time::Instant, bool),
+    state: Option<PrinterState>,
+    now: std::time::Instant,
+) -> Option<bool> {
+    let printing = matches!(state, Some(PrinterState::Printing | PrinterState::Paused));
+    if printing {
+        f.1 = true;
+        return Some(false);
+    }
+    if f.1 || now.duration_since(f.0) > FOLLOW_START {
+        return None;
+    }
+    Some(true)
+}
+
 #[cfg(test)]
 mod tests {
     use super::config::Kind;
@@ -570,6 +645,43 @@ mod tests {
 
     fn printers() -> Printers {
         Printers::load(None, Arc::new(MemoryStore::default()))
+    }
+
+    /// D4: a printer Mica sent a job to is watched until the job ends, or for a few minutes
+    /// when it never starts.
+    #[test]
+    fn a_sent_job_is_followed_until_it_ends() {
+        use std::time::{Duration, Instant};
+        let t = Instant::now();
+        let mut f = (t, false);
+        // Last seen idle (before the start): watched as if printing.
+        assert_eq!(follow_step(&mut f, Some(PrinterState::Idle), t), Some(true));
+        assert_eq!(follow_step(&mut f, None, t), Some(true));
+        assert_eq!(
+            follow_step(&mut f, Some(PrinterState::Printing), t),
+            Some(false)
+        );
+        assert!(f.1);
+        assert_eq!(
+            follow_step(&mut f, Some(PrinterState::Paused), t),
+            Some(false)
+        );
+        // Finished (or idle again): the watch ends; the monitor has said "finished".
+        assert_eq!(follow_step(&mut f, Some(PrinterState::Finished), t), None);
+        // Never started: given up after a while.
+        let mut f = (t, false);
+        assert_eq!(
+            follow_step(&mut f, Some(PrinterState::Idle), t + FOLLOW_START / 2),
+            Some(true)
+        );
+        assert_eq!(
+            follow_step(
+                &mut f,
+                Some(PrinterState::Idle),
+                t + FOLLOW_START + Duration::from_secs(1)
+            ),
+            None
+        );
     }
 
     #[test]
@@ -657,7 +769,7 @@ mod tests {
                 .watcher(index, || panic!("no polling wake"))
                 .is_none()
         );
-        printers.schedule(&[index], true);
+        printers.schedule(&[index], &[], true);
         assert!(printers.watchers.is_empty());
         let mut bad = p;
         bad.connect_printer_id = Some("id?secret=bad".into());

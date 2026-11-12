@@ -664,20 +664,20 @@ impl App {
         let skipped = skipped.clone();
         match result {
             Ok(files) => {
-                let text = export_message(files.len(), &dir, &skipped);
+                let (title, text) = export_message(files.len(), &dir, &skipped);
                 if let Some(e) = &mut self.export_all {
                     e.stage = ExportStage::Done {
                         files: files.clone(),
                         skipped: skipped.clone(),
                     };
                 }
-                use crate::notifications::{Action, Level, Notification};
-                let level = if skipped.is_empty() {
-                    Level::Info
-                } else {
-                    Level::Warning
-                };
-                let mut n = Notification::new(level, text.clone(), text);
+                use crate::notifications::{Action, Level, Notification, PRINTER_LIFE};
+                // A success, also with plates left out (they are named on their own line,
+                // and the card stays a while longer to read them).
+                let mut n = Notification::new(Level::Info, title, text);
+                if !skipped.is_empty() {
+                    n = n.life(PRINTER_LIFE);
+                }
                 if let Some(first) = files.first() {
                     n = n.action(reveal_label(), Action::Reveal(first.clone()));
                 }
@@ -738,17 +738,50 @@ impl App {
     }
 }
 
-/// "Exported 4 files to ~/Desktop/prints" (with the plates left out).
-pub fn export_message(files: usize, dir: &std::path::Path, skipped: &[String]) -> String {
-    let mut text = format!(
-        "Exported {files} {} to {}",
-        if files == 1 { "file" } else { "files" },
-        dir.display()
-    );
+/// The outcome first, then where: ("Exported 4 files", "~/Desktop/prints"), or with plates
+/// left out ("Exported 1 of 2 plates", "~/Desktop/prints\nNot exported: Lid (…)").
+pub fn export_message(files: usize, dir: &std::path::Path, skipped: &[String]) -> (String, String) {
+    let title = if skipped.is_empty() {
+        format!(
+            "Exported {files} {}",
+            if files == 1 { "file" } else { "files" }
+        )
+    } else {
+        format!("Exported {files} of {} plates", files + skipped.len())
+    };
+    let mut text = home_relative(dir);
     if !skipped.is_empty() {
-        text.push_str(&format!(" · not exported: {}", skipped.join("; ")));
+        text.push_str(&format!("\nNot exported: {}", skipped.join("; ")));
     }
-    text
+    (title, text)
+}
+
+/// A path with the home folder as `~` (`~/Desktop/prints`).
+pub fn home_relative(path: &std::path::Path) -> String {
+    match std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .and_then(|home| {
+            path.strip_prefix(home)
+                .ok()
+                .map(std::path::Path::to_path_buf)
+        }) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".into(),
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// The card of one exported file: "Exported 3DBenchy.bgcode", the folder below it, and
+/// Show in Finder.
+pub fn export_notice(path: &std::path::Path) -> crate::notifications::Notification {
+    use crate::notifications::{Action, Level, Notification};
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let folder = path.parent().map(home_relative).unwrap_or_default();
+    Notification::new(Level::Info, format!("Exported {name}"), folder)
+        .action(reveal_label(), Action::Reveal(path.to_path_buf()))
 }
 
 /// "Show in Finder" on the Mac, "Show in folder" elsewhere.
