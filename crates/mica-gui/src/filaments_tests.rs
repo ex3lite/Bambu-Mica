@@ -121,6 +121,17 @@ fn a_plate_with_more_filaments_than_tools_does_not_slice() {
         e.contains("prints 5 filaments at once between 0.0 and 20.0 mm") && e.contains("4 tools"),
         "{e}"
     );
+    // The rows' tool chips: a tool picked for a filament still shows, with the plate's reason.
+    use crate::loading_plan::OnTool;
+    assert_eq!(app.on_tool(4), OnTool::NoTool);
+    app.pin_filament(4, Some(1));
+    assert_eq!(app.on_tool(4), OnTool::Chosen(1));
+    assert!(
+        app.plate_tools_error()
+            .is_some_and(|e| e.contains("filaments at once"))
+    );
+    app.undo();
+    assert_eq!(app.on_tool(4), OnTool::NoTool);
 }
 
 /// Five filaments on the U1's four tools, two of them at separate heights (height ranges of

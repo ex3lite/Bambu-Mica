@@ -730,6 +730,11 @@ impl App {
         } else {
             vec![]
         };
+        let tools_error = if beyond {
+            self.plate_tools_error()
+        } else {
+            None
+        };
         let pins = self.plates.current().filament_tools.clone();
         let removable: Vec<bool> = (0..tools)
             .map(|f| f >= physical && !self.filament_in_use(f))
@@ -949,8 +954,13 @@ impl App {
                         });
                     }
                     if beyond
-                        && let Some(a) =
-                            crate::loading_plan::tool_chip(ui, tool, on_tools[tool], &menu)
+                        && let Some(a) = crate::loading_plan::tool_chip(
+                            ui,
+                            tool,
+                            on_tools[tool],
+                            tools_error.as_deref(),
+                            &menu,
+                        )
                     {
                         row_act = Some(a);
                     }

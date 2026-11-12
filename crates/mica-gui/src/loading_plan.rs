@@ -185,6 +185,8 @@ pub enum OnTool {
     Later(usize),
     /// Used, but the plate cannot print it (more filaments at one height than tools).
     NoTool,
+    /// Chosen for this tool, but the plate cannot print as it is (see the plate's reason).
+    Chosen(usize),
     Unused,
 }
 
@@ -194,6 +196,7 @@ impl OnTool {
             Self::Start(t) => format!("T{}", t + 1),
             Self::Later(t) => format!("T{} later", t + 1),
             Self::NoTool => "no tool".into(),
+            Self::Chosen(t) => format!("T{}", t + 1),
             Self::Unused => "unused".into(),
         }
     }
@@ -203,7 +206,14 @@ impl OnTool {
 pub const CHIP_W: f32 = 72.;
 
 /// The tool chip: the tool a filament prints on for this plate; a click picks another.
-pub fn tool_chip(ui: &mut egui::Ui, f: usize, on: OnTool, m: &RowMenu) -> Option<RowAct> {
+/// `why`: the reason the plate cannot print (for `NoTool` and `Chosen`).
+pub fn tool_chip(
+    ui: &mut egui::Ui,
+    f: usize,
+    on: OnTool,
+    why: Option<&str>,
+    m: &RowMenu,
+) -> Option<RowAct> {
     let p = theme::of(ui);
     let text = on.text();
     let galley = ui
@@ -215,7 +225,7 @@ pub fn tool_chip(ui: &mut egui::Ui, f: usize, on: OnTool, m: &RowMenu) -> Option
     ui.painter().rect_filled(rect, 5., fill);
     let colour = match on {
         OnTool::Unused => p.muted,
-        OnTool::NoTool => p.warn_text,
+        OnTool::NoTool | OnTool::Chosen(_) => p.warn_text,
         _ => p.text,
     };
     ui.painter().galley(
@@ -238,9 +248,18 @@ pub fn tool_chip(ui: &mut egui::Ui, f: usize, on: OnTool, m: &RowMenu) -> Option
             "Loaded on tool {} when the print pauses (see the loading plan). Pick another tool",
             t + 1
         ),
-        OnTool::NoTool => {
-            "This plate prints more filaments at one height than the printer has tools".into()
-        }
+        OnTool::NoTool => format!(
+            "Not printable as it is: {}",
+            why.unwrap_or(
+                "this plate prints more filaments at one height than the printer has tools"
+            )
+        ),
+        OnTool::Chosen(t) => format!(
+            "You chose tool {} for this filament, but the plate can't print as it is: {}. \
+             Pick another tool or Any free tool",
+            t + 1,
+            why.unwrap_or("more filaments at one height than the printer has tools")
+        ),
         OnTool::Unused => {
             "This plate does not print with it. Choose the tool it would print on".into()
         }
@@ -352,8 +371,16 @@ impl App {
                     .find(|s| s.filament == f)
                     .map_or(OnTool::NoTool, |s| OnTool::Later(s.tool)),
             },
-            Err(_) => OnTool::NoTool,
+            Err(_) => match self.plates.plate(i).filament_tools.get(&f) {
+                Some(&t) => OnTool::Chosen(t),
+                None => OnTool::NoTool,
+            },
         }
+    }
+
+    /// Why the current plate's filaments don't fit the tools (`None`: they do).
+    pub(crate) fn plate_tools_error(&self) -> Option<String> {
+        self.plate_tools(self.plates.current).err()
     }
 
     /// The Filaments card's "Loading plan · Plate 1" box (more filaments than tools only).
