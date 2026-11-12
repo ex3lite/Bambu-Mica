@@ -53,7 +53,12 @@ incremental (snapped increments when Shift is held), so the editor can record th
   the whole-object warning stripes. The plate warning (`scene::outside`) says where and how far:
   "Bracket sticks out 12.4 mm past the back edge and 3.1 mm above the maximum height", with
   Move inside (when it fits on the bed), Scale to fit (when it is larger than the volume:
-  PrusaSlicer's `scale_to_fit_print_volume`, one undo step) and Arrange.
+  PrusaSlicer's `scale_to_fit_print_volume`, one undo step) and Arrange. When the slice fails
+  for it, the warning folds into the failed slice's error card (one card: where it sticks out,
+  the fixes first; with automatic slicing off a fix slices again once done, "Move inside and
+  slice", and "Slice again" is offered only when there is no fix). The bottom-right totals card
+  hides while the slice is failed and says "out of date · slice again" when the plate changed
+  since its last slice.
 - **Shadow:** the mesh is flattened along the key light onto z = 0.03 with `Less` depth so
   overlapping triangles do not stack alpha; one extra draw per object.
 - **Bed:** vertices at z = −0.02 with the minor grid and the 40 mm X (red) / Y (green) origin

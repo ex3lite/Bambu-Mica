@@ -610,6 +610,42 @@ impl App {
                     }
                 }
             }
+            // An object outside the printable area: its warning is folded in here, fixes
+            // first (they slice again once done), so one card says it all.
+            if i == current {
+                for (k, o) in plate.objects.iter().enumerate() {
+                    let Some(w) = self
+                        .warnings
+                        .iter()
+                        .find(|w| is_outside_warning(w, &o.name))
+                    else {
+                        continue;
+                    };
+                    if !n.text.contains(w.as_str()) {
+                        n.text = format!("{w}\n{}", n.text);
+                    }
+                    let (plate_id, object) = (plate.id, o.id);
+                    let moving = Action::MoveInside {
+                        plate: plate_id,
+                        object,
+                    };
+                    if self.move_inside_shift(i, k).is_some()
+                        && !n.actions.iter().any(|(_, a)| *a == moving)
+                    {
+                        n = n.action("Move inside", moving);
+                    }
+                    n = n.action("Arrange", Action::Arrange);
+                    if crate::scene::outside::fit_scale(o, &self.bed).is_some() {
+                        n = n.action(
+                            "Scale to fit",
+                            Action::ScaleToFit {
+                                plate: plate_id,
+                                object,
+                            },
+                        );
+                    }
+                }
+            }
             // Absolute extrusion: the setting that fixes it, one click away.
             if e.message
                 .contains(mica_core::safety::ABSOLUTE_E_UNSUPPORTED)
@@ -617,7 +653,16 @@ impl App {
                 let fix = crate::checks::relative_e_fix();
                 n = n.action(fix.label.clone(), Action::Fix(fix));
             }
+            // Without automatic slicing a fix here slices again once done; say so.
             if !self.prefs.auto_slice {
+                for (label, a) in &mut n.actions {
+                    if matches!(a, Action::MoveInside { .. }) && !label.ends_with(" and slice") {
+                        label.push_str(" and slice");
+                    }
+                }
+            }
+            // Slicing again unchanged fails the same way: offered only without a fix.
+            if !self.prefs.auto_slice && n.actions.is_empty() {
                 n = n.action("Slice again", Action::Slice);
             }
             wanted.push(n);
@@ -640,6 +685,10 @@ impl App {
                     *w == mica_core::adhesion_check::explain(&plate.objects[*k].name, ov, true)
                 })
             {
+                continue;
+            }
+            // Likewise an object outside the printable area (folded into the error above).
+            if failed && plate.objects.iter().any(|o| is_outside_warning(w, &o.name)) {
                 continue;
             }
             let mut n = Notification::new(Level::Warning, w.clone(), w.clone())
@@ -748,6 +797,24 @@ impl App {
     }
 
     pub(crate) fn run_notification_action(&mut self, id: u64, a: Action, ctx: &egui::Context) {
+        // A fix on a failed slice's card slices again once done (with automatic slicing off;
+        // with it on, the change slices by itself).
+        let from_error = self
+            .notifications
+            .list
+            .iter()
+            .any(|n| n.id == id && n.key.as_deref() == Some(SLICE_ERROR));
+        if from_error
+            && !self.prefs.auto_slice
+            && matches!(
+                a,
+                Action::MoveInside { .. } | Action::ScaleToFit { .. } | Action::Arrange
+            )
+        {
+            self.run_notification_action(0, a, ctx);
+            self.slice_current(ctx);
+            return;
+        }
         match a {
             Action::MoveInside { plate, object } => {
                 if let Some(i) = self.plates.index_of(plate)

@@ -4076,6 +4076,7 @@ impl App {
                         clearance: &clearance,
                         warned: &warned,
                         failed,
+                        outdated: self.plates.current().previous.is_some(),
                         movable: &movable,
                         adhesion_outlines: &adhesion_outlines,
                     },
