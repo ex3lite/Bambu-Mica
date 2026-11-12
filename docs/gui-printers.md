@@ -10,8 +10,8 @@ backend protocol logic stays in `mica-printhost` and is registered there.
 
 ## What it does
 
-- **My printers** (`File › My printers…`, the `+` in the Machine view, "Add a printer…" in the
-  Print dialog; `panels/printers.rs`): add / edit / remove physical printers with a name, type
+- **My printers** (`Printer › My printers…`, the printer card's menu, the `+` in the Machine
+  view, "Add printer…" in the Print dialog; `panels/printers.rs`): add / edit / remove physical printers with a name, type
   (PrusaLink, Klipper via Moonraker, Snapmaker U1), address, credentials (PrusaLink API key or
   user name + password; Moonraker optional API key) and the Mica profile the printer prints
   with. **Test connection** shows what the backend reports (model, firmware, state, tools, what
@@ -215,8 +215,8 @@ GUI's extra fields.
 ## Add printer and the My printers cards (addprinter)
 
 The first iteration of the approved mockups (`Main`, `Gallery`, `Setup`, `MyPrinters`).
-`Printer › Add printer…` (the File menu, the printer card's menu, My printers' `+ Add printer`)
-opens one window with three screens (`panels/add_printer.rs`):
+`Printer › Add printer…` (the Printer menu, the printer card's menu, My printers' `Add printer…`;
+one name everywhere) opens one window with three screens (`panels/add_printer.rs`):
 
 1. **Found on your network.** When the window opens (and on *Refresh*) Mica sends one mDNS /
    DNS-SD query (`mica_printhost::discovery`, own code over `UdpSocket`, no crate) for
@@ -242,10 +242,12 @@ opens one window with three screens (`panels/add_printer.rs`):
    tool counts `- 2T` / `5T` / `Dual`, MMU, input shaper, nozzle sizes and HF / HT types), with
    its picture, build volume and variant chips, a search field and brand chips. *All printer
    profiles…* opens the old full list (user and custom profiles).
-3. **Set it up.** Picture and the three steps on the left; tools, input shaper (where the model
-   comes both ways) and nozzle as segmented buttons, with only the combinations that have a
-   profile enabled; the name; the optional connection (address, key, *Test connection* showing
-   firmware, tools and loaded spools, or the plain-language error). Camera: Moonraker printers
+3. **Set it up.** Picture and the two steps on the left (*Model*, *Setup and connection*:
+   connecting is an optional box of this step, not a step of its own); tools, input shaper (where
+   the model comes both ways) and nozzle as segmented buttons, with only the combinations that
+   have a profile enabled; the name; the optional connection (address, key, *Test connection*
+   showing firmware, tools and loaded spools, or the plain-language error as a full-width block
+   in the camera's place, wrapped, never cut off). Every screen of the window has the close ✕. Camera: Moonraker printers
    report theirs, which the test finds and previews; Prusa printers say "Camera via Prusa Connect
    (not supported yet)" and offer a camera address of the user's own (MJPEG / RTSP / snapshot)
    with *Test* and a preview. *Add <name>* writes what the old flow wrote: `my_printers` in

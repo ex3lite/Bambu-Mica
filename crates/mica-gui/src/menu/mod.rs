@@ -42,8 +42,8 @@ pub enum Action {
     AddPrinter,
     AutoSlice,
     DiscardProcessChanges,
-    /// Dark (true) or light theme.
-    Theme(bool),
+    /// Dark, light or following the system (as Settings › General offers).
+    Theme(theme::Choice),
     /// Sidebar on the right (true) or the left.
     SidebarRight(bool),
     PaintOverlay(PaintKind),
@@ -149,6 +149,20 @@ pub enum Entry {
     /// A line of muted text.
     Note(&'static str),
     Native(Native),
+    /// A submenu with its own entries (View › Theme, Calibrate › Pressure advance).
+    Submenu(&'static str, Vec<Entry>),
+}
+
+/// Every entry of a list, the entries of its submenus included (depth first).
+pub fn flat(entries: &[Entry]) -> Vec<&Entry> {
+    let mut out = vec![];
+    for e in entries {
+        out.push(e);
+        if let Entry::Submenu(_, inner) = e {
+            out.extend(flat(inner));
+        }
+    }
+    out
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -218,7 +232,55 @@ fn radio(label: &str, action: Action) -> Entry {
     })
 }
 
-const AUTO_SLICE_HINT: &str = "Off: press Slice (⌘R) or open Preview when you are ready";
+/// The auto-slice item's hover text, with Slice's shortcut as this platform spells it (the
+/// bundled fonts have no ⌘ glyph).
+fn auto_slice_hint() -> String {
+    format!(
+        "Off: press Slice ({}) or open Preview when you are ready",
+        keymap::shortcut_text(Act::Slice)
+    )
+}
+
+/// The Calibrate menu: the tests in the order the footer recommends for a new filament,
+/// numbered, the pressure advance tests in a submenu, then the extra test.
+fn calibrate_menu() -> Vec<Entry> {
+    use crate::calibration::Test;
+    let entry = |test: Test, label: &str| {
+        let i = Test::ALL
+            .iter()
+            .position(|t| *t == test)
+            .expect("every test is in Test::ALL");
+        let first_sentence = test
+            .explanation()
+            .split_once(". ")
+            .map_or(test.explanation(), |(s, _)| s);
+        Entry::Item(Item {
+            label: label.into(),
+            action: Action::Calibrate(i),
+            kind: Kind::Button,
+            hint: format!("{}.", first_sentence.trim_end_matches('.')),
+            disabled_hint: "Calibration prints need a Prusa Buddy or Klipper printer",
+        })
+    };
+    vec![
+        entry(Test::Temperature, "1. Temperature tower"),
+        entry(Test::FlowPass1, "2. Flow rate · pass 1"),
+        entry(Test::FlowPass2, "3. Flow rate · pass 2"),
+        Entry::Submenu(
+            "4. Pressure advance",
+            vec![
+                entry(Test::PaLine, "Line"),
+                entry(Test::PaPattern, "Pattern"),
+                entry(Test::PaTower, "Tower"),
+            ],
+        ),
+        entry(Test::Retraction, "5. Retraction test"),
+        Entry::Separator,
+        entry(Test::MaxVolumetric, "Max volumetric speed"),
+        Entry::Separator,
+        Entry::Note("For a new filament, run them in this order."),
+    ]
+}
 
 /// Every menu, in menu-bar order. `mac`: the macOS layout (application and Window menus,
 /// Preferences as "Settings…" in the application menu).
@@ -233,7 +295,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
             width: 200.,
             entries: vec![
                 item("About Mica Slicer", A::About),
-                item("Check for Updates…", A::CheckForUpdates),
+                item("Check for updates…", A::CheckForUpdates),
                 Sep,
                 item("Settings…", A::Act(Act::Preferences)),
                 Sep,
@@ -267,35 +329,20 @@ pub fn menus(mac: bool) -> Vec<Menu> {
             "Save the project (every plate, objects, painting and settings)",
         ),
         hinted(
-            "Save As…",
+            "Save as…",
             A::Act(Act::SaveAs),
             "Save as an OrcaSlicer / Snapmaker or a PrusaSlicer project",
         ),
         Sep,
-        item("Slice plate", A::Act(Act::Slice)),
-        item("Slice all plates", A::Act(Act::SliceAll)),
         item("Export G-code…", A::Act(Act::ExportGcode)),
         hinted(
             "Export all plates…",
             A::ExportAll,
             "One G-code file per plate into a folder; plates not sliced yet are sliced first",
         ),
-        item("Print…", A::Act(Act::Print)),
-        item("Add printer…", A::AddPrinter),
-        item("My printers…", A::MyPrinters),
-        hinted(
-            "My filaments…",
-            A::MyFilaments,
-            "The filaments you own: one click in a filament's color square sets its profile and color",
-        ),
-        Sep,
-        check(
-            "Slice automatically after changes",
-            A::AutoSlice,
-            AUTO_SLICE_HINT,
-        ),
     ];
     if !mac {
+        file.push(Sep);
         file.push(item("Settings…", A::Act(Act::Preferences)));
     }
     out.push(Menu {
@@ -329,15 +376,32 @@ pub fn menus(mac: bool) -> Vec<Menu> {
             item("Discard process changes", A::DiscardProcessChanges),
         ],
     });
-    let mut view = vec![
-        radio("Dark theme", A::Theme(true)),
-        radio("Light theme", A::Theme(false)),
-        Sep,
-        radio("Sidebar on the left", A::SidebarRight(false)),
-        radio("Sidebar on the right", A::SidebarRight(true)),
-        check("Hide the sidebar", A::Act(Act::CollapseSidebar), ""),
-        Sep,
+    out.push(Menu {
+        title: "Printer",
+        role: Role::Normal,
+        width: 260.,
+        entries: vec![
+            item("Add printer…", A::AddPrinter),
+            item("My printers…", A::MyPrinters),
+            hinted(
+                "My filaments…",
+                A::MyFilaments,
+                "The filaments you own: one click in a filament's color square sets its profile and color",
+            ),
+            Sep,
+            item("Print…", A::Act(Act::Print)),
+            item("Slice plate", A::Act(Act::Slice)),
+            item("Slice all plates", A::Act(Act::SliceAll)),
+            check(
+                "Slice automatically after changes",
+                A::AutoSlice,
+                &auto_slice_hint(),
+            ),
+        ],
+    });
+    let mut camera = vec![
         check("Perspective camera", A::Act(Act::TogglePerspective), ""),
+        Sep,
     ];
     for (n, name) in [
         "Isometric",
@@ -351,10 +415,29 @@ pub fn menus(mac: bool) -> Vec<Menu> {
     .into_iter()
     .enumerate()
     {
-        view.push(item(&format!("View: {name}"), A::Act(Act::Camera(n as u8))));
+        camera.push(item(name, A::Act(Act::Camera(n as u8))));
     }
-    view.push(item("Zoom to plate", A::Act(Act::ZoomFit { all: false })));
-    view.push(Sep);
+    let mut view = vec![
+        Entry::Submenu(
+            "Theme",
+            theme::Choice::ALL
+                .into_iter()
+                .map(|c| radio(c.label(), A::Theme(c)))
+                .collect(),
+        ),
+        Entry::Submenu(
+            "Sidebar",
+            vec![
+                radio("On the left", A::SidebarRight(false)),
+                radio("On the right", A::SidebarRight(true)),
+                Sep,
+                check("Hide the sidebar", A::Act(Act::CollapseSidebar), ""),
+            ],
+        ),
+        Entry::Submenu("Camera", camera),
+        item("Zoom to plate", A::Act(Act::ZoomFit { all: false })),
+        Sep,
+    ];
     const PAINT_HINT: &str = "Off: shown while its painting tool is active (support and fuzzy skin also on the selected object)";
     for (kind, label) in [
         (PaintKind::Supports, "Always show support paint"),
@@ -365,43 +448,17 @@ pub fn menus(mac: bool) -> Vec<Menu> {
     }
     view.push(Sep);
     view.push(check("Show all settings", A::ShowAllSettings, ""));
-    view.push(check(
-        "Slice automatically after changes",
-        A::AutoSlice,
-        AUTO_SLICE_HINT,
-    ));
     out.push(Menu {
         title: "View",
         role: Role::Normal,
         width: 240.,
         entries: view,
     });
-    let mut calibrate = vec![];
-    for (i, test) in crate::calibration::Test::ALL.into_iter().enumerate() {
-        if matches!(i, 2 | 5 | 6 | 7) {
-            calibrate.push(Sep);
-        }
-        let first_sentence = test
-            .explanation()
-            .split_once(". ")
-            .map_or(test.explanation(), |(s, _)| s);
-        calibrate.push(Entry::Item(Item {
-            label: test.title().into(),
-            action: A::Calibrate(i),
-            kind: Kind::Button,
-            hint: format!("{}.", first_sentence.trim_end_matches('.')),
-            disabled_hint: "Calibration prints need a Prusa Buddy or Klipper printer",
-        }));
-    }
-    calibrate.push(Sep);
-    calibrate.push(Entry::Note(
-        "Order for a new filament: temperature, flow (pass 1, pass 2), pressure advance, retraction.",
-    ));
     out.push(Menu {
         title: "Calibrate",
         role: Role::Normal,
         width: 250.,
-        entries: calibrate,
+        entries: calibrate_menu(),
     });
     if mac {
         out.push(Menu {
@@ -438,7 +495,7 @@ pub fn menus(mac: bool) -> Vec<Menu> {
                 item("Show quick tour", A::Tour),
                 item("What's new…", A::WhatsNew),
                 Sep,
-                item("Check for Updates…", A::CheckForUpdates),
+                item("Check for updates…", A::CheckForUpdates),
                 item("About Mica Slicer", A::About),
             ]
         },
@@ -474,7 +531,7 @@ pub fn native_chords() -> &'static [(Key, Mods)] {
     C.get_or_init(|| {
         let mut out = vec![];
         for m in menus(true) {
-            for e in &m.entries {
+            for e in flat(&m.entries) {
                 let chord = match e {
                     Entry::Item(i) => native_chord(i.action),
                     Entry::Native(n) => n.chord(),
@@ -579,7 +636,7 @@ impl App {
             Action::ExportAll => on(self.can_export_all()),
             Action::DiscardProcessChanges => on(!self.overlays.print.is_empty()),
             Action::AutoSlice => checked(self.prefs.auto_slice),
-            Action::Theme(dark) => checked((self.viewport.theme_mode == theme::Mode::Dark) == dark),
+            Action::Theme(choice) => checked(theme::Choice::from_name(&self.prefs.theme) == choice),
             Action::SidebarRight(right) => checked(self.prefs.sidebar_right == right),
             Action::PaintOverlay(kind) => checked(self.show_paint.strength(kind) > 0.),
             Action::ShowAllSettings => checked(self.prefs.advanced),
@@ -672,14 +729,9 @@ impl App {
                 self.overlays.print.clear();
                 self.settings_changed();
             }
-            Action::Theme(dark) => {
-                let mode = if dark {
-                    theme::Mode::Dark
-                } else {
-                    theme::Mode::Light
-                };
-                if self.viewport.theme_mode != mode {
-                    self.set_theme(ctx, mode);
+            Action::Theme(choice) => {
+                if theme::Choice::from_name(&self.prefs.theme) != choice {
+                    self.set_theme_choice(ctx, choice);
                 }
             }
             Action::SidebarRight(right) => {
@@ -721,7 +773,7 @@ impl App {
         }
     }
 
-    /// The egui menu bar (File, Edit, View, Calibrate, Help) for the header.
+    /// The egui menu bar (File, Edit, Printer, View, Calibrate, Help) for the header.
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let mut chosen = None;
@@ -756,6 +808,18 @@ impl App {
                 None
             }
             Entry::Native(_) => None,
+            Entry::Submenu(title, entries) => {
+                let mut out = None;
+                ui.menu_button(*title, |ui| {
+                    ui.set_min_width(180.);
+                    for e in entries {
+                        if let Some(a) = self.menu_entry(ui, e) {
+                            out = Some(a);
+                        }
+                    }
+                });
+                out
+            }
             Entry::Recent => {
                 let mut out = None;
                 ui.menu_button("Open recent", |ui| {
@@ -915,7 +979,7 @@ mod tests {
         menus
             .iter()
             .filter(|m| !skip_mac_only || !matches!(m.role, Role::App | Role::Window))
-            .flat_map(|m| m.entries.iter())
+            .flat_map(|m| flat(&m.entries))
             .filter_map(|e| match e {
                 Entry::Item(i) => Some((i.label.clone(), i.action)),
                 _ => None,
@@ -928,7 +992,7 @@ mod tests {
         for mac in [false, true] {
             for m in menus(mac) {
                 assert!(!m.entries.is_empty(), "{} is empty", m.title);
-                for e in &m.entries {
+                for e in flat(&m.entries) {
                     if let Entry::Item(i) = e {
                         assert!(!i.label.is_empty());
                         if let Some(act) = i.action.act() {
@@ -980,7 +1044,7 @@ mod tests {
         // from Help to under About.
         let app = items(&menus(true)[..1], false);
         assert!(app.contains(&("Settings…".into(), Action::Act(Act::Preferences))));
-        assert!(app.contains(&("Check for Updates…".into(), Action::CheckForUpdates)));
+        assert!(app.contains(&("Check for updates…".into(), Action::CheckForUpdates)));
         assert!(app.contains(&("About Mica Slicer".into(), Action::About)));
         let moved = [
             Action::About,
@@ -994,7 +1058,7 @@ mod tests {
         assert_eq!(other, mac);
         assert!(
             items(&menus(false), false)
-                .contains(&("Check for Updates…".into(), Action::CheckForUpdates))
+                .contains(&("Check for updates…".into(), Action::CheckForUpdates))
         );
         let titles = |mac| -> Vec<&str> {
             menus(mac)
@@ -1004,7 +1068,101 @@ mod tests {
                 .collect()
         };
         assert_eq!(titles(false), titles(true));
-        assert_eq!(titles(false), ["File", "Edit", "View", "Calibrate", "Help"]);
+        assert_eq!(
+            titles(false),
+            ["File", "Edit", "Printer", "View", "Calibrate", "Help"]
+        );
+    }
+
+    #[test]
+    fn printer_menu_calibrate_order_and_no_repeats() {
+        let all = items(&menus(false), false);
+        let menu = |title: &str| -> Vec<String> {
+            let m = menus(false).into_iter().find(|m| m.title == title).unwrap();
+            items(&[m], false).into_iter().map(|x| x.0).collect()
+        };
+        // Setup has a menu of its own; File keeps the documents.
+        let printer = menu("Printer");
+        for label in ["Add printer…", "My printers…", "My filaments…", "Print…"] {
+            assert!(printer.iter().any(|l| l == label), "{label} in {printer:?}");
+            assert!(
+                !menu("File").iter().any(|l| l == label),
+                "{label} left in File"
+            );
+        }
+        // Every action appears once (auto-slice was in File and View).
+        for (i, (label, action)) in all.iter().enumerate() {
+            assert!(
+                !all[i + 1..].iter().any(|(_, a)| a == action),
+                "{label} appears twice"
+            );
+        }
+        // No "View: " prefixes, sentence case, and the shortcuts keep working.
+        assert!(!all.iter().any(|(l, _)| l.starts_with("View: ")));
+        assert!(!all.iter().any(|(l, _)| l == "Save As…"));
+        assert!(all.contains(&("Top".into(), Action::Act(Act::Camera(1)))));
+        assert!(shortcut(Action::Act(Act::Slice)).is_some());
+        assert!(shortcut(Action::Act(Act::Print)).is_some());
+        assert!(!auto_slice_hint().contains('⌘'));
+        // The theme offers what Settings offers.
+        for c in theme::Choice::ALL {
+            assert!(all.iter().any(|(_, a)| *a == Action::Theme(c)), "{c:?}");
+        }
+        // Calibrate lists the tests in the order its note recommends: temperature first.
+        let order: Vec<crate::calibration::Test> = items(
+            &[menus(false)
+                .into_iter()
+                .find(|m| m.title == "Calibrate")
+                .unwrap()],
+            false,
+        )
+        .into_iter()
+        .filter_map(|(_, a)| match a {
+            Action::Calibrate(i) => Some(crate::calibration::Test::ALL[i]),
+            _ => None,
+        })
+        .collect();
+        use crate::calibration::Test as T;
+        assert_eq!(
+            order,
+            [
+                T::Temperature,
+                T::FlowPass1,
+                T::FlowPass2,
+                T::PaLine,
+                T::PaPattern,
+                T::PaTower,
+                T::Retraction,
+                T::MaxVolumetric
+            ]
+        );
+    }
+
+    #[test]
+    fn theme_items_follow_the_choice() {
+        let ctx = egui::Context::default();
+        let mut app = crate::app::App::create(
+            &ctx,
+            crate::app::Options {
+                prefs_path: None,
+                store: Some(mica_profiles::user::Store::open(
+                    std::env::temp_dir()
+                        .join(format!("mica-menu-theme-test-{}", std::process::id())),
+                )),
+                files: vec![],
+                headless: true,
+            },
+        );
+        for c in theme::Choice::ALL {
+            app.run_menu(Action::Theme(c), &ctx);
+            assert_eq!(theme::Choice::from_name(&app.prefs.theme), c);
+            for other in theme::Choice::ALL {
+                assert_eq!(
+                    app.menu_state(Action::Theme(other), false).checked,
+                    other == c
+                );
+            }
+        }
     }
 
     #[test]
@@ -1012,7 +1170,7 @@ mod tests {
         for mac in [false, true] {
             let mut seen: Vec<(Key, Mods, String)> = vec![];
             for m in menus(mac) {
-                for e in &m.entries {
+                for e in flat(&m.entries) {
                     let (chord, label) = match e {
                         Entry::Item(i) => (
                             shortcut(i.action).map(|b| (b.key, b.mods)).or(if mac {
@@ -1042,7 +1200,7 @@ mod tests {
         // Every chord the native menu takes is bound in the keymap only to the act of the item
         // that shows it (or to nothing), so the keymap skipping it loses nothing.
         for m in menus(true) {
-            for e in &m.entries {
+            for e in flat(&m.entries) {
                 let (chord, act) = match e {
                     Entry::Item(i) => (native_chord(i.action), i.action.act()),
                     Entry::Native(Native::Minimize) => {

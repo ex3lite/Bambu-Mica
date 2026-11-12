@@ -59,47 +59,7 @@ impl NativeMenu {
         let mut help = None;
         for menu in menus {
             let sub = Submenu::new(menu.title, true);
-            for entry in &menu.entries {
-                match entry {
-                    Entry::Item(item) => {
-                        let id = MenuId::new(format!("item:{}", slots.len()));
-                        let accel = super::native_chord(item.action).and_then(accelerator);
-                        let widget = match item.kind {
-                            Kind::Button => {
-                                let w = MenuItem::with_id(id, &item.label, true, accel);
-                                sub.append(&w).map_err(err)?;
-                                Widget::Plain(w)
-                            }
-                            Kind::Check | Kind::Radio => {
-                                let w = CheckMenuItem::with_id(id, &item.label, true, false, accel);
-                                sub.append(&w).map_err(err)?;
-                                Widget::Check(w)
-                            }
-                        };
-                        slots.push(Slot {
-                            action: item.action,
-                            label: item.label.clone(),
-                            widget,
-                            shown: None,
-                        });
-                    }
-                    Entry::Separator => {
-                        sub.append(&PredefinedMenuItem::separator()).map_err(err)?;
-                    }
-                    Entry::Note(text) => {
-                        sub.append(&MenuItem::new(*text, false, None))
-                            .map_err(err)?;
-                    }
-                    Entry::Recent => {
-                        let r = Submenu::new("Open recent", true);
-                        sub.append(&r).map_err(err)?;
-                        recent = Some(r);
-                    }
-                    Entry::Native(n) => {
-                        sub.append(&predefined(*n)).map_err(err)?;
-                    }
-                }
-            }
+            append_entries(&sub, &menu.entries, &mut slots, &mut recent, &mut submenus)?;
             bar.append(&sub).map_err(err)?;
             match menu.role {
                 Role::Window => window = Some(sub.clone()),
@@ -234,6 +194,66 @@ impl NativeMenu {
             .recent
             .append(&MenuItem::with_id(CLEAR_RECENT, "Clear list", true, None));
     }
+}
+
+/// Builds `entries` into `sub`: items become slots, a submenu recurses (and is kept alive in
+/// `submenus`), the Open recent submenu is returned through `recent`.
+fn append_entries(
+    sub: &Submenu,
+    entries: &[Entry],
+    slots: &mut Vec<Slot>,
+    recent: &mut Option<Submenu>,
+    submenus: &mut Vec<Submenu>,
+) -> Result<(), String> {
+    let err = |e: muda::Error| e.to_string();
+    for entry in entries {
+        match entry {
+            Entry::Item(item) => {
+                let id = MenuId::new(format!("item:{}", slots.len()));
+                let accel = super::native_chord(item.action).and_then(accelerator);
+                let widget = match item.kind {
+                    Kind::Button => {
+                        let w = MenuItem::with_id(id, &item.label, true, accel);
+                        sub.append(&w).map_err(err)?;
+                        Widget::Plain(w)
+                    }
+                    Kind::Check | Kind::Radio => {
+                        let w = CheckMenuItem::with_id(id, &item.label, true, false, accel);
+                        sub.append(&w).map_err(err)?;
+                        Widget::Check(w)
+                    }
+                };
+                slots.push(Slot {
+                    action: item.action,
+                    label: item.label.clone(),
+                    widget,
+                    shown: None,
+                });
+            }
+            Entry::Separator => {
+                sub.append(&PredefinedMenuItem::separator()).map_err(err)?;
+            }
+            Entry::Note(text) => {
+                sub.append(&MenuItem::new(*text, false, None))
+                    .map_err(err)?;
+            }
+            Entry::Recent => {
+                let r = Submenu::new("Open recent", true);
+                sub.append(&r).map_err(err)?;
+                *recent = Some(r);
+            }
+            Entry::Native(n) => {
+                sub.append(&predefined(*n)).map_err(err)?;
+            }
+            Entry::Submenu(title, inner) => {
+                let child = Submenu::new(*title, true);
+                append_entries(&child, inner, slots, recent, submenus)?;
+                sub.append(&child).map_err(err)?;
+                submenus.push(child);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn predefined(n: Native) -> PredefinedMenuItem {

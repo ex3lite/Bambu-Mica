@@ -85,7 +85,7 @@ names a file that is not there yet.
    cd ../mica-website && CLOUDFLARE_ACCOUNT_ID=<account id> npx wrangler deploy
    ```
 6. Check: `curl -fsS https://micaslicer.com/updates/alpha/latest.json` shows the new version;
-   a tester build offers it with Help › Check for Updates….
+   a tester build offers it with Help › Check for updates….
 
 Every release is marked as a **pre-release** on GitHub (`--prerelease`): Mica is alpha
 (pre-release) software. GitHub's `/releases/latest` never points at a pre-release, so the
@@ -433,7 +433,7 @@ update signature is made.
 
 ## The in-app updater
 
-- **Check for Updates…** sits in the Mica application menu on macOS and in **Help** on
+- **Check for updates…** sits in the Mica application menu on macOS and in **Help** on
   Windows/Linux (one menu description, `crates/mica-gui/src/menu/mod.rs`).
 - A quiet check runs at start at most once a day (Settings › Files › *Check for
   Mica updates*, default on).

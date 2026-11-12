@@ -330,7 +330,7 @@ impl App {
                         .font(theme::sans(13.))
                         .color(p.label),
                     );
-                    if widgets::primary_button(ui, "Add a printer…", true).clicked() {
+                    if widgets::primary_button(ui, "Add printer…", true).clicked() {
                         add_printer = true;
                     }
                 } else {

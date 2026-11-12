@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: original
 
-//! "Add a printer": three screens in one window.
+//! "Add printer": three screens in one window.
 //!
 //! 1. **Found on your network** — printers that answered an mDNS / DNS-SD search
 //!    (`printhost::discover`, started when the window opens and by Refresh), each matched to a
@@ -158,6 +158,9 @@ pub struct AddPrinter {
     pub error: Option<String>,
     /// The window was open last frame (a fresh open searches again).
     pub(crate) was_open: bool,
+    /// The window opened on the gallery (Welcome, the sidebar): it has no screen to go back
+    /// to, so the gallery shows no Back.
+    pub(crate) gallery_first: bool,
 }
 
 impl AddPrinter {
@@ -180,6 +183,7 @@ impl AddPrinter {
             cameras: CameraViews::default(),
             error: None,
             was_open: false,
+            gallery_first: false,
         }
     }
     pub fn with_index_cache(mut self, path: Option<std::path::PathBuf>) -> Self {
@@ -454,6 +458,38 @@ pub fn line(
     h
 }
 
+/// A failed connection test as a full-width block at `at`: the headline, then the advice
+/// wrapped over as many lines as it needs.
+fn failure_block(ui: &egui::Ui, at: Pos2, width: f32, head: &str, advice: &str) {
+    let p = theme::of(ui);
+    let text_w = width - 24.;
+    let head_g = ui.painter().layout(
+        head.to_string(),
+        theme::semibold(13.),
+        theme::DANGER,
+        text_w,
+    );
+    let advice_g = ui
+        .painter()
+        .layout(advice.to_string(), theme::sans(13.), p.label, text_w);
+    let head_h = head_g.size().y;
+    let h = 10. + head_h + 4. + advice_g.size().y + 10.;
+    let r = Rect::from_min_size(at, Vec2::new(width, h));
+    ui.painter()
+        .rect_filled(r, 8., theme::DANGER.gamma_multiply(0.10));
+    ui.painter().rect_stroke(
+        r,
+        8.,
+        Stroke::new(1., theme::DANGER.gamma_multiply(0.5)),
+        egui::StrokeKind::Inside,
+    );
+    let x = r.left() + 12.;
+    ui.painter()
+        .galley(Pos2::new(x, r.top() + 10.), head_g, theme::DANGER);
+    ui.painter()
+        .galley(Pos2::new(x, r.top() + 14. + head_h), advice_g, p.label);
+}
+
 /// Clickable text ("← Back", "All printer profiles…").
 fn text_link(
     ui: &mut egui::Ui,
@@ -544,13 +580,15 @@ impl App {
         self.dialogs.add_printer = true;
         self.add_printer.screen = Screen::Found;
         self.add_printer.error = None;
+        self.add_printer.gallery_first = false;
     }
 
     /// Opens the Add printer window on its model gallery (tested printers first), not the
-    /// network search: Welcome's and the sidebar's "Add your printer".
+    /// network search: Welcome's and the sidebar's "Add printer…".
     pub(crate) fn open_printer_gallery(&mut self) {
         self.open_add_printer();
         self.add_printer.screen = Screen::Gallery;
+        self.add_printer.gallery_first = true;
     }
 
     /// The models of the loaded bundles and, once read, of every other vendor.
@@ -729,7 +767,7 @@ impl App {
         self.add_printer.cameras.begin_frame();
         let p = theme::of_ctx(ctx);
         let mut keep = true;
-        egui::Window::new("Add a printer")
+        egui::Window::new("Add printer")
             .id(egui::Id::unique("add-printer"))
             .title_bar(false)
             .resizable(false)
@@ -747,8 +785,8 @@ impl App {
                 let (rect, _) = ui.allocate_exact_size(SIZE, Sense::hover());
                 match self.add_printer.screen {
                     Screen::Found => self.found_screen(ui, rect, &mut keep),
-                    Screen::Gallery => self.gallery_screen(ui, rect),
-                    Screen::Setup => self.setup_screen(ui, rect),
+                    Screen::Gallery => self.gallery_screen(ui, rect, &mut keep),
+                    Screen::Setup => self.setup_screen(ui, rect, &mut keep),
                 }
             });
         self.add_printer.cameras.end_frame();
@@ -785,7 +823,7 @@ impl App {
         ui.painter().text(
             Pos2::new(left, rect.top() + 20.),
             Align2::LEFT_TOP,
-            "Add a printer",
+            "Add printer",
             theme::semibold(22.),
             p.text,
         );
@@ -1243,24 +1281,29 @@ impl App {
 
     // ---- Screen 2: pick a model ----------------------------------------------------------
 
-    fn gallery_screen(&mut self, ui: &mut egui::Ui, rect: Rect) {
+    fn gallery_screen(&mut self, ui: &mut egui::Ui, rect: Rect, keep: &mut bool) {
         let p = theme::of(ui);
         self.catalog();
         let left = rect.left() + PAD;
         let top = rect.top() + 20.;
-        if text_link(
-            ui,
-            Pos2::new(left, top + 18.),
-            Align2::LEFT_CENTER,
-            egui::Id::unique("gallery-back"),
-            "← Back",
-            p.muted_alt,
-            p.text,
-        ) {
+        self.close_button(ui, rect, keep);
+        // Back goes to the network search, only when the window started there.
+        let back = !self.add_printer.gallery_first;
+        if back
+            && text_link(
+                ui,
+                Pos2::new(left, top + 18.),
+                Align2::LEFT_CENTER,
+                egui::Id::unique("gallery-back"),
+                "← Back",
+                p.muted_alt,
+                p.text,
+            )
+        {
             self.add_printer.screen = Screen::Found;
         }
         ui.painter().text(
-            Pos2::new(left + 64., top + 18.),
+            Pos2::new(if back { left + 64. } else { left }, top + 18.),
             Align2::LEFT_CENTER,
             "Pick your printer",
             theme::semibold(22.),
@@ -1273,8 +1316,9 @@ impl App {
             .as_ref()
             .expect("built")
             .search(&self.add_printer.search, brand.as_deref());
+        // Left of the close button.
         let search = Rect::from_min_size(
-            Pos2::new(rect.right() - PAD - 300., top),
+            Pos2::new(rect.right() - PAD - 32. - 12. - 300., top),
             Vec2::new(300., 36.),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(search));
@@ -1706,7 +1750,7 @@ impl App {
         Some((printer, vendor))
     }
 
-    fn setup_screen(&mut self, ui: &mut egui::Ui, rect: Rect) {
+    fn setup_screen(&mut self, ui: &mut egui::Ui, rect: Rect, keep: &mut bool) {
         let p = theme::of(ui);
         let Some(si) = self.add_printer.setup.as_ref().map(|s| s.model) else {
             self.add_printer.screen = Screen::Gallery;
@@ -1780,10 +1824,10 @@ impl App {
                 .and_then(|s| s.connect.test.as_ref()),
             Some(Test::Done(_))
         );
+        // Connecting is a box on the setup step (optional), not a step of its own.
         for (n, (label, state)) in [
             ("Model", 2u8),
-            ("Your setup", 1),
-            ("Connect (optional)", if connected { 2 } else { 0 }),
+            ("Setup and connection", if connected { 2 } else { 1 }),
         ]
         .into_iter()
         .enumerate()
@@ -1834,6 +1878,7 @@ impl App {
             );
             y += 32.;
         }
+        self.close_button(ui, rect, keep);
         // Right side.
         let right = Rect::from_min_max(
             Pos2::new(col.right() + 28., rect.top() + 24.),
@@ -2156,6 +2201,14 @@ impl App {
         }
     }
 
+    /// A failed Test connection's headline and advice.
+    fn failure_text(&self) -> Option<(String, String)> {
+        match self.add_printer.setup.as_ref()?.connect.test.as_ref()? {
+            Test::Failed(e) => Some((e.headline.clone(), e.advice.clone())),
+            _ => None,
+        }
+    }
+
     fn connect_box(&mut self, ui: &mut egui::Ui, boxr: Rect, m: &Model) {
         let p = theme::of(ui);
         ui.painter().rect_filled(boxr, 10., p.panel);
@@ -2314,9 +2367,8 @@ impl App {
                 )),
                 None => None,
                 Some(Test::Running(_)) => Some(("Asking the printer…".into(), p.muted)),
-                Some(Test::Failed(e)) => {
-                    Some((format!("{} — {}", e.headline, e.advice), theme::DANGER))
-                }
+                // Below, full width (`failure_block`).
+                Some(Test::Failed(_)) => None,
                 Some(Test::Done(r)) => Some((connected_summary(r), p.success)),
             });
         let done = matches!(
@@ -2340,6 +2392,22 @@ impl App {
             ui.painter().galley(Pos2::new(tx, gy), g, colour);
         }
         y += 44.;
+        // A failed test: what went wrong and the whole advice, wrapped, never cut off, in the
+        // camera's place (the camera is found through a working connection; it comes back
+        // when the address or key changes).
+        if let Some((head, advice)) = self.failure_text() {
+            failure_block(
+                ui,
+                Pos2::new(inner.left(), y - 4.),
+                inner.width(),
+                &head,
+                &advice,
+            );
+            if test_now {
+                self.test_setup(ui.ctx());
+            }
+            return;
+        }
         // Camera.
         ui.painter().line_segment(
             [

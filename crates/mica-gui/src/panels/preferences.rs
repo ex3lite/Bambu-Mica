@@ -516,7 +516,7 @@ impl App {
         let hint = format!(
             "Once a day at start, Mica asks {} whether a newer {} version exists (it sends \
              only its version and platform); updates download from GitHub. You have {}. \
-             Help › Check for Updates… (the Mica menu on a Mac) asks at any time.{}",
+             Help › Check for updates… (the Mica menu on a Mac) asks at any time.{}",
             mica_update::UPDATE_BASE_URL.trim_start_matches("https://"),
             mica_update::CHANNEL,
             mica_update::current_version(),

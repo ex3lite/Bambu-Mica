@@ -133,7 +133,7 @@ pub const TOUR_STEPS: [Step; 7] = [
         view: View::Machine,
         title: "Your printers",
         body: &[
-            "**Add a printer** to send jobs, watch its camera and see what is loaded.",
+            "**Add printer…** to send jobs, watch its camera and see what is loaded.",
             "**Help › Show quick tour** brings this tour back.",
         ],
     },

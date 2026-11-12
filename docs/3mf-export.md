@@ -225,7 +225,7 @@ fixture's native slice failed here before a written/source comparison was possib
 
 ## Saving from the GUI
 
-File › **Save** (⌘S), **Save As…** (⇧⌘S). Save As asks for a name and the format,
+File › **Save** (⌘S), **Save as…** (⇧⌘S). Save As asks for a name and the format,
 *OrcaSlicer / Snapmaker project (.3mf)* or *PrusaSlicer project (.3mf)*, then the native file
 picker. The format offered first is the one the project was opened from (or last saved as),
 else Orca for Snapmaker printers and Prusa for Prusa printers. Saved files join *Open recent*.

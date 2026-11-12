@@ -167,15 +167,54 @@ impl App {
     /// when the project was made for the selected printer, already in use. In use, the
     /// project's saved values are its own (not edits); the card says how many differ from the
     /// current presets (with the list) and offers "Update to current profile" and a revert.
-    /// Non-modal; the project's filament colours apply either way.
+    /// Once answered the card folds to a one-line strip that opens it again (never gone, so
+    /// the project's settings stay one click away). Non-modal; the project's filament colours
+    /// apply either way.
     fn project_card(&mut self, ui: &mut egui::Ui) {
         use crate::project::State;
         let Some(prompt) = &self.project else {
             return;
         };
-        if prompt.state == State::Dismissed {
+        if prompt.collapsed && prompt.state != State::Pending {
+            let strip = prompt.strip();
+            let p = theme::of(ui);
+            let mut open = false;
+            card(ui, |ui| {
+                let (r, resp) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.), Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, 6., p.hover);
+                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+                }
+                widgets::chevron(
+                    ui.painter(),
+                    Pos2::new(r.left() + 10., r.center().y),
+                    false,
+                    p.muted,
+                );
+                ui.painter().text(
+                    Pos2::new(r.left() + 22., r.center().y),
+                    Align2::LEFT_CENTER,
+                    strip,
+                    theme::sans(12.),
+                    p.label,
+                );
+                open = resp
+                    .on_hover_text("Show the project's settings and what you can do with them")
+                    .clicked();
+            });
+            if open && let Some(p) = &mut self.project {
+                p.collapsed = false;
+            }
             return;
         }
+        let dismissed = prompt.state == State::Dismissed;
+        let pending = prompt.state == State::Pending;
+        let mismatch = if matches!(prompt.state, State::Applied { .. }) {
+            None
+        } else {
+            prompt.tool_mismatch(self.profiles.tool_count())
+        };
         let applied = matches!(prompt.state, State::Applied { .. });
         let updated = prompt.updated;
         let summary = prompt.summary();
@@ -196,20 +235,40 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 6.;
-                    ui.label(
-                        egui::RichText::new(if applied {
-                            "Using this project's settings"
-                        } else {
-                            "This project has its own settings"
-                        })
-                        .font(theme::semibold(13.))
-                        .color(p.text),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(if applied {
+                                "Using this project's settings"
+                            } else {
+                                "This project has its own settings"
+                            })
+                            .font(theme::semibold(13.))
+                            .color(p.text),
+                        );
+                        // Answered: fold it to its strip (it replaces the old "OK").
+                        if !pending {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if widgets::icon_button(ui, Glyph::Up, "Fold", true).clicked() {
+                                        action = Some("fold");
+                                    }
+                                },
+                            );
+                        }
+                    });
                     ui.label(
                         egui::RichText::new(&summary)
                             .font(theme::sans(12.))
                             .color(p.label),
                     );
+                    if let Some(m) = &mismatch {
+                        ui.label(
+                            egui::RichText::new(m)
+                                .font(theme::sans(12.))
+                                .color(p.warn_text),
+                        );
+                    }
                     ui.label(
                         egui::RichText::new(match (applied, updated) {
                             (true, false) => {
@@ -268,14 +327,11 @@ impl App {
                             if widgets::button(ui, "Revert to my settings", true).clicked() {
                                 action = Some("revert");
                             }
-                            if widgets::button(ui, "OK", true).clicked() {
-                                action = Some("keep");
-                            }
                         } else {
                             if widgets::primary_button(ui, "Use project settings", true).clicked() {
                                 action = Some("use");
                             }
-                            if widgets::button(ui, "Keep mine", true).clicked() {
+                            if !dismissed && widgets::button(ui, "Keep mine", true).clicked() {
                                 action = Some("keep");
                             }
                         }
@@ -287,11 +343,16 @@ impl App {
             Some("update") => self.update_project_to_current(),
             Some("keep") => self.keep_my_settings(),
             Some("revert") => self.revert_project_settings(),
+            Some("fold") => {
+                if let Some(p) = &mut self.project {
+                    p.collapsed = true;
+                }
+            }
             _ => {}
         }
     }
 
-    /// The Printer card without a printer: "No printer selected" with Add your printer (the
+    /// The Printer card without a printer: "No printer selected" with Add printer… (the
     /// gallery) and the user's printers, or the remembered Prusa printer waiting for the Prusa
     /// printer profiles with the download's state and Try again. Never another printer.
     fn no_printer_card(&mut self, ui: &mut egui::Ui, none: &crate::app::NoPrinter) {
@@ -321,7 +382,7 @@ impl App {
                         .wrap(),
                     );
                     ui.add_space(4.);
-                    if widgets::primary_button(ui, "Add your printer", true)
+                    if widgets::primary_button(ui, "Add printer…", true)
                         .on_hover_text(
                             "Pick it from the printer gallery. Tested printers come first.",
                         )
@@ -397,7 +458,7 @@ impl App {
         let current = self.profiles.printer.clone();
         let vendor = self.profiles.vendor;
         let mut choice: Option<(usize, String)> = None;
-        let mut open_all = false;
+        let mut open_mine = false;
         let mut open_add = false;
         let mut edit = false;
         let mut bed_choice = None;
@@ -456,16 +517,16 @@ impl App {
                         ui.weak("No printers added yet");
                     }
                     for (vi, name) in &mine {
-                        let label = if self.profiles.vendors.len() > 1 {
-                            format!("{name}  ·  {}", self.profiles.vendors[*vi].0)
-                        } else {
-                            name.clone()
-                        };
+                        // As the card shows it: the model, its variant muted on the right.
                         let clicked = ui
                             .horizontal(|ui| {
-                                let clicked = ui
-                                    .selectable_label(*vi == vendor && *name == current, label)
-                                    .clicked();
+                                let clicked = printer_row(
+                                    ui,
+                                    name,
+                                    &self.profiles.vendors[*vi].0,
+                                    *vi == vendor && *name == current,
+                                )
+                                .clicked();
                                 super::import::preset_badge(
                                     ui,
                                     &self.profiles,
@@ -489,8 +550,12 @@ impl App {
                         open_add = true;
                         ui.close();
                     }
-                    if ui.button("All printers…").clicked() {
-                        open_all = true;
+                    if ui
+                        .button("My printers…")
+                        .on_hover_text("Rename, connect or remove your printers")
+                        .clicked()
+                    {
+                        open_mine = true;
                         ui.close();
                     }
                 });
@@ -583,8 +648,8 @@ impl App {
             self.profiles.bed = b;
             self.settings_changed();
         }
-        if open_all {
-            self.dialogs.all_printers = true;
+        if open_mine {
+            self.dialogs.my_printers = true;
         }
         if open_add {
             self.open_add_printer();
@@ -983,19 +1048,20 @@ impl App {
                                 choose_acts.extend(acts.into_iter().map(|a| (tool, a)));
                                 return;
                             }
-                            // My filaments first (of this filament's material), then
-                            // the profiles.
+                            // One search for both lists, then My filaments (of this
+                            // filament's material), then the profiles.
+                            let focus = ui
+                                .data_mut(|d| d.remove_temp::<bool>(id.with("mine-focus")))
+                                .unwrap_or(false);
+                            let query = super::import::picker_search(ui, id, focus);
                             if mine_total > 0 {
-                                let focus_id = id.with("mine-focus");
-                                let focus = ui
-                                    .data_mut(|d| d.remove_temp::<bool>(focus_id))
-                                    .unwrap_or(false);
                                 if let Some(m) = super::my_filaments::menu_section(
                                     ui,
                                     id,
                                     &mine_rows,
                                     shorts[tool].2.as_deref(),
                                     focus,
+                                    Some(&query),
                                 ) {
                                     library_choice = Some((tool, super::colour::Choice::Mine(m)));
                                     ui.close();
@@ -1007,12 +1073,20 @@ impl App {
                                         .color(p.muted),
                                 );
                             }
+                            // A search also finds the filaments the list leaves out.
+                            let searching = !query.trim().is_empty();
                             let shown: Vec<String> = profiles
                                 .materials
                                 .iter()
-                                .filter(|m| !profiles.filament_hidden(prefs, m))
+                                .filter(|m| searching || !profiles.filament_hidden(prefs, m))
                                 .cloned()
                                 .collect();
+                            let materials = super::import::material_map(ui, profiles);
+                            let filter = super::import::FilamentFilter {
+                                query: &query,
+                                current_material: shorts[tool].2.as_deref(),
+                                materials: &materials,
+                            };
                             let hidden = profiles
                                 .materials
                                 .iter()
@@ -1021,7 +1095,7 @@ impl App {
                                         && profiles.filament_hidden(prefs, m)
                                 })
                                 .count();
-                            let pick = super::import::grouped_presets(
+                            let pick = super::import::grouped_presets_with(
                                 ui,
                                 id,
                                 profiles,
@@ -1029,6 +1103,7 @@ impl App {
                                 &shown,
                                 &name,
                                 Some(super::import::Visibility { hidden }),
+                                Some(&filter),
                                 |ui, m, label| {
                                     if let Some(c) = profiles.filament_colour_rgba(m) {
                                         swatch(ui, c, 12.);
@@ -1776,6 +1851,37 @@ pub(super) fn dashed_rect(painter: &egui::Painter, r: Rect, radius: f32, stroke:
     ] {
         painter.add(egui::Shape::dashed_line(&[a, b], stroke, 4., 4.));
     }
+}
+
+/// A printer in the printer card's menu, as the card shows it: the model on the left, its
+/// variant (nozzle) muted on the right; the preset name and vendor in the tooltip.
+fn printer_row(ui: &mut egui::Ui, name: &str, vendor: &str, selected: bool) -> egui::Response {
+    let p = theme::of(ui);
+    let (model, variant) = split_printer_name(name);
+    let w = ui.available_width().max(160.);
+    let (rect, r) = ui.allocate_exact_size(Vec2::new(w, 24.), Sense::click());
+    if selected || r.hovered() {
+        ui.painter()
+            .rect_filled(rect, 4., if selected { p.accent_surface } else { p.hover });
+    }
+    let g = ui
+        .painter()
+        .layout_no_wrap(variant.clone(), theme::sans(12.), p.muted);
+    let vw = g.size().x;
+    ui.painter().galley(
+        Pos2::new(rect.right() - 6. - vw, rect.center().y - g.size().y / 2.),
+        g,
+        p.muted,
+    );
+    let mut job = egui::text::LayoutJob::simple_singleline(model, theme::sans(13.), p.text);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 12. - vw - 12.);
+    let g = ui.painter().layout_job(job);
+    ui.painter().galley(
+        Pos2::new(rect.left() + 6., rect.center().y - g.size().y / 2.),
+        g,
+        p.text,
+    );
+    r.on_hover_text(format!("{name}\n{vendor}"))
 }
 
 /// One of the project's values in the card's list: `T2 Nozzle temperature  225 (profile 215)`.

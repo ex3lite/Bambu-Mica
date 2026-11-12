@@ -132,7 +132,7 @@ pub struct Dialogs {
     pub print: bool,
     /// "My printers": the physical printers Mica can send to.
     pub my_printers: bool,
-    /// "Add a printer": found on the network, pick a model, set it up.
+    /// "Add printer": found on the network, pick a model, set it up.
     pub add_printer: bool,
     /// "My filaments": the filaments the user owns.
     pub my_filaments: bool,
@@ -284,9 +284,7 @@ impl NoPrinter {
     /// Why Slice, Export and Print are off.
     pub fn reason(&self) -> String {
         match self {
-            NoPrinter::Unchosen => {
-                "Choose your printer first: Add your printer in the sidebar".into()
-            }
+            NoPrinter::Unchosen => "Choose your printer first: Add printer… in the sidebar".into(),
             NoPrinter::Waiting(name) => format!(
                 "{name} needs the Prusa printer profiles, which are downloaded from Prusa once"
             ),
@@ -2954,6 +2952,7 @@ impl App {
         if let Some(p) = &mut self.project {
             p.changes = self.project_differences.len();
             p.updated = false;
+            p.collapsed = false;
             p.state = crate::project::State::Applied {
                 before: Box::new(before),
             };
@@ -3009,10 +3008,12 @@ impl App {
         );
     }
 
-    /// "Keep mine": the card goes; the project's colours stay.
+    /// "Keep mine": the card folds to its strip (which opens it again); the project's colours
+    /// stay.
     pub(crate) fn keep_my_settings(&mut self) {
         if let Some(p) = &mut self.project {
             p.state = crate::project::State::Dismissed;
+            p.collapsed = true;
         }
     }
 
@@ -3030,6 +3031,7 @@ impl App {
         self.settings_changed();
         if let Some(p) = &mut self.project {
             p.state = crate::project::State::Dismissed;
+            p.collapsed = true;
         }
         self.status = "Back to your settings (the project's colors stay)".into();
     }
@@ -5292,18 +5294,24 @@ mod tests {
                 .count(),
             6
         );
-        // Keep mine: the card goes, the colour stays.
+        // Keep mine: the card folds to its strip, the colour stays.
         app.keep_my_settings();
         assert_eq!(app.project.as_ref().unwrap().state, State::Dismissed);
+        assert!(app.project.as_ref().unwrap().collapsed);
+        assert_eq!(
+            app.project.as_ref().unwrap().strip(),
+            "Project settings: not used"
+        );
         assert_eq!(app.tool_colours()[0], [0xCB, 0x8F, 0x29]);
-        // Use: the project's values are sliced with (whatever printer matched), as the
-        // project's own: no edits, no changed markers.
+        // Use (still possible after Keep mine): the project's values are sliced with
+        // (whatever printer matched), as the project's own: no edits, no changed markers.
         let before = app.profiles.printer.clone();
         app.use_project_settings();
         assert!(matches!(
             app.project.as_ref().unwrap().state,
             State::Applied { .. }
         ));
+        assert!(!app.project.as_ref().unwrap().collapsed);
         assert!(app.overlays.print.is_empty());
         assert_eq!(app.config.as_ref().unwrap().float("fill_density"), Some(8.));
         assert!(

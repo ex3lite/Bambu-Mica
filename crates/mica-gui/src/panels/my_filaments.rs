@@ -65,20 +65,25 @@ pub struct MenuRow {
 /// The profile list's My filaments section: a header with the material filter (on by default
 /// when the filament has a material: "PETG ✕"), a search, and a row per matching filament
 /// (scrolls past a few). Returns the clicked filament's id. `id` keeps the search and the
-/// filter between frames; `focus` puts the cursor in the search.
+/// filter between frames; `focus` puts the cursor in the search. `query`: the picker's own
+/// search above the section filters it instead (no search field of its own).
 pub fn menu_section(
     ui: &mut egui::Ui,
     id: egui::Id,
     rows: &[MenuRow],
     material: Option<&str>,
     focus: bool,
+    query: Option<&str>,
 ) -> Option<String> {
     let p = theme::of(ui);
     let search_id = id.with("mine-search");
     let all_id = id.with("mine-all");
-    let mut search = ui
-        .data(|d| d.get_temp::<String>(search_id))
-        .unwrap_or_default();
+    let mut search = match query {
+        Some(q) => q.to_string(),
+        None => ui
+            .data(|d| d.get_temp::<String>(search_id))
+            .unwrap_or_default(),
+    };
     let mut all = ui.data(|d| d.get_temp::<bool>(all_id)).unwrap_or(false) || material.is_none();
     let words: Vec<String> = search.split_whitespace().map(str::to_lowercase).collect();
     let of_material = |r: &MenuRow| all || material.is_none_or(|m| same_material(&r.material, m));
@@ -125,11 +130,19 @@ pub fn menu_section(
     } else {
         shown.len().to_string()
     };
-    widgets::search_field(ui, search_id, &mut search, &hint, &annotation);
-    if focus {
-        ui.memory_mut(|m| m.request_focus(search_id.with("search")));
+    if query.is_none() {
+        widgets::search_field(ui, search_id, &mut search, &hint, &annotation);
+        if focus {
+            ui.memory_mut(|m| m.request_focus(search_id.with("search")));
+        }
+        ui.data_mut(|d| d.insert_temp(search_id, search));
+    } else if shown.is_empty() {
+        ui.label(
+            egui::RichText::new("None of yours match")
+                .font(theme::sans(12.))
+                .color(p.muted),
+        );
     }
-    ui.data_mut(|d| d.insert_temp(search_id, search));
     egui::ScrollArea::vertical()
         .id_salt(id.with("mine-scroll"))
         .max_height(5.5 * 30.)
@@ -192,7 +205,7 @@ pub fn menu_section(
                 let text = match (material, all, words.is_empty()) {
                     (_, _, false) => "No filament matches".to_string(),
                     (Some(m), false, true) => format!("None of your filaments is {m}"),
-                    _ => "None yet: File › My filaments… adds them".into(),
+                    _ => "None yet: Printer › My filaments… adds them".into(),
                 };
                 ui.label(
                     egui::RichText::new(text)

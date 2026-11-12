@@ -34,10 +34,21 @@ the two data tables it reads are generated from upstream (see PROVENANCE.md, "M6
 ├ Ready to slice · 38m 44s · 3.66 m · 12 g · Last change: +4 min, +3 g          auto-slice on  61 MB ┤
 ```
 
-**Cards.** Printer (combo of *My printers* + *All printers…*, a one-line summary, the Snapmaker
+**Cards.** Printer (combo of *My printers*, each row the model with its nozzle variant, then *Add
+printer…* and *My printers…*; the full tick list of printer profiles is the Add printer
+gallery's *All printer profiles…*; a one-line summary, the Snapmaker
 plate type, ✎ opens the printer editor), Filament (one row per tool: colour swatch, combo, ✎
 opens the filament editor; models in the 3D view use the swatch colour), Process (combo, 💾
 saves into a user profile, ⋯ holds *Save as*, *Discard changes* and *Show all settings*).
+
+**Printer and filament editors** (`panels/dialogs.rs`). A state line says whose profile it is
+and where the changes go ("System profile · 2 changes, kept in this project only", "My profile ·
+1 change, not saved to the profile yet"); *Save* is on only for the user's own profile with
+changes, and when off its hover says why (a system profile: use *Save as…*, then the primary
+button). The *Show all settings* switch is the sidebar's (one preference, one name). Per-tool
+printer pages read *Tool 1…n*. The filament editor's bed temperatures are for the plate in use:
+on an Orca-rules printer the group names it ("Bed temperature · Textured PEI Plate") and says it
+is chosen on the Printer card; a PrusaSlicer-rules printer has one bed temperature.
 
 **Scope line.** "Settings for: All objects ▾". Picking an object (or selecting one and using the
 link) switches to "*Benchy* (overrides)" with "← back to all objects"; that scope shows only the

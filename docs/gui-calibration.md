@@ -9,9 +9,9 @@ tests, defaults, the estimate, reading a result, the per-firmware setting),
 
 ## 1. Calibrate › a test
 
-The **Calibrate** menu lists Flow rate (pass 1, pass 2), Pressure advance (line, pattern,
-tower), Temperature tower, Retraction test and Max volumetric speed, with the order to run them
-for a new filament in its footer. Each entry opens a small non-modal card:
+The **Calibrate** menu lists the tests in the order to run them for a new filament, numbered:
+1. Temperature tower, 2. Flow rate · pass 1, 3. Flow rate · pass 2, 4. Pressure advance (a
+submenu: line, pattern, tower), 5. Retraction test; then Max volumetric speed. Each entry opens a small non-modal card:
 
 - One plain paragraph: what the test prints, what to look for and when to run it.
 - A painted pictogram of the print with the defect at each end and the "best" sample marked.
