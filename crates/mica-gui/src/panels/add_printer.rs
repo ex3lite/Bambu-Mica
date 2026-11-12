@@ -458,6 +458,38 @@ pub fn line(
     h
 }
 
+/// A failed connection test as a full-width block at `at`: the headline, then the advice
+/// wrapped over as many lines as it needs.
+fn failure_block(ui: &egui::Ui, at: Pos2, width: f32, head: &str, advice: &str) {
+    let p = theme::of(ui);
+    let text_w = width - 24.;
+    let head_g = ui.painter().layout(
+        head.to_string(),
+        theme::semibold(13.),
+        theme::DANGER,
+        text_w,
+    );
+    let advice_g = ui
+        .painter()
+        .layout(advice.to_string(), theme::sans(13.), p.label, text_w);
+    let head_h = head_g.size().y;
+    let h = 10. + head_h + 4. + advice_g.size().y + 10.;
+    let r = Rect::from_min_size(at, Vec2::new(width, h));
+    ui.painter()
+        .rect_filled(r, 8., theme::DANGER.gamma_multiply(0.10));
+    ui.painter().rect_stroke(
+        r,
+        8.,
+        Stroke::new(1., theme::DANGER.gamma_multiply(0.5)),
+        egui::StrokeKind::Inside,
+    );
+    let x = r.left() + 12.;
+    ui.painter()
+        .galley(Pos2::new(x, r.top() + 10.), head_g, theme::DANGER);
+    ui.painter()
+        .galley(Pos2::new(x, r.top() + 14. + head_h), advice_g, p.label);
+}
+
 /// Clickable text ("← Back", "All printer profiles…").
 fn text_link(
     ui: &mut egui::Ui,
@@ -1792,10 +1824,10 @@ impl App {
                 .and_then(|s| s.connect.test.as_ref()),
             Some(Test::Done(_))
         );
+        // Connecting is a box on the setup step (optional), not a step of its own.
         for (n, (label, state)) in [
             ("Model", 2u8),
-            ("Your setup", 1),
-            ("Connect (optional)", if connected { 2 } else { 0 }),
+            ("Setup and connection", if connected { 2 } else { 1 }),
         ]
         .into_iter()
         .enumerate()
@@ -2169,6 +2201,14 @@ impl App {
         }
     }
 
+    /// A failed Test connection's headline and advice.
+    fn failure_text(&self) -> Option<(String, String)> {
+        match self.add_printer.setup.as_ref()?.connect.test.as_ref()? {
+            Test::Failed(e) => Some((e.headline.clone(), e.advice.clone())),
+            _ => None,
+        }
+    }
+
     fn connect_box(&mut self, ui: &mut egui::Ui, boxr: Rect, m: &Model) {
         let p = theme::of(ui);
         ui.painter().rect_filled(boxr, 10., p.panel);
@@ -2327,9 +2367,8 @@ impl App {
                 )),
                 None => None,
                 Some(Test::Running(_)) => Some(("Asking the printer…".into(), p.muted)),
-                Some(Test::Failed(e)) => {
-                    Some((format!("{} — {}", e.headline, e.advice), theme::DANGER))
-                }
+                // Below, full width (`failure_block`).
+                Some(Test::Failed(_)) => None,
                 Some(Test::Done(r)) => Some((connected_summary(r), p.success)),
             });
         let done = matches!(
@@ -2353,6 +2392,22 @@ impl App {
             ui.painter().galley(Pos2::new(tx, gy), g, colour);
         }
         y += 44.;
+        // A failed test: what went wrong and the whole advice, wrapped, never cut off, in the
+        // camera's place (the camera is found through a working connection; it comes back
+        // when the address or key changes).
+        if let Some((head, advice)) = self.failure_text() {
+            failure_block(
+                ui,
+                Pos2::new(inner.left(), y - 4.),
+                inner.width(),
+                &head,
+                &advice,
+            );
+            if test_now {
+                self.test_setup(ui.ctx());
+            }
+            return;
+        }
         // Camera.
         ui.painter().line_segment(
             [

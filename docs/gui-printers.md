@@ -242,10 +242,12 @@ one name everywhere) opens one window with three screens (`panels/add_printer.rs
    tool counts `- 2T` / `5T` / `Dual`, MMU, input shaper, nozzle sizes and HF / HT types), with
    its picture, build volume and variant chips, a search field and brand chips. *All printer
    profiles…* opens the old full list (user and custom profiles).
-3. **Set it up.** Picture and the three steps on the left; tools, input shaper (where the model
-   comes both ways) and nozzle as segmented buttons, with only the combinations that have a
-   profile enabled; the name; the optional connection (address, key, *Test connection* showing
-   firmware, tools and loaded spools, or the plain-language error). Camera: Moonraker printers
+3. **Set it up.** Picture and the two steps on the left (*Model*, *Setup and connection*:
+   connecting is an optional box of this step, not a step of its own); tools, input shaper (where
+   the model comes both ways) and nozzle as segmented buttons, with only the combinations that
+   have a profile enabled; the name; the optional connection (address, key, *Test connection*
+   showing firmware, tools and loaded spools, or the plain-language error as a full-width block
+   in the camera's place, wrapped, never cut off). Every screen of the window has the close ✕. Camera: Moonraker printers
    report theirs, which the test finds and previews; Prusa printers say "Camera via Prusa Connect
    (not supported yet)" and offer a camera address of the user's own (MJPEG / RTSP / snapshot)
    with *Test* and a preview. *Add <name>* writes what the old flow wrote: `my_printers` in
