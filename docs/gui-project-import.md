@@ -27,10 +27,15 @@ screenshot of a five-plate U1 project showed an empty plate.
   filament preset clears that tool's overlay, colour included (as editing does today).
 - **The card** at the top of the sidebar, non-modal: "This project has its own settings:
   printer Snapmaker U1 0.4, process 0.20 Standard (+2 changes), 4 filaments (1 changed), 1
-  printer change — [Use project settings] [Keep mine]". For a project made for the selected
-  printer (same preset, a `- Copy` of it, or the same model and nozzle) the settings are used
-  without asking and the card reads "Using this project's settings … [Revert to my settings]
-  [OK]". Revert goes back to the previous selection and edits; the colours stay.
+  printer change — [Use project settings] [Keep mine]". When the project has more filaments
+  than the selected printer has tools the card says so ("4 filaments; this printer has 1
+  tool. Each plate prints the filaments it uses on the tool."). For a project made for the
+  selected printer (same preset, a `- Copy` of it, or the same model and nozzle) the settings
+  are used without asking and the card reads "Using this project's settings … [Revert to my
+  settings]". Revert goes back to the previous selection and edits; the colours stay.
+- **Never a one-way door.** Keep mine, a revert or the card's fold chevron (which replaced
+  "OK") fold the card to a one-line strip, "▸ Project settings: not used" or "… in use"; a
+  click opens it again, so *Use project settings* stays one click away for the whole session.
 - **Use project settings** selects the project's printer (by preset name, without a copy
   suffix, else by `printer_model` + nozzle variant; a user's Orca copy preset is matched as
   itself), the process (by name, else by the name before ` @`), and each filament (by name,
@@ -43,8 +48,8 @@ screenshot of a five-plate U1 project showed an empty plate.
   current <process> profile" (expand it for the list: option, the project's value, the
   profile's), and offers **Update to current profile** (today's presets, keeping only what
   the project marks as deliberately changed in Orca's `different_settings_to_system`; a
-  PrusaSlicer project lists none), **Revert to my settings** and **OK**. Use, Update and
-  Revert are undo steps.
+  PrusaSlicer project lists none) and **Revert to my settings**; the chevron folds it. Use,
+  Update and Revert are undo steps.
 
 ## Adding a project's models (2026-11-08)
 

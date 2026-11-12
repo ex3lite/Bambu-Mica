@@ -25,7 +25,8 @@ pub enum State {
     Pending,
     /// Applied; `before` is what "Revert to my settings" restores.
     Applied { before: Box<Selection> },
-    /// "Keep mine" (colours stay applied), or reverted.
+    /// "Keep mine" (colours stay applied), or reverted. The card stays as a one-line strip
+    /// that opens it again: the project's settings remain one click away.
     Dismissed,
 }
 
@@ -51,6 +52,8 @@ pub struct Prompt {
     /// "Update to current profile" was chosen: today's presets plus the listed changes.
     pub updated: bool,
     pub state: State,
+    /// The card is folded to its one-line strip (after Keep mine, a revert, or its chevron).
+    pub collapsed: bool,
 }
 
 impl Prompt {
@@ -63,7 +66,26 @@ impl Prompt {
             changes,
             updated: false,
             state: State::Pending,
+            collapsed: false,
         }
+    }
+
+    /// The folded card's line: `Project settings: not used`.
+    pub fn strip(&self) -> &'static str {
+        match (&self.state, self.updated) {
+            (State::Applied { .. }, false) => "Project settings: in use",
+            (State::Applied { .. }, true) => {
+                "Project settings: in use, updated to the current profiles"
+            }
+            _ => "Project settings: not used",
+        }
+    }
+
+    /// The warning when the project has more filaments than the selected printer has tools:
+    /// `4 filaments; this printer has 1 tool. Each plate prints the filaments it uses on the
+    /// tool.` `None` when they fit.
+    pub fn tool_mismatch(&self, printer_tools: usize) -> Option<String> {
+        tool_mismatch(self.settings.tool_count(), printer_tools)
     }
 
     /// One line for the card: `printer Snapmaker U1, process 0.20 Standard (+3 changes),
@@ -120,6 +142,19 @@ impl Prompt {
     }
 }
 
+/// See [`Prompt::tool_mismatch`].
+pub fn tool_mismatch(filaments: usize, tools: usize) -> Option<String> {
+    (filaments > tools).then(|| {
+        format!(
+            "{filaments} filament{}; this printer has {tools} tool{}. Each plate prints the \
+             filaments it uses on {}.",
+            plural(filaments),
+            plural(tools),
+            if tools == 1 { "the tool" } else { "the tools" }
+        )
+    })
+}
+
 fn plural(n: usize) -> &'static str {
     if n == 1 { "" } else { "s" }
 }
@@ -146,6 +181,23 @@ mod tests {
     use super::*;
     use mica_core::threemf::RawConfig;
     use mica_profiles::project::same_machine;
+
+    #[test]
+    fn tool_mismatch_says_counts_with_their_plural() {
+        assert_eq!(tool_mismatch(4, 4), None);
+        assert_eq!(tool_mismatch(2, 5), None);
+        assert_eq!(
+            tool_mismatch(4, 1).as_deref(),
+            Some(
+                "4 filaments; this printer has 1 tool. Each plate prints the filaments it uses on the tool."
+            )
+        );
+        assert!(
+            tool_mismatch(5, 4)
+                .unwrap()
+                .starts_with("5 filaments; this printer has 4 tools.")
+        );
+    }
 
     fn settings() -> ProjectSettings {
         ProjectSettings::parse(&RawConfig {

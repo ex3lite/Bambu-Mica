@@ -167,15 +167,54 @@ impl App {
     /// when the project was made for the selected printer, already in use. In use, the
     /// project's saved values are its own (not edits); the card says how many differ from the
     /// current presets (with the list) and offers "Update to current profile" and a revert.
-    /// Non-modal; the project's filament colours apply either way.
+    /// Once answered the card folds to a one-line strip that opens it again (never gone, so
+    /// the project's settings stay one click away). Non-modal; the project's filament colours
+    /// apply either way.
     fn project_card(&mut self, ui: &mut egui::Ui) {
         use crate::project::State;
         let Some(prompt) = &self.project else {
             return;
         };
-        if prompt.state == State::Dismissed {
+        if prompt.collapsed && prompt.state != State::Pending {
+            let strip = prompt.strip();
+            let p = theme::of(ui);
+            let mut open = false;
+            card(ui, |ui| {
+                let (r, resp) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.), Sense::click());
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, 6., p.hover);
+                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+                }
+                widgets::chevron(
+                    ui.painter(),
+                    Pos2::new(r.left() + 10., r.center().y),
+                    false,
+                    p.muted,
+                );
+                ui.painter().text(
+                    Pos2::new(r.left() + 22., r.center().y),
+                    Align2::LEFT_CENTER,
+                    strip,
+                    theme::sans(12.),
+                    p.label,
+                );
+                open = resp
+                    .on_hover_text("Show the project's settings and what you can do with them")
+                    .clicked();
+            });
+            if open && let Some(p) = &mut self.project {
+                p.collapsed = false;
+            }
             return;
         }
+        let dismissed = prompt.state == State::Dismissed;
+        let pending = prompt.state == State::Pending;
+        let mismatch = if matches!(prompt.state, State::Applied { .. }) {
+            None
+        } else {
+            prompt.tool_mismatch(self.profiles.tool_count())
+        };
         let applied = matches!(prompt.state, State::Applied { .. });
         let updated = prompt.updated;
         let summary = prompt.summary();
@@ -196,20 +235,40 @@ impl App {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.spacing_mut().item_spacing.y = 6.;
-                    ui.label(
-                        egui::RichText::new(if applied {
-                            "Using this project's settings"
-                        } else {
-                            "This project has its own settings"
-                        })
-                        .font(theme::semibold(13.))
-                        .color(p.text),
-                    );
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            egui::RichText::new(if applied {
+                                "Using this project's settings"
+                            } else {
+                                "This project has its own settings"
+                            })
+                            .font(theme::semibold(13.))
+                            .color(p.text),
+                        );
+                        // Answered: fold it to its strip (it replaces the old "OK").
+                        if !pending {
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if widgets::icon_button(ui, Glyph::Up, "Fold", true).clicked() {
+                                        action = Some("fold");
+                                    }
+                                },
+                            );
+                        }
+                    });
                     ui.label(
                         egui::RichText::new(&summary)
                             .font(theme::sans(12.))
                             .color(p.label),
                     );
+                    if let Some(m) = &mismatch {
+                        ui.label(
+                            egui::RichText::new(m)
+                                .font(theme::sans(12.))
+                                .color(p.warn_text),
+                        );
+                    }
                     ui.label(
                         egui::RichText::new(match (applied, updated) {
                             (true, false) => {
@@ -268,14 +327,11 @@ impl App {
                             if widgets::button(ui, "Revert to my settings", true).clicked() {
                                 action = Some("revert");
                             }
-                            if widgets::button(ui, "OK", true).clicked() {
-                                action = Some("keep");
-                            }
                         } else {
                             if widgets::primary_button(ui, "Use project settings", true).clicked() {
                                 action = Some("use");
                             }
-                            if widgets::button(ui, "Keep mine", true).clicked() {
+                            if !dismissed && widgets::button(ui, "Keep mine", true).clicked() {
                                 action = Some("keep");
                             }
                         }
@@ -287,6 +343,11 @@ impl App {
             Some("update") => self.update_project_to_current(),
             Some("keep") => self.keep_my_settings(),
             Some("revert") => self.revert_project_settings(),
+            Some("fold") => {
+                if let Some(p) = &mut self.project {
+                    p.collapsed = true;
+                }
+            }
             _ => {}
         }
     }

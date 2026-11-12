@@ -508,9 +508,11 @@ pub fn load_with_plate(
             // printer's tools.
             Some(n) if n > count => {
                 notes.push(format!(
-                    "{}: {n} filaments for the printer's {count} tools; each plate prints the \
-                     ones it uses on the tools",
-                    path.file_name().unwrap_or_default().to_string_lossy()
+                    "{}: {n} filaments for the printer's {count} tool{}; each plate prints the \
+                     ones it uses on the {}",
+                    path.file_name().unwrap_or_default().to_string_lossy(),
+                    if count == 1 { "" } else { "s" },
+                    if count == 1 { "tool" } else { "tools" }
                 ));
                 n
             }
