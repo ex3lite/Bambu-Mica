@@ -491,6 +491,24 @@ impl App {
             self.viewport.toolbar_size = s;
             self.prefs_dirty = true;
         }
+        let mut currency = self.prefs.currency.clone();
+        item(
+            ui,
+            "Currency",
+            "The symbol filament costs are shown with (the price per kg comes from the filament \
+             settings; Mica converts nothing). Empty: your region's.",
+            |ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut currency)
+                        .desired_width(64.)
+                        .hint_text(crate::money::region_default().unwrap_or("none")),
+                );
+            },
+        );
+        if currency != self.prefs.currency {
+            self.prefs.currency = currency.chars().take(8).collect();
+            self.prefs_dirty = true;
+        }
     }
 
     fn files_section(&mut self, ui: &mut egui::Ui) {

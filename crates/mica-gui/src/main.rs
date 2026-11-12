@@ -54,6 +54,7 @@ mod measure;
 mod menu;
 mod mesh_tools;
 mod mixes;
+mod money;
 mod monkey;
 #[cfg(test)]
 mod move_drag_tests;

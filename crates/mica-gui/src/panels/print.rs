@@ -219,8 +219,10 @@ impl App {
         } else {
             format!("{sent} plates")
         };
-        let mut text = if target.kind == Kind::PrusaConnect {
-            let mut t = format!("Prusa Connect accepted {plates} for {}", target.name);
+        // The outcome first (the title); the details on their own lines.
+        let mut lines = vec![];
+        let title = if target.kind == Kind::PrusaConnect {
+            let mut t = format!("For {}", target.name);
             if d.start_after {
                 t.push_str(" · print of the first requested");
             }
@@ -228,29 +230,35 @@ impl App {
                 t.push_str(&format!(" · {queued} in the queue"));
             }
             t.push_str(". Printing is not confirmed.");
-            t
+            lines.push(t);
+            format!("Prusa Connect accepted {plates}")
         } else {
-            let mut t = format!("Uploaded {plates} to {}", target.name);
+            lines.push(format!("Uploaded {plates} to {}", target.name));
             match &started {
-                Some(plate) => t.push_str(&format!(" · {plate} printing")),
+                Some(plate) => format!("{plate} printing on {}", target.name),
                 None if d.start_after => {
-                    t.push_str(" · the printer did not confirm a start; check its screen")
+                    lines.push(
+                        "The printer did not confirm a start; start it there or from the \
+                         Machine view."
+                            .into(),
+                    );
+                    format!("{} has the files but did not start one", target.name)
                 }
-                None => {}
+                None => format!("Uploaded {plates} to {}", target.name),
             }
-            t
         };
         if !skipped.is_empty() {
-            text.push_str(&format!(" · not sent: {}", skipped.join(", ")));
+            lines.push(format!("Not sent: {}", skipped.join(", ")));
         }
+        let text = lines.join("\n");
         let id = target.id;
-        let level = if warning || !skipped.is_empty() {
+        let level = if warning || !skipped.is_empty() || (started.is_none() && d.start_after) {
             crate::notifications::Level::Warning
         } else {
             crate::notifications::Level::Info
         };
         self.notify(
-            crate::notifications::Notification::new(level, text.clone(), text).action(
+            crate::notifications::Notification::new(level, title, text).action(
                 "Open Machine view",
                 crate::notifications::Action::OpenMachine(id),
             ),
@@ -673,11 +681,11 @@ impl App {
                             } else if failed > 0 {
                                 format!("Retry {}", if n == 1 { "1 file".to_string() } else { format!("{n} files") })
                             } else if connect {
-                                format!("Send {n} plates via Connect")
+                                format!("Send {} via Connect", plates_text(n))
                             } else if d.start_after {
-                                format!("Upload {n} plates and print the first")
+                                format!("Upload {} and print the first", plates_text(n))
                             } else {
-                                format!("Upload {n} plates")
+                                format!("Upload {}", plates_text(n))
                             };
                             if widgets::primary_button(ui, &label, d.can_upload_all() && !checking).clicked() {
                                 upload_all = true;
@@ -1345,6 +1353,15 @@ fn start_options(ui: &mut egui::Ui, plan: &mut crate::printhost::u1map::Plan) {
                     .color(p.warn_dim),
             );
         }
+    }
+}
+
+/// `1 plate`, `3 plates`.
+fn plates_text(n: usize) -> String {
+    if n == 1 {
+        "1 plate".into()
+    } else {
+        format!("{n} plates")
     }
 }
 

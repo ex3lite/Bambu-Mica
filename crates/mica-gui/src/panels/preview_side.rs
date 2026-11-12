@@ -477,11 +477,18 @@ impl App {
                 ));
             }
         }
+        // A multi-tool plate: what the colors cost (also with one plate, where the project
+        // summary is not offered).
+        rows.extend(
+            crate::project_summary::tool_change_rows(summary)
+                .into_iter()
+                .map(|(label, value, hover)| (None, label, value, Some(hover))),
+        );
         if summary.cost > 0. {
             rows.push((
                 None,
                 "Cost".into(),
-                format!("{:.2}", summary.cost),
+                crate::money::format(summary.cost, &self.prefs.currency),
                 Some("From the filament price per kg (Filament settings › Price)".into()),
             ));
         }

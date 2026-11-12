@@ -2700,8 +2700,10 @@ impl App {
                 if !warnings.is_empty() {
                     // An export reports its file here; anything else is an import warning.
                     for w in &warnings {
-                        if w.starts_with("Exported ") {
-                            self.notify_info(w.clone());
+                        if let Some(path) = w.strip_prefix("Exported ") {
+                            self.notify(crate::plate_batch::export_notice(std::path::Path::new(
+                                path,
+                            )));
                         } else {
                             self.notify(
                                 crate::notifications::Notification::new(
