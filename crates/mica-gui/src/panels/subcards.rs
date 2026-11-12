@@ -116,6 +116,36 @@ pub(super) fn single(
     widgets::number_with(ui, fid, rect, value as f64, &spec, true, false).map(|v| v as f32)
 }
 
+/// A part's scale after its size along axis `k` is typed as `size` mm (`base`: its unscaled
+/// size); `uniform` keeps the proportions.
+fn resized(scale: Vec3, base: Vec3, k: usize, size: f32, uniform: bool) -> Vec3 {
+    if base[k] <= 0. {
+        return scale;
+    }
+    let new = (size / base[k]).max(0.001);
+    if uniform && scale[k] > 0. {
+        (scale * (new / scale[k])).max(Vec3::splat(0.001))
+    } else {
+        let mut s = scale;
+        s[k] = new;
+        s
+    }
+}
+
+#[cfg(test)]
+mod resize_tests {
+    use super::*;
+
+    #[test]
+    fn a_typed_size_scales_all_axes_when_uniform_and_one_otherwise() {
+        let base = Vec3::new(10., 20., 40.);
+        let scale = Vec3::new(1., 1., 0.5);
+        // 20 mm wide (twice): all axes double, the proportions stay.
+        assert_eq!(resized(scale, base, 0, 20., true), Vec3::new(2., 2., 1.));
+        assert_eq!(resized(scale, base, 0, 20., false), Vec3::new(2., 1., 0.5));
+    }
+}
+
 pub(super) fn card(
     ctx: &egui::Context,
     viewport: egui::Rect,
@@ -170,6 +200,9 @@ impl App {
         let mut settings = false;
         let mut back = false;
         let viewport = self.viewport_rect;
+        // Uniform scaling (as for objects): on unless switched off, remembered for the session.
+        let uniform_id = egui::Id::unique("volume-uniform-scale");
+        let mut uniform = ctx.data(|d| d.get_temp::<bool>(uniform_id)).unwrap_or(true);
         card(ctx, viewport, &title, |ui| {
             let p = theme::of(ui);
             if let Some((k, val)) = triple(ui, "Position mm", "vpos", position, 1, -1e6, 0.5) {
@@ -181,6 +214,22 @@ impl App {
             if let Some((k, val)) = triple(ui, "Size mm", "vsize", base * scale, 1, 0.1, 0.5) {
                 new_size = Some((k, val));
             }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.;
+                let (r, _) = ui.allocate_exact_size(Vec2::new(34., 20.), egui::Sense::hover());
+                if let Some(v) =
+                    widgets::toggle_at(ui, ui.make_persistent_id("vol-uniform"), r, uniform, true)
+                {
+                    uniform = v;
+                    ui.ctx().data_mut(|d| d.insert_temp(uniform_id, v));
+                }
+                ui.label(
+                    egui::RichText::new("Uniform")
+                        .font(theme::sans(12.))
+                        .color(p.label),
+                )
+                .on_hover_text("Scale all axes together");
+            });
             ui.add_space(6.);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.;
@@ -217,7 +266,7 @@ impl App {
                         if overrides == 1 { "" } else { "s" }
                     )
                 } else {
-                    "Settings…".to_string()
+                    "Part settings…".to_string()
                 };
                 if widgets::link(ui, &text).clicked() {
                     settings = true;
@@ -247,10 +296,8 @@ impl App {
                     )
                     .normalize();
                 }
-                if let Some((k, val)) = new_size
-                    && base[k] > 0.
-                {
-                    v.scale[k] = (val / base[k]).max(0.001);
+                if let Some((k, val)) = new_size {
+                    v.scale = resized(v.scale, base, k, val, uniform);
                 }
             }
             self.sync_instances(i);
@@ -260,7 +307,11 @@ impl App {
             self.delete_sub();
         }
         if settings {
-            self.editor.object_mode = true;
+            // The sidebar edits this part's own settings: shown, at the part's level, with
+            // the cursor in its search.
+            self.set_scope(crate::panels::scope::Segment::Part);
+            self.keys.sidebar_hidden = false;
+            self.keys.focus_settings_search = true;
         }
         if back {
             self.sub = None;
@@ -346,7 +397,9 @@ impl App {
             self.delete_sub();
         }
         if settings {
-            self.editor.object_mode = true;
+            self.set_scope(crate::panels::scope::Segment::Part);
+            self.keys.sidebar_hidden = false;
+            self.keys.focus_settings_search = true;
         }
         if back {
             self.sub = None;
