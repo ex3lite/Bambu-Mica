@@ -566,3 +566,60 @@ fn a_right_drag_zoomed_in_pans_the_bed_with_the_pointer() {
         "the bed point stays under the pointer: {grabbed} → {under}"
     );
 }
+
+/// An object of two model parts (as an assembled figure), one part selected: a press-drag on
+/// the other part selects that part and moves it alone; the selected one and the object stay.
+#[test]
+fn with_a_part_selected_another_part_drags_alone() {
+    use crate::scene::Sub;
+    use mica_core::threemf::PartKind;
+    let mut e = Editor::new();
+    e.app.select(Some(0), false);
+    let mut ids = vec![];
+    for dx in [-28f32, 28.] {
+        e.app
+            .add_volume(PartKind::Model, crate::commands::Shape::Box);
+        let Some(Sub::Volume(id)) = e.app.sub else {
+            panic!("the new part is selected")
+        };
+        let v = e.app.plates.current_mut().objects[0]
+            .volume_mut(id)
+            .expect("part");
+        v.kind = PartKind::Model;
+        v.position.x += dx;
+        ids.push(id);
+    }
+    e.app.changed();
+    for _ in 0..10 {
+        e.frame(vec![]);
+    }
+    let (a, b) = (ids[0], ids[1]);
+    e.app.sub = Some(Sub::Volume(a));
+    let at = |e: &Editor, id: u64| {
+        let o = &e.app.plates.current().objects[0];
+        let (min, max) = o.volume_bounds(o.volume(id).expect("part"));
+        let rect = e.app.viewport_rect;
+        let uv = e.uv(((min + max) * 0.5).with_z(max.z - 0.5));
+        egui::pos2(
+            rect.left() + uv.x * rect.width(),
+            rect.top() + uv.y * rect.height(),
+        )
+    };
+    let pos = |e: &Editor, id: u64| {
+        e.app.plates.current().objects[0]
+            .volume(id)
+            .unwrap()
+            .position
+    };
+    let (object, pa, pb) = (e.position(0), pos(&e, a), pos(&e, b));
+    let p = at(&e, b);
+    e.drag(p, p + egui::vec2(0., 50.), 6, 0.);
+    assert_eq!(
+        e.app.sub,
+        Some(Sub::Volume(b)),
+        "the pressed part is selected"
+    );
+    assert_eq!(e.position(0), object, "the object stays");
+    assert_eq!(pos(&e, a), pa, "the other part stays");
+    assert!((pos(&e, b) - pb).length() > 3., "the pressed part moved");
+}

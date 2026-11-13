@@ -1549,8 +1549,10 @@ impl Viewport {
                 && !shift
                 && !command_orbits
                 && self.press_moves(&scene, i)
-                && let Some(point) = picking::pick_face(scene.objects, origin, dir)
-                    .map(|h| (origin + dir * h.distance).z)
+                // The grab height: the surface pressed, a model part's too (pick_face only
+                // knows the body, so a press on a part outside it started no drag).
+                && let Some(point) = picking::pick_object(scene.objects, origin, dir)
+                    .map(|(_, d)| (origin + dir * d).z)
                     .and_then(|z| Self::plane_point_at(&self.camera, rect, p, aspect, z))
             {
                 // Press and drag on a model selects it and moves it in one gesture (`drag`):
@@ -1562,6 +1564,25 @@ impl Viewport {
                         index: Some(index),
                         toggle: false,
                     });
+                } else if let Some(Sub::Volume(current)) = scene.sub
+                    && scene.selected == Some(i)
+                {
+                    // A part of this object is selected (an assembled piece): a press on
+                    // another of its parts selects and moves that part alone, a press on the
+                    // body the whole object. Only a part whose surface is in front counts.
+                    let surface = picking::pick_object(scene.objects, origin, dir).map(|h| h.1);
+                    let part = scene
+                        .objects
+                        .get(i)
+                        .and_then(|o| picking::pick_volume(o, origin, dir))
+                        .filter(|&(_, d)| surface.is_none_or(|s| d <= s + 1e-3))
+                        .map(|(id, _)| id);
+                    if part != Some(current) {
+                        actions.push(Action::SelectSub {
+                            index: i,
+                            sub: part.map(Sub::Volume),
+                        });
+                    }
                 }
                 actions.push(Action::GestureBegin("Move"));
                 self.drag = Drag::Object {
