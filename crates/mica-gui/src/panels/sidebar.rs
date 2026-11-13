@@ -524,6 +524,10 @@ impl App {
                 .id(id.with("menu"))
                 .width(response.rect.width())
                 .show(|ui| {
+                    // The rows fill the combo's width, not the window's (a row takes what is
+                    // available, which in a popup is unbounded).
+                    let w = response.rect.width() - 12.;
+                    ui.set_max_width(w);
                     if mine.is_empty() {
                         ui.weak("No printers added yet");
                     }
@@ -531,11 +535,16 @@ impl App {
                         // As the card shows it: the model, its variant muted on the right.
                         let clicked = ui
                             .horizontal(|ui| {
+                                let badge = matches!(
+                                    self.profiles.origin(PresetKind::Printer, name),
+                                    super::profiles::Origin::Imported(_)
+                                );
                                 let clicked = printer_row(
                                     ui,
                                     name,
                                     &self.profiles.vendors[*vi].0,
                                     *vi == vendor && *name == current,
+                                    if badge { w - 44. } else { w },
                                 )
                                 .clicked();
                                 super::import::preset_badge(
@@ -1931,10 +1940,16 @@ pub(super) fn dashed_rect(painter: &egui::Painter, r: Rect, radius: f32, stroke:
 
 /// A printer in the printer card's menu, as the card shows it: the model on the left, its
 /// variant (nozzle) muted on the right; the preset name and vendor in the tooltip.
-fn printer_row(ui: &mut egui::Ui, name: &str, vendor: &str, selected: bool) -> egui::Response {
+fn printer_row(
+    ui: &mut egui::Ui,
+    name: &str,
+    vendor: &str,
+    selected: bool,
+    w: f32,
+) -> egui::Response {
     let p = theme::of(ui);
     let (model, variant) = split_printer_name(name);
-    let w = ui.available_width().max(160.);
+    let w = w.max(160.);
     let (rect, r) = ui.allocate_exact_size(Vec2::new(w, 24.), Sense::click());
     if selected || r.hovered() {
         ui.painter()
