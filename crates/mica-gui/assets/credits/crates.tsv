@@ -32,7 +32,7 @@ as-raw-xcb-connection	1.0.1	MIT OR Apache-2.0	https://github.com/psychon/as-raw-
 ash	0.38.0+1.3.281	MIT OR Apache-2.0	https://github.com/ash-rs/ash	Copyright 2016 Maik Klein · Copyright (c) 2016 ASH
 async-broadcast	0.7.2	MIT OR Apache-2.0	https://github.com/smol-rs/async-broadcast	Copyright 2020 Yoshua Wuyts
 async-channel	2.5.0	Apache-2.0 OR MIT	https://github.com/smol-rs/async-channel	
-async-executor	1.14.0	Apache-2.0 OR MIT	https://github.com/smol-rs/async-executor	
+async-executor	1.14.1	Apache-2.0 OR MIT	https://github.com/smol-rs/async-executor	
 async-io	2.6.0	Apache-2.0 OR MIT	https://github.com/smol-rs/async-io	
 async-lock	3.4.2	Apache-2.0 OR MIT	https://github.com/smol-rs/async-lock	
 async-process	2.5.0	Apache-2.0 OR MIT	https://github.com/smol-rs/async-process	
@@ -74,7 +74,7 @@ chacha20poly1305	0.11.0	Apache-2.0 OR MIT	https://github.com/RustCrypto/AEADs	Co
 chrono	0.4.45	MIT OR Apache-2.0	https://github.com/chronotope/chrono	Copyright (c) 2014, Kang Seonghoon.
 cipher	0.4.4	MIT OR Apache-2.0	https://github.com/RustCrypto/traits	Copyright (c) 2016-2020 RustCrypto Developers
 cipher	0.5.2	MIT OR Apache-2.0	https://github.com/RustCrypto/traits	Copyright (c) 2016-2025 RustCrypto Developers
-clipboard-win	5.4.1	BSL-1.0	https://github.com/DoumanAsh/clipboard-win	
+clipboard-win	5.4.3	BSL-1.0	https://github.com/DoumanAsh/clipboard-win	
 cmov	0.5.4	Apache-2.0 OR MIT	https://github.com/RustCrypto/utils	Copyright (c) 2022-2026 The RustCrypto Project Developers
 codespan-reporting	0.13.1	Apache-2.0	https://github.com/brendanzab/codespan	
 color	0.3.3	Apache-2.0 OR MIT	https://github.com/linebender/color	
@@ -400,13 +400,13 @@ rfc6979	0.6.0	Apache-2.0 OR MIT	https://github.com/RustCrypto/signatures	Copyrig
 rfd	0.17.2	MIT	https://github.com/PolyMeilex/rfd	Copyright (c) 2022 Bartłomiej Maryńczak
 rgb	0.8.53	MIT	https://github.com/kornelski/rust-rgb	Copyright (c) 2019 Kornel
 ring	0.17.14	Apache-2.0 AND ISC	https://github.com/briansmith/ring	Copyright (c) 2009 The Go Authors. All rights reserved. · Copyright 2015 The Chromium Authors. All rights reserved. · Copyright 2015-2025 Brian Smith.
-rmcp	3.5.1	Apache-2.0	https://github.com/modelcontextprotocol/rust-sdk/	
-rmcp-macros	3.5.1	Apache-2.0	https://github.com/modelcontextprotocol/rust-sdk/	
+rmcp	3.9.0	Apache-2.0	https://github.com/modelcontextprotocol/rust-sdk/	Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
+rmcp-macros	3.9.0	Apache-2.0	https://github.com/modelcontextprotocol/rust-sdk/	Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
 roxmltree	0.20.0	MIT OR Apache-2.0	https://github.com/RazrFalcon/roxmltree	Copyright (c) 2018 Yevhenii Reizner
 rustc-hash	1.1.0	Apache-2.0/MIT	https://github.com/rust-lang-nursery/rustc-hash	
 rustc-hash	2.1.3	Apache-2.0 OR MIT	https://github.com/rust-lang/rustc-hash	
 rustix	0.38.44	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	https://github.com/bytecodealliance/rustix	Copyrights in the `rustix` project are retained by their contributors.
-rustix	1.1.5	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	https://github.com/bytecodealliance/rustix	Copyrights in the `rustix` project are retained by their contributors.
+rustix	1.1.6	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT	https://github.com/bytecodealliance/rustix	Copyrights in the `rustix` project are retained by their contributors.
 rustls	0.23.46	Apache-2.0 OR ISC OR MIT	https://github.com/rustls/rustls	Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com> · Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 rustls-pki-types	1.15.1	MIT OR Apache-2.0	https://github.com/rustls/pki-types	Copyright 2023 Dirkjan Ochtman · Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
 rustls-webpki	0.103.16	ISC	https://github.com/rustls/webpki	Copyright 2015 Brian Smith.

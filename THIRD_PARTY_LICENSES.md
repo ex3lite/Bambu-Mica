@@ -37,7 +37,7 @@ The 614 Rust crates Mica Slicer's app and command line use on any platform, gene
 | [`ash`](https://github.com/ash-rs/ash) | 0.38.0+1.3.281 | MIT OR Apache-2.0 | Copyright 2016 Maik Klein · Copyright (c) 2016 ASH |
 | [`async-broadcast`](https://github.com/smol-rs/async-broadcast) | 0.7.2 | MIT OR Apache-2.0 | Copyright 2020 Yoshua Wuyts |
 | [`async-channel`](https://github.com/smol-rs/async-channel) | 2.5.0 | Apache-2.0 OR MIT | The async-channel authors |
-| [`async-executor`](https://github.com/smol-rs/async-executor) | 1.14.0 | Apache-2.0 OR MIT | The async-executor authors |
+| [`async-executor`](https://github.com/smol-rs/async-executor) | 1.14.1 | Apache-2.0 OR MIT | The async-executor authors |
 | [`async-io`](https://github.com/smol-rs/async-io) | 2.6.0 | Apache-2.0 OR MIT | The async-io authors |
 | [`async-lock`](https://github.com/smol-rs/async-lock) | 3.4.2 | Apache-2.0 OR MIT | The async-lock authors |
 | [`async-process`](https://github.com/smol-rs/async-process) | 2.5.0 | Apache-2.0 OR MIT | The async-process authors |
@@ -79,7 +79,7 @@ The 614 Rust crates Mica Slicer's app and command line use on any platform, gene
 | [`chrono`](https://github.com/chronotope/chrono) | 0.4.45 | MIT OR Apache-2.0 | Copyright (c) 2014, Kang Seonghoon. |
 | [`cipher`](https://github.com/RustCrypto/traits) | 0.4.4 | MIT OR Apache-2.0 | Copyright (c) 2016-2020 RustCrypto Developers |
 | [`cipher`](https://github.com/RustCrypto/traits) | 0.5.2 | MIT OR Apache-2.0 | Copyright (c) 2016-2025 RustCrypto Developers |
-| [`clipboard-win`](https://github.com/DoumanAsh/clipboard-win) | 5.4.1 | BSL-1.0 | The clipboard-win authors |
+| [`clipboard-win`](https://github.com/DoumanAsh/clipboard-win) | 5.4.3 | BSL-1.0 | The clipboard-win authors |
 | [`cmov`](https://github.com/RustCrypto/utils) | 0.5.4 | Apache-2.0 OR MIT | Copyright (c) 2022-2026 The RustCrypto Project Developers |
 | [`codespan-reporting`](https://github.com/brendanzab/codespan) | 0.13.1 | Apache-2.0 | The codespan-reporting authors |
 | [`color`](https://github.com/linebender/color) | 0.3.3 | Apache-2.0 OR MIT | The color authors |
@@ -405,13 +405,13 @@ The 614 Rust crates Mica Slicer's app and command line use on any platform, gene
 | [`rfd`](https://github.com/PolyMeilex/rfd) | 0.17.2 | MIT | Copyright (c) 2022 Bartłomiej Maryńczak |
 | [`rgb`](https://github.com/kornelski/rust-rgb) | 0.8.53 | MIT | Copyright (c) 2019 Kornel |
 | [`ring`](https://github.com/briansmith/ring) | 0.17.14 | Apache-2.0 AND ISC | Copyright (c) 2009 The Go Authors. All rights reserved. · Copyright 2015 The Chromium Authors. All rights reserved. · Copyright 2015-2025 Brian Smith. |
-| [`rmcp`](https://github.com/modelcontextprotocol/rust-sdk/) | 3.5.1 | Apache-2.0 | The rmcp authors |
-| [`rmcp-macros`](https://github.com/modelcontextprotocol/rust-sdk/) | 3.5.1 | Apache-2.0 | The rmcp-macros authors |
+| [`rmcp`](https://github.com/modelcontextprotocol/rust-sdk/) | 3.9.0 | Apache-2.0 | Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC. |
+| [`rmcp-macros`](https://github.com/modelcontextprotocol/rust-sdk/) | 3.9.0 | Apache-2.0 | Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC. |
 | [`roxmltree`](https://github.com/RazrFalcon/roxmltree) | 0.20.0 | MIT OR Apache-2.0 | Copyright (c) 2018 Yevhenii Reizner |
 | [`rustc-hash`](https://github.com/rust-lang-nursery/rustc-hash) | 1.1.0 | Apache-2.0/MIT | The rustc-hash authors |
 | [`rustc-hash`](https://github.com/rust-lang/rustc-hash) | 2.1.3 | Apache-2.0 OR MIT | The rustc-hash authors |
 | [`rustix`](https://github.com/bytecodealliance/rustix) | 0.38.44 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Copyrights in the `rustix` project are retained by their contributors. |
-| [`rustix`](https://github.com/bytecodealliance/rustix) | 1.1.5 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Copyrights in the `rustix` project are retained by their contributors. |
+| [`rustix`](https://github.com/bytecodealliance/rustix) | 1.1.6 | Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT | Copyrights in the `rustix` project are retained by their contributors. |
 | [`rustls`](https://github.com/rustls/rustls) | 0.23.46 | Apache-2.0 OR ISC OR MIT | Copyright (c) 2016, Joseph Birr-Pixton &lt;jpixton@gmail.com&gt; · Copyright (c) 2016 Joseph Birr-Pixton &lt;jpixton@gmail.com&gt; |
 | [`rustls-pki-types`](https://github.com/rustls/pki-types) | 1.15.1 | MIT OR Apache-2.0 | Copyright 2023 Dirkjan Ochtman · Copyright (c) 2023 Dirkjan Ochtman &lt;dirkjan@ochtman.nl&gt; |
 | [`rustls-webpki`](https://github.com/rustls/webpki) | 0.103.16 | ISC | Copyright 2015 Brian Smith. |
