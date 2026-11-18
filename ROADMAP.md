@@ -63,6 +63,9 @@ The command line (`mica slice`) and the app produce the same G-code byte for byt
   checked.
 - PrusaSlicer- and OrcaSlicer-compatible post-processing scripts.
 - Paint-on ironing, a named color library, and opening Snapmaker's mixed colors.
+- Finer mixed colors: an optional mode that prints a mixed color as thin sub-layers of each
+  filament within one layer, instead of one filament per layer (OrcaSlicer 2.5's mixed color
+  sublayers, Snapmaker's Local-Z), for every mixed-color pattern including gradients.
 - Syncing settings between computers (printer secrets never sync).
 - Getting models from websites: drop a download link onto Mica to download and open the model.
   Two opt-in settings, both off by default: the Library offers models that just arrived in
