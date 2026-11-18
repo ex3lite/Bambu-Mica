@@ -743,3 +743,28 @@ fn support_projection_stops_at_a_cancel() {
         "stopped at the first cancelled poll"
     );
 }
+
+#[test]
+fn organic_supports_stay_on_the_bed_under_prusaslicer_rules() {
+    // The tee's arms reach x 0 and x 30; a bed from x 2 to x 28 cuts both. PrusaSlicer's
+    // tree supports ignore the bed border, which made the export's bed check fail the slice.
+    let mut cfg = crate::config::Config::defaults();
+    cfg.set_raw("bed_shape", "2x-20,28x-20,28x30,2x30").unwrap();
+    let mut c = config();
+    c.tree3d = PrintSettings::from_config(&cfg).unwrap().tree3d;
+    c.style = SupportStyle::Organic;
+    let plan = run(&c, &tee());
+    assert!(!plan.layers.is_empty());
+    let xs: Vec<f64> = plan
+        .layers
+        .iter()
+        .flat_map(|l| &l.regions)
+        .flat_map(|r| &r.polygons)
+        .flat_map(|e| &e.contour)
+        .map(|p| p.x as f64 / crate::geometry::SCALE)
+        .collect();
+    assert!(
+        xs.iter().all(|&x| (2.0 - EPS..=28.0 + EPS).contains(&x)),
+        "{xs:?}"
+    );
+}

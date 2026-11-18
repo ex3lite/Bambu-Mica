@@ -10,6 +10,7 @@
 // Changes: PrusaSlicer's bottom base interface layers follow the soluble (zero top gap) interface; base interfaces are
 // Changes: their own region kind, filled with the interface pattern in the base material.
 // Changes: Shared settings switch and SupportLayer adapter; compact intermediate slabs retain precomputed organic roofs; reuse Mica raft/toolpath backend; per-layer overhangs and bed clipping in parallel.
+// Changes: Supports are clipped to the bed under PrusaSlicer's rules as well (upstream PrusaSlicer leaves branches past the bed edge).
 // Copyright (c) Prusa Research 2016 - 2023 Pavel Mikuš, Vojtěch Bubník, Lukáš Matěna, Tomáš Mészáros
 // Tree supports by Thomas Rahm, loosely based on CuraEngine tree supports.
 // Copyright (c) 2021 Ultimaker B.V.
@@ -544,8 +545,10 @@ pub(crate) fn generate(
         layers.retain(|l| l.print_z > p.raft_top_z + 1e-6);
     }
     common::generate_raft_base(input, &mut layers, p);
-    // Orca clips every generated layer after raft/interface assembly (#4769).
-    if c.settings.rules.is_orca() {
+    // Orca clips every generated layer after raft/interface assembly (#4769). Mica clips
+    // under PrusaSlicer's rules too: PrusaSlicer's tree supports ignore the bed border, so a
+    // branch drifting past the edge would make the whole slice fail the printable-volume check.
+    if !resolved.bed_area.is_empty() {
         layers.par_iter_mut().for_each(|layer| {
             for region in &mut layer.regions {
                 region.polygons = clip::intersection_ex(&region.polygons, &resolved.bed_area);
