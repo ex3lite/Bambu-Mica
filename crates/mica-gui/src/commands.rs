@@ -802,8 +802,27 @@ impl App {
         }
         let size = group_max - group_min;
         let bed = self.bed.clone();
-        let spot = match at {
-            Some(p) => p - size * 0.5,
+        // The pointer's bed point counts only on the current plate's bed: in the plate overview
+        // it can lie in empty space or on another plate, which put the copy off the plate.
+        let fits = |corner: Vec2| {
+            [
+                corner,
+                corner + Vec2::new(size.x, 0.),
+                corner + size,
+                corner + Vec2::new(0., size.y),
+            ]
+            .into_iter()
+            .all(|c| bed.contains(c))
+        };
+        let spot = match at.filter(|&p| bed.contains(p)) {
+            Some(p) if fits(p - size * 0.5) => p - size * 0.5,
+            Some(p) => scene::free_spot(
+                &self.plates.current().objects,
+                size,
+                p - size * 0.5,
+                &bed,
+                SPACING,
+            ),
             None => scene::free_spot(
                 &self.plates.current().objects,
                 size,
@@ -1754,6 +1773,21 @@ mod tests {
         let (min, max) = app.plates.current().objects[2].bounds();
         let centre = (min + max) * 0.5;
         assert!((centre.x - 200.).abs() < 1e-3 && (centre.y - 180.).abs() < 1e-3);
+        // A pointer off the plate (empty space or another plate in the overview) still pastes
+        // onto the current plate's bed.
+        for off in [
+            glam::Vec2::new(-400., 900.),
+            glam::Vec2::new(app.bed.max.x + 300., 50.),
+        ] {
+            app.paste(Some(off));
+            let last = app.plates.current().objects.len() - 1;
+            let (min, max) = app.plates.current().objects[last].bounds();
+            assert!(
+                app.bed.contains(min.truncate()) && app.bed.contains(max.truncate()),
+                "pasted at {off} landed at {min}..{max}"
+            );
+            app.undo();
+        }
         // Duplicate makes independent copies next to each selected object.
         app.select_many(&[0, 1], false);
         app.run_command(Command::Duplicate, &ctx);
