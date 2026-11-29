@@ -47,7 +47,7 @@ Output goes to `dist/<version>/` (ignored by git):
 
 | File | What |
 |---|---|
-| `MicaSlicer_<v>_arm64.dmg` | macOS download for testers |
+| `MicaSlicer_<v>_arm64.dmg` | macOS download |
 | `MicaSlicer_<v>_arm64.app.tar.gz` | macOS update package (the updater installs this) |
 | `MicaSlicer_<v>_x64-setup.exe` | Windows installer and update package |
 | `MicaSlicer_<v>_x86_64.AppImage` | Linux download and update package |

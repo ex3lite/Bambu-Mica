@@ -7,6 +7,67 @@ and used everywhere: the app shows it after an update (Help › What's new…), 
 A section starts with `## <version>`. Inside it: `###` headings, `-` bullets, `**bold**` and
 `[links](https://…)`.
 
+## 0.0.6
+
+Putting multi-part models together, prints bigger than the printer, a first version of a
+filament library, and a long list of smaller fixes to the app.
+
+### Models
+
+- **Assemble:** Bambu Studio and OrcaSlicer projects that store where each piece sits in the
+  finished model open with an Assemble notice. Assemble puts the pieces together as one
+  object, with each piece a part you can still select and move. The placement is saved back
+  into OrcaSlicer projects.
+- **Snap to face** (J, or right-click a piece): click a flat face of a piece, then the face it
+  goes against, and the piece turns and moves into place.
+- **Make it big** (right-click): scale a model past the printer's size and cut it into pieces
+  that fit, joined by dowel pins, with room left for the brim. A model too large for the printer offers **Split to
+  fit** in its warning.
+- **Dovetail joints in the cut tool** (after PrusaSlicer's tongue-and-groove cut), with
+  "Joint facing up" so both halves print without supports.
+- **Measure, then scale:** type the size a measured distance, edge or diameter should be, and
+  the model scales to match (after PrusaSlicer's "edit to scale").
+
+### Colors and filaments
+
+- **My filaments** (File › My filaments…), a first version: a list of the filaments you own,
+  with brand, color, material and profile, picked from about 6,000 filaments in
+  [SpoolmanDB](https://github.com/Donkie/SpoolmanDB) or typed in. It is an early start, and
+  how it works will change in coming releases.
+- **Dual wall mixed colors:** a mixed color can print its outer wall with its own pattern of
+  short repeats, so the mix looks finer from outside.
+- **More filaments than tools** now also works when they overlap in height: a filament that
+  starts above another's end takes over its tool, with a pause to swap the spool.
+- The tool settings are filament dropdowns, and the Filaments card has a menu on each row.
+
+### Slicing
+
+- Fixed: tree and organic supports on PrusaSlicer-profiled printers could grow past the bed
+  edge, and the slice then failed with "outside the printable volume".
+- Painting a support enforcer while supports are off turns on supports for enforcers only,
+  and says so.
+- A failed slice shows one card with its fixes (Move inside, Arrange, Scale to fit).
+
+### Printing
+
+- The Print dialog shows upload speed and time left, can cancel an upload, and only gives up
+  when the upload stalls (not after a fixed minute).
+- The U1 slot map matches tools by color and type and warns about shared or far-off colors.
+- Jobs sent with Start printing are followed in the background; a dot on the Machine tab
+  shows running jobs, and printers say why they are unreachable.
+
+### App
+
+- A printer menu, clearer setup and welcome screens, and settings search for printer and
+  filament settings.
+- Switching a preset with unsaved edits offers Carry over, Save as or Discard.
+- Selecting an object no longer switches the settings view to its overrides.
+- Long setting labels wrap instead of being cut off.
+- Fixed: pasting with the pointer away from the current plate put the copy off the plate.
+- Fixed: with a part selected, dragging another part moved the wrong one.
+- Security: updated dependencies with published advisories (the MCP server library among
+  them).
+
 ## 0.0.5
 
 More colors than your printer has tools, adding models from other projects, and a Mica you

@@ -181,10 +181,9 @@ the tower and G-code only ever see physical tools, as in phase 1.
 The idea of Outer wall first is Snapmaker Orca's per-perimeter pattern groups
 (`MixedFilamentManager::resolve_perimeter`: outer wall = group 0, infill follows the last
 group); Mica derives both groups from the exact cycle instead of a hand-written pattern.
-Dual wall is after iDither's "Dual Wall Dithering" idea (an outer wall of dense repeats in front of
-an inner wall that carries the rest, for translucent filament); the solver is Mica's own and,
-for now, averages the two walls equally (no filament translucency yet). Its
-granularity is PrusaSlicer's role tools: all walls (outer and inner) form the "walls" slot, infill
+Dual wall is Mica's own (an outer wall of dense repeats in front of an inner wall that carries
+the rest, for translucent filament); for now the solver averages the two walls equally (no
+filament translucency yet). Its granularity is PrusaSlicer's role tools: all walls (outer and inner) form the "walls" slot, infill
 and solid infill (tops and bottoms included) the "inside" slot; the share is exact in layer
 slots, not in grams (walls and infill differ in volume). Painted Layers mixes are still resolved
 before the region booleans exactly as upstream; painted Outer wall first and Gradient mixes stay
