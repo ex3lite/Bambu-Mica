@@ -597,12 +597,12 @@ fn mock(printer: &str) -> Option<Mock> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     let name = format!("mock_printer{}", std::env::consts::EXE_SUFFIX);
-    let bin = [
-        dir.join("examples").join(&name),
-        dir.join("../examples").join(&name),
-    ]
-    .into_iter()
-    .find(|p| p.exists())?;
+    // target/<profile>/examples/, next to a release/debug binary or above a test binary
+    // (in deps/, or since Cargo 1.100 in build/<crate>/<hash>/out/).
+    let bin = dir
+        .ancestors()
+        .map(|d| d.join("examples").join(&name))
+        .find(|p| p.exists())?;
     let port = std::net::TcpListener::bind("127.0.0.1:0")
         .ok()?
         .local_addr()

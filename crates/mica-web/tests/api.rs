@@ -47,12 +47,12 @@ fn mock() -> Option<Mock> {
     let exe = std::env::current_exe().ok()?;
     let dir = exe.parent()?;
     let name = format!("mock_printer{}", std::env::consts::EXE_SUFFIX);
-    let bin = [
-        dir.join("examples").join(&name),
-        dir.join("../examples").join(&name),
-    ]
-    .into_iter()
-    .find(|p| p.exists())?;
+    // target/<profile>/examples/, next to a release/debug binary or above a test binary
+    // (in deps/, or since Cargo 1.100 in build/<crate>/<hash>/out/).
+    let bin = dir
+        .ancestors()
+        .map(|d| d.join("examples").join(&name))
+        .find(|p| p.exists())?;
     let (xl, coreone, u1, ipcam) = (free()?, free()?, free()?, free()?);
     let child = std::process::Command::new(bin)
         .args(["--xl", &xl.to_string(), "--coreone", &coreone.to_string()])

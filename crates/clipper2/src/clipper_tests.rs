@@ -4,9 +4,9 @@
 // Changes: Vendored from clipper2-rust 1.2.0 (Lars Brubaker's Rust port of Angus Johnson's Clipper2, BSL-1.0);
 // Changes: two Mica tests for the linked-ring simplify_path; otherwise unchanged (line endings normalised to LF).
 /*******************************************************************************
-* Comprehensive tests for the public API convenience functions                *
-* Date: 2025                                                                  *
-*******************************************************************************/
+ * Comprehensive tests for the public API convenience functions                *
+ * Date: 2025                                                                  *
+ *******************************************************************************/
 
 use crate::clipper::*;
 use crate::core::{area, Path64, PathD, Paths64, Point, Point64, Rect64, RectD};

@@ -553,13 +553,12 @@ impl MockPrinters {
         let exe = std::env::current_exe().ok()?;
         let dir = exe.parent()?;
         let name = format!("mock_printer{}", std::env::consts::EXE_SUFFIX);
-        // Next to a release/debug binary, or one level up from a test binary in deps/.
-        let mock = [
-            dir.join("examples").join(&name),
-            dir.join("../examples").join(&name),
-        ]
-        .into_iter()
-        .find(|p| p.exists())?;
+        // target/<profile>/examples/, next to a release/debug binary or above a test binary
+        // (in deps/, or since Cargo 1.100 in build/<crate>/<hash>/out/).
+        let mock = dir
+            .ancestors()
+            .map(|d| d.join("examples").join(&name))
+            .find(|p| p.exists())?;
         let free = || {
             std::net::TcpListener::bind("127.0.0.1:0")
                 .ok()

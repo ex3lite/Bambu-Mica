@@ -112,7 +112,7 @@ The 614 Rust crates Mica Slicer's app and command line use on any platform, gene
 | [`ctr`](https://github.com/RustCrypto/block-modes) | 0.9.2 | MIT OR Apache-2.0 | Copyright (c) 2018-2022 RustCrypto Developers · Copyright (c) 2018 Artyom Pavlov |
 | [`ctutils`](https://github.com/RustCrypto/utils) | 0.4.8 | Apache-2.0 OR MIT | Copyright (c) 2025-2026 The RustCrypto Project Developers |
 | [`cursor-icon`](https://github.com/rust-windowing/cursor-icon) | 1.2.0 | MIT OR Apache-2.0 OR Zlib | Copyright 2023 Kirill Chibisov |
-| [`curve25519-dalek`](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek) | 5.0.0 | BSD-3-Clause | Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved. · Copyright (c) 2016-2021 Henry de Valence. All rights reserved. |
+| [`curve25519-dalek`](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/curve25519-dalek) | 5.1.0 | BSD-3-Clause | Copyright (c) 2016-2021 isis agora lovecruft. All rights reserved. · Copyright (c) 2016-2021 Henry de Valence. All rights reserved. · Copyright (c) 2025-2026 The Beneficial AI Foundation. All rights reserved. |
 | [`curve25519-dalek-derive`](https://github.com/dalek-cryptography/curve25519-dalek) | 0.1.1 | MIT/Apache-2.0 | The curve25519-dalek-derive authors |
 | [`darling`](https://github.com/TedDriggs/darling) | 0.24.1 | MIT | Copyright (c) 2017 Ted Driggs |
 | [`darling_core`](https://github.com/TedDriggs/darling) | 0.24.1 | MIT | Copyright (c) 2017 Ted Driggs |
@@ -168,7 +168,7 @@ The 614 Rust crates Mica Slicer's app and command line use on any platform, gene
 | [`foreign-types`](https://github.com/sfackler/foreign-types) | 0.5.0 | MIT/Apache-2.0 | Copyright (c) 2017 The foreign-types Developers |
 | [`foreign-types-macros`](https://github.com/sfackler/foreign-types) | 0.2.4 | MIT/Apache-2.0 | Copyright (c) 2017 The foreign-types Developers |
 | [`foreign-types-shared`](https://github.com/sfackler/foreign-types) | 0.3.1 | MIT/Apache-2.0 | Copyright (c) 2017 The foreign-types Developers |
-| [`form_urlencoded`](https://github.com/servo/rust-url) | 1.2.2 | MIT OR Apache-2.0 | Copyright (c) 2013-2016 The rust-url developers |
+| [`form_urlencoded`](https://github.com/servo/rust-url) | 1.2.3 | MIT OR Apache-2.0 | Copyright (c) 2013-2016 The rust-url developers |
 | [`four-cc`](https://github.com/dholroyd/four-cc) | 0.4.0 | MIT/Apache-2.0 | Copyright (c) 2020 David Holroyd |
 | [`fsevent-sys`](https://github.com/octplane/fsevent-rust/tree/master/fsevent-sys) | 4.1.0 | MIT | Copyright (c) 2015 Pierre Baillet |
 | [`futures`](https://github.com/rust-lang/futures-rs) | 0.3.34 | MIT OR Apache-2.0 | Copyright (c) 2016 Alex Crichton · Copyright (c) 2017 The Tokio Authors |
@@ -506,7 +506,7 @@ The 614 Rust crates Mica Slicer's app and command line use on any platform, gene
 | [`untrusted`](https://github.com/briansmith/untrusted) | 0.9.0 | ISC | Copyright 2015-2016 Brian Smith. |
 | [`ureq`](https://github.com/algesten/ureq) | 3.4.2 | MIT OR Apache-2.0 | Copyright (c) 2019 Martin Algesten |
 | [`ureq-proto`](https://github.com/algesten/ureq-proto) | 0.6.4 | MIT OR Apache-2.0 | Copyright 2022 Martin Algesten |
-| [`url`](https://github.com/servo/rust-url) | 2.5.8 | MIT OR Apache-2.0 | Copyright (c) 2013-2025 The rust-url developers |
+| [`url`](https://github.com/servo/rust-url) | 2.5.9 | MIT OR Apache-2.0 | Copyright (c) 2013-2025 The rust-url developers |
 | [`usvg`](https://github.com/linebender/resvg) | 0.45.1 | Apache-2.0 OR MIT | Copyright 2017 the Resvg Authors |
 | [`utf8-zero`](https://github.com/algesten/utf8-zero) | 0.8.1 | MIT OR Apache-2.0 | The utf8-zero authors |
 | [`utf8_iter`](https://github.com/hsivonen/utf8_iter) | 1.0.4 | Apache-2.0 OR MIT | Copyright Mozilla Foundation |

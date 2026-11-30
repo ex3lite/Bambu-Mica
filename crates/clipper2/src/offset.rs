@@ -6,13 +6,13 @@
 // Changes: opt-in input capture hooks (feature `capture`), compiled out by default.
 // Changes: opt-in Clipper 6.4 `FRound` rounding of offset vertices (`set_round_half_up`).
 /*******************************************************************************
-* Author    :  Angus Johnson (original C++), Rust port                        *
-* Date      :  2025                                                           *
-* Website   :  https://www.angusj.com                                         *
-* Copyright :  Angus Johnson 2010-2025                                        *
-* Purpose   :  Path Offset (Inflate/Shrink)                                   *
-* License   :  https://www.boost.org/LICENSE_1_0.txt                          *
-*******************************************************************************/
+ * Author    :  Angus Johnson (original C++), Rust port                        *
+ * Date      :  2025                                                           *
+ * Website   :  https://www.angusj.com                                         *
+ * Copyright :  Angus Johnson 2010-2025                                        *
+ * Purpose   :  Path Offset (Inflate/Shrink)                                   *
+ * License   :  https://www.boost.org/LICENSE_1_0.txt                          *
+ *******************************************************************************/
 
 //! Path offset (inflate/shrink) module.
 //!

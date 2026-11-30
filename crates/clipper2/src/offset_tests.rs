@@ -4,11 +4,11 @@
 // Changes: Vendored from clipper2-rust 1.2.0 (Lars Brubaker's Rust port of Angus Johnson's Clipper2, BSL-1.0);
 // Changes: otherwise unchanged (line endings normalised to LF).
 /*******************************************************************************
-* Comprehensive tests for the offset module                                   *
-* Direct port of C++ test cases from TestOffsets.cpp and                       *
-* TestOffsetOrientation.cpp                                                   *
-* Date: 2025                                                                  *
-*******************************************************************************/
+ * Comprehensive tests for the offset module                                   *
+ * Direct port of C++ test cases from TestOffsets.cpp and                       *
+ * TestOffsetOrientation.cpp                                                   *
+ * Date: 2025                                                                  *
+ *******************************************************************************/
 
 use crate::core::{area, constants, Path64, Paths64, Point64};
 use crate::offset::{ClipperOffset, EndType, JoinType};

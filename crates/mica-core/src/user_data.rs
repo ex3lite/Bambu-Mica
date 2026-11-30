@@ -40,12 +40,18 @@ pub fn isolated() -> bool {
         || *TEST_EXE.get_or_init(|| std::env::current_exe().is_ok_and(|p| is_test_exe(&p)))
 }
 
-/// Cargo puts test (and bench) executables in `target/<profile>/deps`, the binaries one level
-/// up: `target/debug/deps/mica_gui-0123abcd` is a test, `target/debug/mica-gui` is not.
+/// Cargo puts test (and bench) executables in `target/<profile>/deps` (since Cargo 1.100 in
+/// `target/<profile>/build/<crate>/<hash>/out`), the binaries in `target/<profile>`:
+/// `target/debug/deps/mica_gui-0123abcd` is a test, `target/debug/mica-gui` is not.
 fn is_test_exe(path: &Path) -> bool {
-    path.parent()
-        .and_then(Path::file_name)
-        .is_some_and(|d| d == "deps")
+    let dirs: Vec<_> = path
+        .ancestors()
+        .skip(1)
+        .take(4)
+        .map(Path::file_name)
+        .collect();
+    let is = |i: usize, name: &str| dirs.get(i).copied().flatten().is_some_and(|d| d == name);
+    is(0, "deps") || (is(0, "out") && is(3, "build"))
 }
 
 /// The user's home folder; `None` in an isolated process.
@@ -226,6 +232,9 @@ mod tests {
         }
         assert!(is_test_exe(Path::new(
             "/w/target/debug/deps/mica_core-0123abcd"
+        )));
+        assert!(is_test_exe(Path::new(
+            "/w/target/debug/build/mica-core/0123abcd/out/mica_core-0123abcd"
         )));
         assert!(!is_test_exe(Path::new("/w/target/debug/mica-gui")));
     }
