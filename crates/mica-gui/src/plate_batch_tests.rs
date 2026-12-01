@@ -930,23 +930,34 @@ fn statuses_read_without_color() {
 #[test]
 fn export_messages_put_the_outcome_first() {
     use crate::plate_batch::{export_message, export_notice, home_relative};
-    let home = std::path::PathBuf::from(std::env::var_os("HOME").unwrap());
-    let dir = home.join("Desktop/prints");
-    assert_eq!(home_relative(&dir), "~/Desktop/prints");
+    // Unix shows the folder relative to home; Windows has no HOME and shows it in full.
+    let (dir, shown) = match std::env::var_os("HOME") {
+        Some(home) => {
+            let dir = std::path::PathBuf::from(home).join("Desktop/prints");
+            assert_eq!(home_relative(&dir), "~/Desktop/prints");
+            (dir, "~/Desktop/prints".to_string())
+        }
+        None => {
+            let dir = std::env::temp_dir().join("prints");
+            let shown = dir.display().to_string();
+            assert_eq!(home_relative(&dir), shown);
+            (dir, shown)
+        }
+    };
     assert_eq!(home_relative(std::path::Path::new("/tmp/x")), "/tmp/x");
     assert_eq!(
         export_message(4, &dir, &[]),
-        ("Exported 4 files".into(), "~/Desktop/prints".into())
+        ("Exported 4 files".into(), shown.clone())
     );
     let (title, text) = export_message(1, &dir, &["Lid (an object is outside the bed)".into()]);
     assert_eq!(title, "Exported 1 of 2 plates");
     assert_eq!(
         text,
-        "~/Desktop/prints\nNot exported: Lid (an object is outside the bed)"
+        format!("{shown}\nNot exported: Lid (an object is outside the bed)")
     );
     let n = export_notice(&dir.join("3DBenchy.bgcode"));
     assert_eq!(n.title, "Exported 3DBenchy.bgcode");
-    assert_eq!(n.text, "~/Desktop/prints");
+    assert_eq!(n.text, shown);
     assert_eq!(n.level, crate::notifications::Level::Info);
     assert!(
         n.actions

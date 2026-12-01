@@ -1203,8 +1203,12 @@ fn slow_host(address: String, stall: Duration) -> PrusaLink {
 
 #[test]
 fn a_slow_upload_may_take_longer_than_the_stall_limit() {
-    let file = Temp::new(&vec![b'X'; 4 * 1024 * 1024]);
-    let address = slow_server(64 * 1024, Duration::from_millis(10), None);
+    // 64 chunks of 256 KB, 10 ms apart: about 0.65 s in all, more than the 300 ms stall limit,
+    // while no single wait comes near it. The server drains about 25 MB/s, so whatever the OS
+    // buffers of the 16 MB body (macOS buffers several MB on loopback) is read well within
+    // the response limit (2 × the stall limit), also when a busy CI runner sleeps longer.
+    let file = Temp::new(&vec![b'X'; 16 * 1024 * 1024]);
+    let address = slow_server(256 * 1024, Duration::from_millis(10), None);
     let h = slow_host(address, Duration::from_millis(300));
     let start = Instant::now();
     let job = h.upload(&file.0, "slow.gcode", false).unwrap();
