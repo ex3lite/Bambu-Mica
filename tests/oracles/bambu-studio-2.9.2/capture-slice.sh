@@ -80,6 +80,15 @@ sleep 1
 xdotool key Escape
 geom=$(xwininfo -id "$wid" | awk '/Absolute upper-left X/{x=$NF}/Absolute upper-left Y/{y=$NF}/Width:/{w=$NF}/Height:/{h=$NF}END{printf("%dx%d+%d+%d",w,h,x,y)}')
 test "$geom" = '1440x941+0+19'
+# Ctrl+G can also open the canvas Jump to Layer popup behind the native
+# export dialog. Its Cancel button is widget-local and Escape may leave it up.
+import -window root /tmp/after-export.png
+if test "$(convert /tmp/after-export.png -format '%[fx:(p{815,470}.r>0.85 && p{1110,532}.r>0.85)?1:0]' info:)" = 1; then
+  xdotool mousemove 1055 565
+  sleep 0.6
+  xdotool click 1
+  sleep 1
+fi
 # The export notification fades. Collapse the settings sidebar to free up space for the cube and legend.
 xdotool mousemove 525 106 click 1 mousemove 1428 948
 sleep 9
@@ -118,6 +127,23 @@ wait_for_pixel() {
   done
   return 1
 }
+if [[ -n ${GRID_LAYER:-} ]]; then
+  # Both profiles start with the higher thumb selected. Clamp it to layer
+  # one, then advance to the requested layer using the normal Preview keys.
+  xdotool mousemove 700 650 click 1
+  xdotool key --repeat 21 --delay 120 shift+Down
+  xdotool key --repeat "$((GRID_LAYER - 1))" --delay 200 Up
+  xdotool mousemove 1428 948
+  # At 1440 × 941, the upper (plus) grip is 9 px lower on the 100-layer
+  # P1S cube than on the 67-layer A1 mini cube. Check its two edges at X=1397.
+  case "$SAMPLE_PRINTER" in p1s) grip_top=796 ;; a1-mini) grip_top=787 ;; esac
+  top="p{1397,$grip_top}" bottom="p{1397,$((grip_top+9))}"
+  above="p{1397,$((grip_top-2))}" below="p{1397,$((grip_top+11))}"
+  wait_for_pixel "$top.g-$top.r>0.42 && $bottom.g-$bottom.r>0.42 && $above.r>0.90 && $below.r>0.90"
+  sleep 1
+  client_frame grid-layer-4
+  return
+fi
 if [[ "$SAMPLE_FILE" == cube20.stl && "$SAMPLE_PRINTER" == p1s ]]; then
   # The cube's Top surface checkbox (client 1241,268 + 19 px window decoration).
   legend_click 1241 287

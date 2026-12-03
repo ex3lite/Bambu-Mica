@@ -151,9 +151,11 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('studio', type=Path)
     parser.add_argument('mica', type=Path)
+    parser.add_argument('--legacy-mica', action='store_true',
+                        help='compare an older Mica export made before Studio grid wall offsets')
     args = parser.parse_args()
     box = model_bounds_xy(Path(__file__).resolve().parents[2] / 'models/cube20.stl')
-    result = {name: compare_first_layer(path, box, name == 'studio')
+    result = {name: compare_first_layer(path, box, name == 'studio' or not args.legacy_mica)
               for name, path in [('studio', args.studio), ('mica', args.mica)]}
     print(json.dumps(result, indent=2))
     if not all(r['same_connections_xy'] and r['same_diagonals_xy'] for r in result.values()):

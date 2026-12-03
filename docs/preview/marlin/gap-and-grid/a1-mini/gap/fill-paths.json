@@ -1,0 +1,213 @@
+{
+  "studio_sha256": "ccf1342c5ada48be59a288463d57d17fcd983dec833acd37f226f2b23f042f14",
+  "mica_sha256": "c090a636cd582a4421c49d10f810cf46c648027f57388bb25eecdbf49403801f",
+  "printer": "Bambu Lab A1 mini 0.6 nozzle",
+  "gap_by_layer": [
+    {
+      "z_mm": 9.9,
+      "studio": {
+        "gcode_moves": 24,
+        "chains": 10,
+        "arcs": 2,
+        "summed_e_mm": 0.07158,
+        "widths_mm": [
+          0.13168,
+          0.291169
+        ],
+        "widths_recorded_for": 24,
+        "top_depositions_preceding_each_chain": [
+          16,
+          18,
+          28,
+          30,
+          31,
+          33,
+          35,
+          43,
+          45,
+          47
+        ],
+        "feed_mm_min": [
+          3000.0
+        ]
+      },
+      "mica": {
+        "gcode_moves": 24,
+        "chains": 10,
+        "arcs": 2,
+        "summed_e_mm": 0.07157,
+        "widths_mm": [
+          0.131712,
+          0.291169
+        ],
+        "widths_recorded_for": 24,
+        "top_depositions_preceding_each_chain": [
+          16,
+          18,
+          28,
+          30,
+          31,
+          33,
+          35,
+          43,
+          45,
+          47
+        ],
+        "feed_mm_min": [
+          3000.0
+        ]
+      },
+      "segments": {
+        "studio": 24,
+        "mica": 24,
+        "same_in_file_order": 17,
+        "shared_either_direction": 17
+      },
+      "chains": {
+        "studio": 10,
+        "mica": 10,
+        "same_in_file_order": 5,
+        "shared_either_direction": 5
+      },
+      "identical_segment_geometry_e_width_feed": 4,
+      "sampled_centerline_max_mm": {
+        "studio_to_mica": 0.001414,
+        "mica_to_studio": 0.001305
+      },
+      "first_difference": {
+        "index": 1,
+        "studio": {
+          "line": 6989,
+          "start_xy_mm": [
+            92.175,
+            85.929
+          ],
+          "end_xy_mm": [
+            92.051,
+            85.841
+          ],
+          "arc_center_xy_direction": null,
+          "e_mm": 0.00169,
+          "width_mm": 0.155229,
+          "feed_mm_min": 3000.0
+        },
+        "mica": {
+          "line": 6765,
+          "start_xy_mm": [
+            92.175,
+            85.928
+          ],
+          "end_xy_mm": [
+            92.051,
+            85.841
+          ],
+          "arc_center_xy_direction": null,
+          "e_mm": 0.00169,
+          "width_mm": 0.155227,
+          "feed_mm_min": 3000.0
+        }
+      },
+      "first_chain_difference": {
+        "index": 1,
+        "studio": {
+          "top_moves_before": 16,
+          "geometry": [
+            [
+              [
+                92.175,
+                85.929
+              ],
+              [
+                92.051,
+                85.841
+              ],
+              []
+            ],
+            [
+              [
+                92.051,
+                85.841
+              ],
+              [
+                91.926,
+                85.753
+              ],
+              []
+            ],
+            [
+              [
+                91.926,
+                85.753
+              ],
+              [
+                91.801,
+                85.665
+              ],
+              []
+            ],
+            [
+              [
+                91.801,
+                85.665
+              ],
+              [
+                91.644,
+                85.565
+              ],
+              []
+            ]
+          ]
+        },
+        "mica": {
+          "top_moves_before": 16,
+          "geometry": [
+            [
+              [
+                92.175,
+                85.928
+              ],
+              [
+                92.051,
+                85.841
+              ],
+              []
+            ],
+            [
+              [
+                92.051,
+                85.841
+              ],
+              [
+                91.926,
+                85.753
+              ],
+              []
+            ],
+            [
+              [
+                91.926,
+                85.753
+              ],
+              [
+                91.801,
+                85.665
+              ],
+              []
+            ],
+            [
+              [
+                91.801,
+                85.665
+              ],
+              [
+                91.644,
+                85.565
+              ],
+              []
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}

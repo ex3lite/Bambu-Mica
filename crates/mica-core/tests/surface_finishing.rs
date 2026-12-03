@@ -44,6 +44,100 @@ fn studio_surface_settings(width: f64, height: f64, nozzle: f64) -> PrintSetting
 }
 
 #[test]
+fn studio_sparse_grid_joins_the_measured_wall_arcs() {
+    use mica_core::geometry::SCALE;
+    use mica_core::settings::FloatOrPercent;
+    // Measured in both Studio cube20 exports: one ordinary lattice layer and the
+    // narrower layer supporting the solid bridge. Include free-ended anchors.
+    for (
+        width,
+        inner,
+        height,
+        nozzle,
+        chains,
+        long_lines,
+        shell_count,
+        shell_depth,
+        transition,
+        ordinary,
+        before_bridge,
+    ) in [
+        (
+            0.42,
+            0.45,
+            0.20,
+            0.4,
+            3,
+            10,
+            5,
+            1.0,
+            94,
+            [(1628, 6), (2748, 7), (0, 0)],
+            [(1628, 6), (1994, 7), (0, 0)],
+        ),
+        (
+            0.62,
+            0.62,
+            0.30,
+            0.6,
+            1,
+            6,
+            3,
+            0.8,
+            63,
+            [(2222, 2), (3630, 3), (6847, 2)],
+            [(2222, 2), (4740, 3), (5736, 2)],
+        ),
+    ] {
+        let mut s = studio_surface_settings(width, height, nozzle);
+        s.perimeter_extrusion_width = inner;
+        s.infill_extrusion_width = inner;
+        s.top_bottom_infill_overlap = Some(s.infill_overlap);
+        s.thin_walls = false;
+        s.fill_pattern = Pattern::Grid;
+        s.fill_density = 0.15;
+        s.infill_anchor = FloatOrPercent::Percent(400.);
+        s.infill_anchor_max = FloatOrPercent::Mm(20.);
+        s.top_solid_layers = shell_count;
+        s.top_solid_min_thickness = shell_depth;
+        s.bottom_solid_layers = 3;
+        s.internal_solid_fill_pattern = Pattern::Rectilinear;
+        let object = prepare_object(&cube(), &s).unwrap();
+        for (index, reference) in [(12, ordinary), (transition, before_bridge)] {
+            let layers = object.toolpaths(index..index + 1);
+            let paths: Vec<_> = layers[0]
+                .paths
+                .iter()
+                .filter(|p| p.role == Role::InternalInfill)
+                .collect();
+            let mut boundary = std::collections::BTreeMap::new();
+            let mut diagonals = 0;
+            for path in &paths {
+                for pair in path.points.windows(2) {
+                    let micron = |v: i64| (v as f64 * 1000. / SCALE).round() as i32;
+                    let dx = (micron(pair[1].x) - micron(pair[0].x)).abs();
+                    let dy = (micron(pair[1].y) - micron(pair[0].y)).abs();
+                    if dx == 0 || dy == 0 {
+                        *boundary.entry(dx + dy).or_insert(0) += 1;
+                    } else {
+                        diagonals += 1;
+                    }
+                }
+            }
+            let expected = reference
+                .into_iter()
+                .filter(|&(_, count)| count > 0)
+                .collect();
+            assert_eq!(
+                (paths.len(), diagonals, boundary),
+                (chains, long_lines, expected),
+                "{nozzle} mm at layer {index}"
+            );
+        }
+    }
+}
+
+#[test]
 fn studio_cube_top_monotonic_lines_match_spacing_phase_and_wall_clearance() {
     use mica_core::geometry::SCALE;
 

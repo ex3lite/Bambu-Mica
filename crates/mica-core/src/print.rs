@@ -16,6 +16,8 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode.cpp :: GCode::process_layer
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/SeamPlacer.cpp :: Placer::init, Placer::place_seam
 // Source: orca@8500fcdcca src/libslic3r/Fill/Fill.cpp :: Layer::make_fills
+// Source: bambustudio@23a3375893 src/libslic3r/Fill/Fill.cpp :: group_fills
+// Changes: Subtract earlier fill groups from Studio lattice surfaces on the native safety grid.
 // Source: bambustudio@23a3375893 src/libslic3r/Fill/FillRectilinear.cpp :: FillMonotonicLineWGapFill::fill_surface_extrusion
 // Changes: Delegate optional narrow solid fill to fill/orca_solid, retaining Prusa defaults.
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/SmoothPath.cpp :: SmoothPathCache::resolve_or_fit_split_with_seam
@@ -1792,7 +1794,42 @@ fn island_fill_toolpaths(
     let bottom_here = pick(&areas.bottom);
     let top_here = pick(&areas.top);
     let internal_solid = pick(&areas.solid);
-    let sparse = pick(&areas.sparse);
+    let mut sparse = pick(&areas.sparse);
+    if s.adhesion.studio_bbl
+        && !sparse.is_empty()
+        && matches!(
+            s.fill_pattern,
+            Pattern::Grid | Pattern::Cubic | Pattern::Triangles | Pattern::Stars
+        )
+    {
+        // SurfaceFillParams sorts bridges first, then patterns by the native enum. For these
+        // four lattices the preceding solid patterns are concentric and rectilinear.
+        let mut prior = Vec::new();
+        for (area, pattern) in [
+            (&internal_solid, s.internal_solid_fill_pattern),
+            (&top_here, s.top_fill_pattern),
+            (&bottom_here, s.bottom_fill_pattern),
+        ] {
+            if matches!(pattern, Pattern::Concentric | Pattern::Rectilinear) {
+                prior.extend_from_slice(area);
+            }
+        }
+        prior.extend(
+            areas
+                .bridges
+                .iter()
+                .chain(&areas.internal_bridges)
+                .map(|b| b.polygon.clone()),
+        );
+        if !prior.is_empty() {
+            let clip = crate::geometry::studio_grid::offset_at(
+                &prior,
+                layer.origin,
+                crate::geometry::clip::CLIPPER_SAFETY_OFFSET,
+            );
+            sparse = crate::geometry::clip::diff_ex(&sparse, &clip);
+        }
+    }
 
     // Prusa order: the island's fill collections with their `group_fills` sort keys.
     let mut ranked: Vec<(
@@ -1834,25 +1871,32 @@ fn island_fill_toolpaths(
     let mut emit = |area: &[ExPolygon], pattern: Pattern, role: Role, flow: Flow, p: FillParams| {
         // Studio lays monotonic lines against the actual inner wall boundary. The
         // ordinary fill area includes the user-configured overlap with that wall.
-        let no_overlap;
-        let area = if s.adhesion.studio_bbl && pattern == Pattern::MonotonicLines {
-            no_overlap = intersection_ex_safety(&walls.infill_no_overlap, area);
-            &no_overlap
-        } else {
-            area
-        };
-        if prusa_order {
-            let rank = crate::extrusion_order::FillRank::surface(pattern, s, &p);
-            for c in crate::fill::collections(pattern, area, &p, flow, role, s, Some(layer.infill))
-            {
-                ranked.push((rank, c));
+        let mut add = |part: &[ExPolygon]| {
+            let collections =
+                crate::fill::collections(pattern, part, &p, flow, role, s, Some(layer.infill));
+            if prusa_order {
+                let rank = crate::extrusion_order::FillRank::surface(pattern, s, &p);
+                ranked.extend(collections.into_iter().map(|collection| (rank, collection)));
+            } else {
+                let reversible = pattern != Pattern::Grid;
+                orca_fills.extend(
+                    collections
+                        .into_iter()
+                        .map(|collection| (collection, reversible)),
+                );
             }
-            return;
-        }
-        // One collection per filled ExPolygon; `params.can_reverse = false` for grid infill.
-        let reversible = pattern != Pattern::Grid;
-        for c in crate::fill::collections(pattern, area, &p, flow, role, s, Some(layer.infill)) {
-            orca_fills.push((c, reversible));
+        };
+        if s.adhesion.studio_bbl && pattern == Pattern::MonotonicLines {
+            // Each surface may have several no-overlap islands. Studio computes one
+            // gap route for these islands, before starting the next surface.
+            for surface in area {
+                add(&intersection_ex_safety(
+                    &walls.infill_no_overlap,
+                    std::slice::from_ref(surface),
+                ));
+            }
+        } else {
+            add(area);
         }
     };
     let mut narrow_area = Vec::new();

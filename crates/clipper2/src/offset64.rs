@@ -6,6 +6,9 @@
 // Changes: intersections; the negative-offset bounding rectangle is removed by its bounds instead of by
 // Changes: output position; an offset of nothing returns nothing before the bounds are taken. Multiply-adds are fused (`mul_add`) where the reference arm64 build fuses them.
 
+// Source: bambustudio@23a3375893 src/clipper/clipper.cpp :: Round
+// Changes: Scope Studio’s signed half-away-from-zero offset rounding to its own geometry jobs.
+
 //! Clipper 6.4's polygon offsetter (`ClipperLib::ClipperOffset`), for PrusaSlicer-compatible offsets.
 
 use crate::core::{Path64, Paths64, Point64};
@@ -19,9 +22,29 @@ const TWO_PI: f64 = PI * 2.;
 const DEF_ARC_TOLERANCE: f64 = 0.25;
 const TOLERANCE: f64 = 1.0e-20;
 
+thread_local! {
+    static STUDIO_OFFSET_ROUNDING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Use the signed rounding of Bambu Studio's Clipper offsetter for this job.
+/// Nested calls and panics restore the calling thread's original mode.
+pub fn with_studio_offset_rounding<R>(f: impl FnOnce() -> R) -> R {
+    struct Restore(bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            STUDIO_OFFSET_ROUNDING.set(self.0);
+        }
+    }
+    let _restore = Restore(STUDIO_OFFSET_ROUNDING.replace(true));
+    f()
+}
+
 /// Clipper 6.4's `Round` (`FRound`: `floor(a + 0.5)`, except for the largest double below one half).
 #[inline]
 pub fn round64(a: f64) -> i64 {
+    if STUDIO_OFFSET_ROUNDING.get() {
+        return (if a < 0. { a - 0.5 } else { a + 0.5 }) as i64;
+    }
     if a == 0.49999999999999994 {
         0
     } else {

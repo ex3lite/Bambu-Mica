@@ -6,6 +6,10 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/Polyline.hpp :: ThickPolyline
 // Source: prusaslicer@b028299c77 src/libslic3r/Polygon.cpp :: Polygon::intersection
 // Source: prusaslicer@b028299c77 src/libslic3r/Line.hpp :: line_alg::intersection
+// Source: bambustudio@23a3375893 src/libslic3r/Geometry/MedialAxis.cpp :: MedialAxis::build, MedialAxis::validate_edge
+// Source: bambustudio@23a3375893 src/libslic3r/ExPolygon.cpp :: ExPolygon::medial_axis
+// Source: bambustudio@23a3375893 src/libslic3r/Point.hpp :: Point(double,double)
+// Changes: Evaluate Studio skeletons on their own grid, including Point rounding and endpoint thresholds.
 // Changes: Rust port. Voronoi edge annotations live in vectors indexed by edge / vertex / cell instead of Boost's
 // Changes: colour bits; the debug asserts and SVG dumps are left out.
 
@@ -16,7 +20,7 @@
 
 use super::clip::closing_ex;
 use super::voronoi::{self, CellSource, Diagram, Line};
-use super::{ExPolygon, Point, Polygon, polyline_length, signed_area};
+use super::{ExPolygon, Point, Polygon, polyline_length, signed_area, studio_grid};
 
 /// PrusaSlicer's `SCALED_EPSILON`: 1e-4 mm in scaled units.
 pub const SCALED_EPSILON: f64 = 100.0;
@@ -365,7 +369,31 @@ struct EdgeData {
     width_end: f64,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Grid {
+    Mica,
+    Studio,
+}
+
+impl Grid {
+    fn epsilon(self) -> f64 {
+        match self {
+            Self::Mica => SCALED_EPSILON,
+            Self::Studio => 0.0001 / studio_grid::COORD_MM,
+        }
+    }
+
+    fn point(self, (x, y): (f64, f64)) -> Point {
+        match self {
+            Self::Mica => Point::new(x.round() as i64, y.round() as i64),
+            // Point(double, double) uses lrint (nearest, ties to even).
+            Self::Studio => Point::new(x.round_ties_even() as i64, y.round_ties_even() as i64),
+        }
+    }
+}
+
 struct MedialAxis<'a> {
+    grid: Grid,
     lines: Vec<Line>,
     vd: Diagram,
     min_width: f64,
@@ -383,10 +411,6 @@ fn to_lines(ex: &ExPolygon) -> Vec<Line> {
         }
     }
     out
-}
-
-fn round_point(p: (f64, f64)) -> Point {
-    Point::new(p.0.round() as i64, p.1.round() as i64)
 }
 
 /// Distance from `p` to the segment `a`–`b`.
@@ -421,7 +445,7 @@ impl MedialAxis<'_> {
     fn build(&mut self, polylines: &mut Vec<ThickPolyline>) {
         let (vd, valid) = voronoi::construct(&self.lines);
         self.vd = vd;
-        if !valid {
+        if !valid && self.grid == Grid::Mica {
             // Very thin slivers and holes (a few nm) can make the diagram invalid even after rotation;
             // close them and try again.
             let closed = closing_ex(std::slice::from_ref(self.ex), 2.0 * SCALED_EPSILON);
@@ -457,8 +481,8 @@ impl MedialAxis<'_> {
             let v1 = self.vd.vertex1(seed).unwrap();
             let mut polyline = ThickPolyline {
                 points: vec![
-                    round_point(self.vd.vertex_point(v0)),
-                    round_point(self.vd.vertex_point(v1)),
+                    self.grid.point(self.vd.vertex_point(v0)),
+                    self.grid.point(self.vd.vertex_point(v1)),
                 ],
                 width: vec![data.width_start, data.width_end],
                 endpoints: (false, false),
@@ -507,7 +531,9 @@ impl MedialAxis<'_> {
                     data.active = false;
                     let (ws, we) = (data.width_start, data.width_end);
                     let v1 = self.vd.vertex1(next).unwrap();
-                    polyline.points.push(round_point(self.vd.vertex_point(v1)));
+                    polyline
+                        .points
+                        .push(self.grid.point(self.vd.vertex_point(v1)));
                     if reversed {
                         polyline.width.extend([we, ws]);
                     } else {
@@ -533,7 +559,7 @@ impl MedialAxis<'_> {
         if v0.0.abs() > MAX || v0.1.abs() > MAX || v1.0.abs() > MAX || v1.1.abs() > MAX {
             return false;
         }
-        let (a, b) = (round_point(v0), round_point(v1));
+        let (a, b) = (self.grid.point(v0), self.grid.point(v1));
         let cell_l = *self.vd.cell_of(e);
         let cell_r = *self.vd.cell_of(self.vd.twin(e));
         let segment_l = self.lines[cell_l.source_index];
@@ -566,13 +592,13 @@ impl MedialAxis<'_> {
                 angle = 2.0 * std::f64::consts::PI - angle;
             }
             if std::f64::consts::PI - angle > std::f64::consts::PI / 8.0
-                && (w0 < SCALED_EPSILON
-                    || w1 < SCALED_EPSILON
+                && (w0 < self.grid.epsilon()
+                    || w1 < self.grid.epsilon()
                     || a.distance_to(b) >= self.min_width)
             {
                 return false;
             }
-        } else if w0 < SCALED_EPSILON || w1 < SCALED_EPSILON {
+        } else if w0 < self.grid.epsilon() || w1 < self.grid.epsilon() {
             return false;
         }
 
@@ -645,6 +671,30 @@ fn on_boundary(ex: &ExPolygon, p: Point, eps: f64) -> bool {
 /// Medial axis of `ex`: centrelines of the parts between `min_width` and `max_width` wide, with their
 /// local width, extended to the boundary at free ends. PrusaSlicer's `ExPolygon::medial_axis`.
 pub fn medial_axis(ex: &ExPolygon, min_width: f64, max_width: f64) -> Vec<ThickPolyline> {
+    centerlines(ex, min_width, max_width, Grid::Mica)
+}
+
+/// Inputs are in the native 10 nm units used by Studio's polygon offsets.
+/// Keep those units through the Voronoi sweep and width measurement, then
+/// return points and spacings in Mica's units for extrusion and routing.
+pub(crate) fn studio_medial_axis(
+    ex: &ExPolygon,
+    min_width: f64,
+    max_width: f64,
+) -> Vec<ThickPolyline> {
+    let mut paths = centerlines(ex, min_width, max_width, Grid::Studio);
+    for path in &mut paths {
+        for point in &mut path.points {
+            *point = studio_grid::to_mica(*point);
+        }
+        for width in &mut path.width {
+            *width *= studio_grid::MICA_UNITS as f64;
+        }
+    }
+    paths
+}
+
+fn centerlines(ex: &ExPolygon, min_width: f64, max_width: f64, grid: Grid) -> Vec<ThickPolyline> {
     let ex = ExPolygon {
         contour: oriented(&ex.contour, true),
         holes: ex.holes.iter().map(|h| oriented(h, false)).collect(),
@@ -653,6 +703,7 @@ pub fn medial_axis(ex: &ExPolygon, min_width: f64, max_width: f64) -> Vec<ThickP
         return Vec::new();
     }
     let mut ma = MedialAxis {
+        grid,
         lines: to_lines(&ex),
         vd: Diagram::default(),
         min_width,
@@ -667,6 +718,12 @@ pub fn medial_axis(ex: &ExPolygon, min_width: f64, max_width: f64) -> Vec<ThickP
         .iter()
         .flat_map(|p: &ThickPolyline| p.width.iter().copied())
         .fold(0.0f64, f64::max);
+    // Studio takes the maximum with fmaxf before pruning short branches.
+    let max_w = if grid == Grid::Studio {
+        f64::from(max_w as f32)
+    } else {
+        max_w
+    };
 
     // Extend free ends to the boundary, then drop polylines that are too short.
     let mut removed = false;
@@ -675,7 +732,7 @@ pub fn medial_axis(ex: &ExPolygon, min_width: f64, max_width: f64) -> Vec<ThickP
         let polyline = &mut pp[i];
         let mut new_front = polyline.first_point();
         let mut new_back = polyline.last_point();
-        if polyline.endpoints.0 && !on_boundary(&ex, new_front, SCALED_EPSILON) {
+        if polyline.endpoints.0 && !on_boundary(&ex, new_front, grid.epsilon()) {
             let p1 = polyline.points[0];
             let mut p2 = (polyline.points[1].x as f64, polyline.points[1].y as f64);
             let p1f = (p1.x as f64, p1.y as f64);
@@ -694,7 +751,7 @@ pub fn medial_axis(ex: &ExPolygon, min_width: f64, max_width: f64) -> Vec<ThickP
                 new_front = p;
             }
         }
-        if polyline.endpoints.1 && !on_boundary(&ex, new_back, SCALED_EPSILON) {
+        if polyline.endpoints.1 && !on_boundary(&ex, new_back, grid.epsilon()) {
             let n = polyline.points.len();
             let mut p1 = (
                 polyline.points[n - 2].x as f64,
@@ -807,6 +864,31 @@ mod tests {
         assert!(ws.iter().all(|w| *w <= 0.5 + 1e-6 && *w > 0.0), "{ws:?}");
         assert!(ws.iter().filter(|w| (*w - 0.5).abs() < 1e-6).count() >= 2);
         assert_eq!(p.width.len(), 2 * (p.points.len() - 1));
+    }
+
+    #[test]
+    fn studio_skeleton_measures_width_after_rounding_the_half_grid_vertex() {
+        // The middle of 50,001 native units falls exactly halfway between two rows.
+        // Studio's Point conversion selects the even row before measuring distance
+        // to each generating side. Both returned positions and widths are in nm.
+        let ex = ExPolygon {
+            contour: vec![
+                Point::new(0, 0),
+                Point::new(1_000_000, 0),
+                Point::new(1_000_000, 50_001),
+                Point::new(0, 50_001),
+            ],
+            holes: vec![],
+        };
+        let pp = studio_medial_axis(&ex, 10_000., 100_000.);
+        assert_eq!(pp.len(), 1);
+        let path = &pp[0];
+        assert!(path.points.iter().all(|p| p.y == 250_000), "{path:?}");
+        assert_eq!(path.length(), 10_000_000.);
+        assert!(
+            path.width.iter().all(|&w| w == 500_000. || w == 500_020.),
+            "{path:?}"
+        );
     }
 
     #[test]

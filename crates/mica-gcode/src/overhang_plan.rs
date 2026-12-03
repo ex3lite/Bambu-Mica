@@ -7,6 +7,8 @@
 // Source: orca@8500fcdcca src/libslic3r/Brim.cpp :: makeBrimInfillImpl
 // Source: orca@8500fcdcca src/libslic3r/LayerRegion.cpp :: LayerRegion::simplify_path
 // Source: orca@8500fcdcca src/libslic3r/GCode.cpp :: GCode::_extrude
+// Source: bambustudio@23a3375893 src/libslic3r/LayerRegion.cpp :: LayerRegion::simplify_path
+// Changes: BBL Gap infill fits unsimplified samples and retains the Studio center and length.
 // Changes: Scarf ramp speed caps share cooling, preview and emission section boundaries.
 // Changes: Orca adhesion paths bypass layer-region arc fitting.
 // Changes: Bounded parallel curve preparation; ordered per-range cooling/fan state in a layer-local plan.
@@ -133,13 +135,15 @@ impl LayerCurves {
                 .unwrap_or_default();
             let filament_area = std::f64::consts::PI * (s.filament_diameter / 2.).powi(2);
             let e_per_mm = path.mm3_per_mm() * s.extrusion_multiplier / filament_area;
-            let prepare = |curve: Path| {
+            let prepare = |curve: Path, arcs: &[mica_core::geometry::studio_arc::ArcMove]| {
                 let prepared = path
                     .seam
                     .as_ref()
                     .is_none_or(|seam| seam.samples.is_empty())
                     .then(|| {
-                        crate::smooth_path::Prepared::new(&curve, e_per_mm, mode, offset, flavor)
+                        crate::smooth_path::Prepared::with_studio_arcs(
+                            &curve, e_per_mm, mode, offset, flavor, arcs,
+                        )
                     });
                 Curve {
                     path: curve,
@@ -162,11 +166,19 @@ impl LayerCurves {
             ranges(path)
                 .into_iter()
                 .map(|(range, _, _)| {
-                    prepare(arc::fit_path(
-                        &path.points[range.start..=range.end],
-                        tolerance,
-                        length_tolerance,
-                    ))
+                    let points = &path.points[range.start..=range.end];
+                    if flavor == Flavor::BambuMarlin
+                        && path.role == Role::GapFill
+                        && mode == ArcFitting::EmitCenter
+                    {
+                        // LayerRegion::simplify_path reads the Studio process resolution.
+                        let resolution = c.float("resolution").map_or(tolerance, |mm| mm * SCALE);
+                        let (curve, arcs) =
+                            mica_core::geometry::studio_arc::fit_path(points, resolution);
+                        prepare(curve, &arcs)
+                    } else {
+                        prepare(arc::fit_path(points, tolerance, length_tolerance), &[])
+                    }
                 })
                 .collect()
         }))

@@ -2,6 +2,8 @@
 // Provenance: adapted
 // Source: prusaslicer@b028299c77 src/libslic3r/PrintObject.cpp :: PrintObject::bridge_over_infill
 // Source: orca@8500fcdcca src/libslic3r/PrintObject.cpp :: PrintObject::bridge_over_infill
+// Source: bambustudio@23a3375893 src/libslic3r/PrintObject.cpp :: PrintObject::bridge_over_infill
+// Changes: Studio bridge support rings use the centred native grid and its Clipper safety offset.
 // Changes: Orca centered anchor columns and finer detail opening; shared support across speed-only regions.
 // Changes: Single region; candidates gathered per layer in parallel, then layer clusters (as upstream) in
 // Changes: parallel, bottom-up inside a cluster; on textured meshes all bridge columns are clipped in one sweep and candidates meet only the nearby unsupported area; sparse paths generated on demand, not retained
@@ -214,24 +216,42 @@ pub(crate) fn bridge_over_infill_supported(
         if bridges[i].is_empty() && bridges.get(i + 1).is_none_or(|b| b.is_empty()) {
             return;
         }
-        let spacing = layers[i].solid.scaled_spacing() as f64;
-        let fill = union_safety_offset_ex(&all(f));
-        let near = diff_ex(&fill, &offset(&fill, -spacing));
+        let grow = |areas: &[ExPolygon]| {
+            if s.adhesion.studio_bbl {
+                crate::geometry::studio_grid::offset_at(
+                    areas,
+                    origin,
+                    crate::geometry::clip::CLIPPER_SAFETY_OFFSET,
+                )
+            } else {
+                union_safety_offset_ex(areas)
+            }
+        };
+        let shrink_by_spacing = |areas: &[ExPolygon], flow: Flow| {
+            if s.adhesion.studio_bbl {
+                let spacing =
+                    flow.width as f32 - flow.height as f32 * (1. - std::f32::consts::FRAC_PI_4);
+                let native_spacing =
+                    (f64::from(spacing) / crate::geometry::studio_grid::COORD_MM).trunc();
+                crate::geometry::studio_grid::offset_at(areas, origin, -native_spacing)
+            } else {
+                offset(areas, -(flow.scaled_spacing() as f64))
+            }
+        };
+        let fill = grow(&all(f));
+        let near = diff_ex(&fill, &shrink_by_spacing(&fill, layers[i].solid));
         let mut additional = Vec::new();
         if let Some(above) = bridges.get(i + 1) {
             for b in above {
                 let one = std::slice::from_ref(&b.polygon);
-                additional.extend(diff_ex(
-                    one,
-                    &offset(one, -layers[i + 1].solid.scaled_spacing() as f64),
-                ));
+                additional.extend(diff_ex(one, &shrink_by_spacing(one, layers[i + 1].solid)));
             }
         }
         let additional = intersection_ex(&additional, &near);
         let cut: Vec<_> = bridges[i].iter().map(|b| b.polygon.clone()).collect();
         f.internal = diff_ex(&diff_ex(&f.internal, &cut), &additional);
         f.internal_solid.extend(additional);
-        f.internal_solid = union_safety_offset_ex(&diff_ex(&f.internal_solid, &cut));
+        f.internal_solid = grow(&diff_ex(&f.internal_solid, &cut));
     });
     for (f, b) in surfaces.iter_mut().zip(bridges) {
         f.internal_bridge.extend(b);

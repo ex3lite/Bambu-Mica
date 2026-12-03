@@ -16,6 +16,7 @@ pub mod clip_cache;
 pub mod elephant_foot;
 pub mod medial_axis;
 pub mod simplify;
+pub mod studio_arc;
 pub mod voronoi;
 mod voronoi_cache;
 mod voronoi_probe;
@@ -76,6 +77,61 @@ pub(crate) mod studio_grid {
 
     pub const COORD_MM: f64 = 0.00001;
     pub const MICA_UNITS: Coord = 10;
+
+    pub fn map_polygon(
+        ex: &super::ExPolygon,
+        convert: impl Fn(Point) -> Point + Copy,
+    ) -> super::ExPolygon {
+        super::ExPolygon {
+            contour: ex.contour.iter().copied().map(convert).collect(),
+            holes: ex
+                .holes
+                .iter()
+                .map(|ring| ring.iter().copied().map(convert).collect())
+                .collect(),
+        }
+    }
+
+    /// Run Clipper 6.4 with Studio coordinates and offset-rounding semantics.
+    /// Input/output polygons use Mica coordinates relative to the object centre.
+    pub fn offset_areas(
+        ex: &[super::ExPolygon],
+        op: impl FnOnce(&[super::ExPolygon]) -> Vec<super::ExPolygon>,
+    ) -> Vec<super::ExPolygon> {
+        let local: Vec<_> = ex.iter().map(|area| map_polygon(area, from_mica)).collect();
+        clipper2_rust::with_studio_offset_rounding(|| op(&local))
+            .iter()
+            .map(|area| map_polygon(area, to_mica))
+            .collect()
+    }
+
+    /// Offset bed-space polygons on the centred Studio grid. The delta is in Studio units.
+    pub fn offset_at(ex: &[super::ExPolygon], origin: Point, delta: f64) -> Vec<super::ExPolygon> {
+        let local: Vec<_> = ex
+            .iter()
+            .map(|area| {
+                map_polygon(area, |p| {
+                    from_mica(Point::new(p.x - origin.x, p.y - origin.y))
+                })
+            })
+            .collect();
+        clipper2_rust::with_studio_offset_rounding(|| {
+            super::clip64::offset_ex(
+                &local,
+                delta,
+                super::clip::Join::Miter,
+                super::clip::DEFAULT_MITER_LIMIT,
+            )
+        })
+        .iter()
+        .map(|area| {
+            map_polygon(area, |p| {
+                let p = to_mica(p);
+                Point::new(p.x + origin.x, p.y + origin.y)
+            })
+        })
+        .collect()
+    }
 
     pub fn from_mica(p: Point) -> Point {
         let snap = |value: Coord| (value as f64 / MICA_UNITS as f64).round() as Coord;

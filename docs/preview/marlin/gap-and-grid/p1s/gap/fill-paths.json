@@ -1,0 +1,143 @@
+{
+  "studio_sha256": "30e1e5977b2fbf19a7051956ede93e7c4441c234c39e7b65169cf84acb92e332",
+  "mica_sha256": "64af89f4bbbfc131866e57f75fdf81ce4c88e3cac49ea3dc3799c9b8e04c58cb",
+  "printer": "Bambu Lab P1S 0.4 nozzle",
+  "gap_by_layer": [
+    {
+      "z_mm": 10.0,
+      "studio": {
+        "gcode_moves": 8,
+        "chains": 4,
+        "arcs": 2,
+        "summed_e_mm": 0.0469,
+        "widths_mm": [
+          0.12218,
+          0.212896
+        ],
+        "widths_recorded_for": 8,
+        "top_depositions_preceding_each_chain": [
+          47,
+          49,
+          69,
+          71
+        ],
+        "feed_mm_min": [
+          15000.0
+        ]
+      },
+      "mica": {
+        "gcode_moves": 8,
+        "chains": 4,
+        "arcs": 2,
+        "summed_e_mm": 0.0469,
+        "widths_mm": [
+          0.122181,
+          0.212872
+        ],
+        "widths_recorded_for": 8,
+        "top_depositions_preceding_each_chain": [
+          47,
+          49,
+          69,
+          71
+        ],
+        "feed_mm_min": [
+          15000.0
+        ]
+      },
+      "segments": {
+        "studio": 8,
+        "mica": 8,
+        "same_in_file_order": 6,
+        "shared_either_direction": 6
+      },
+      "chains": {
+        "studio": 4,
+        "mica": 4,
+        "same_in_file_order": 2,
+        "shared_either_direction": 2
+      },
+      "identical_segment_geometry_e_width_feed": 0,
+      "sampled_centerline_max_mm": {
+        "studio_to_mica": 5.1e-05,
+        "mica_to_studio": 5.1e-05
+      },
+      "first_difference": {
+        "index": 1,
+        "studio": {
+          "line": 8485,
+          "start_xy_mm": [
+            130.533,
+            129.72
+          ],
+          "end_xy_mm": [
+            130.84,
+            129.455
+          ],
+          "arc_center_xy_direction": null,
+          "e_mm": 0.00561,
+          "width_mm": 0.212449,
+          "feed_mm_min": 15000.0
+        },
+        "mica": {
+          "line": 9092,
+          "start_xy_mm": [
+            130.533,
+            129.72
+          ],
+          "end_xy_mm": [
+            130.84,
+            129.455
+          ],
+          "arc_center_xy_direction": null,
+          "e_mm": 0.00561,
+          "width_mm": 0.212421,
+          "feed_mm_min": 15000.0
+        }
+      },
+      "first_chain_difference": {
+        "index": 2,
+        "studio": {
+          "top_moves_before": 49,
+          "geometry": [
+            [
+              [
+                132.021,
+                127.818
+              ],
+              [
+                132.246,
+                127.489
+              ],
+              [
+                125.029,
+                122.806,
+                "G2"
+              ]
+            ]
+          ]
+        },
+        "mica": {
+          "top_moves_before": 49,
+          "geometry": [
+            [
+              [
+                132.021,
+                127.818
+              ],
+              [
+                132.246,
+                127.489
+              ],
+              [
+                125.032,
+                122.808,
+                "G2"
+              ]
+            ]
+          ]
+        }
+      }
+    }
+  ]
+}

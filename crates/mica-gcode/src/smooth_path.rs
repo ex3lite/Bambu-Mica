@@ -4,6 +4,7 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode.cpp :: arc_welder_enabled, interpolation_parameters, GCodeGenerator::_extrude
 // Source: orca@8500fcdcca src/libslic3r/GCode.cpp :: GCode::_extrude
 // Source: bambustudio@23a3375893 src/libslic3r/GCode.cpp :: GCode::_extrude
+// Changes: BBL Gap infill emits the fitted center relative to the source start and its original arc length.
 // Changes: BBL linear extrusion uses the original scaled line length before XYZ formatting.
 // Changes: Bounded preformatted motion with original-order writer accounting; layer-local indexed cache; single-attribute paths already ordered/seamed by Mica; radius mode extension.
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/CoolingBuffer.cpp :: CoolingBuffer::apply_layer_cooldown, split_linear_segment, emit_extrusion
@@ -18,6 +19,7 @@ use mica_core::{
     geometry::{
         Point, SCALE,
         arc_welder::{self as arc, Path},
+        studio_arc::ArcMove,
     },
     toolpath::{ExtrusionPath, Role},
 };
@@ -123,7 +125,7 @@ fn quantize(v: f64) -> f64 {
 }
 /// Emit the path with the active exporter's line-length convention.
 pub fn emit(w: &mut Writer, path: &[arc::Segment], e_per_mm: f64, speed: f64, mode: ArcFitting) {
-    for_each_move(path, e_per_mm, mode, w.flavor(), |m| {
+    for_each_move(path, e_per_mm, mode, w.flavor(), &[], |m| {
         if let Some(command) = m.command {
             w.extrude_to_xy_g2g3(m.xy, command, m.e, speed, m.length);
         } else {
@@ -146,7 +148,7 @@ pub(crate) fn emit_split_tail(
     mode: ArcFitting,
 ) -> bool {
     let mut moves = Vec::new();
-    for_each_move(path, e_per_mm, mode, w.flavor(), |m| moves.push(m));
+    for_each_move(path, e_per_mm, mode, w.flavor(), &[], |m| moves.push(m));
     let Some((x0, y0)) = w.position() else {
         return false;
     };
@@ -219,18 +221,30 @@ pub(crate) struct Prepared {
     e_per_mm: f64,
     mode: ArcFitting,
     flavor: Flavor,
+    has_studio_arcs: bool,
 }
 impl Prepared {
-    pub fn new(
+    #[cfg(test)]
+    pub(crate) fn new(
         path: &[arc::Segment],
         e_per_mm: f64,
         mode: ArcFitting,
         offset: (f64, f64),
         flavor: Flavor,
     ) -> Self {
+        Self::with_studio_arcs(path, e_per_mm, mode, offset, flavor, &[])
+    }
+    pub(crate) fn with_studio_arcs(
+        path: &[arc::Segment],
+        e_per_mm: f64,
+        mode: ArcFitting,
+        offset: (f64, f64),
+        flavor: Flavor,
+        studio_arcs: &[ArcMove],
+    ) -> Self {
         let mut text = String::new();
         let mut moves = Vec::with_capacity(path.len().saturating_sub(1));
-        for_each_move(path, e_per_mm, mode, flavor, |m| {
+        for_each_move(path, e_per_mm, mode, flavor, studio_arcs, |m| {
             crate::writer::extrusion_line(&mut text, m.xy, m.command, m.e, offset);
             moves.push(m);
         });
@@ -241,13 +255,31 @@ impl Prepared {
             e_per_mm,
             mode,
             flavor,
+            has_studio_arcs: !studio_arcs.is_empty(),
         }
     }
     pub fn emit(&self, w: &mut Writer, speed: f64, e_per_mm: f64, mode: ArcFitting) -> bool {
-        self.e_per_mm.to_bits() == e_per_mm.to_bits()
-            && self.mode == mode
-            && self.flavor == w.flavor()
+        if self.mode != mode || self.flavor != w.flavor() {
+            return false;
+        }
+        if self.e_per_mm.to_bits() == e_per_mm.to_bits()
             && w.prepared_extrusions(&self.moves, &self.text, self.offset, speed)
+        {
+            return true;
+        }
+        if !self.has_studio_arcs {
+            return false;
+        }
+        // A live tool offset or flow override invalidates preformatted text only.
+        for m in &self.moves {
+            let e = m.length * e_per_mm;
+            if let Some(command) = m.command {
+                w.extrude_to_xy_g2g3(m.xy, command, e, speed, m.length);
+            } else {
+                w.extrude_to(m.xy.0, m.xy.1, e, speed);
+            }
+        }
+        true
     }
 }
 
@@ -256,6 +288,7 @@ fn for_each_move(
     e_per_mm: f64,
     mode: ArcFitting,
     flavor: Flavor,
+    studio_arcs: &[ArcMove],
     mut emit: impl FnMut(Motion),
 ) {
     let Some(first) = path.first() else {
@@ -266,13 +299,30 @@ fn for_each_move(
         quantize(prev_exact.x as f64 / SCALE),
         quantize(prev_exact.y as f64 / SCALE),
     );
-    for edge in path.windows(2) {
+    let mut fitted = studio_arcs.iter().peekable();
+    for (index, edge) in path.windows(2).enumerate() {
         let end = &edge[1];
         let xy = (
             quantize(end.point.x as f64 / SCALE),
             quantize(end.point.y as f64 / SCALE),
         );
         let p = Point::from_mm(xy.0, xy.1);
+        if let Some(fit) = fitted.next_if(|fit| fit.end == index + 1) {
+            if fit.length_mm >= 1e-4 {
+                emit(Motion {
+                    xy,
+                    command: Some(ArcCommand::Center {
+                        ij: fit.ij_mm,
+                        ccw: end.ccw,
+                    }),
+                    e: fit.length_mm * e_per_mm,
+                    length: fit.length_mm,
+                });
+            }
+            prev = p;
+            prev_exact = end.point;
+            continue;
+        }
         let studio_line =
             flavor == Flavor::BambuMarlin && (end.radius == 0. || mode == ArcFitting::Disabled);
         if p == prev && !studio_line {
@@ -337,6 +387,24 @@ fn for_each_move(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_gap_emits_original_center_offset_and_arc_length_with_live_flow() {
+        let points = [(0.00042, 0.00047), (0.20042, 0.00297), (0.40042, 0.00047)]
+            .map(|(x, y)| Point::from_mm(x, y));
+        let (curve, arcs) = mica_core::geometry::studio_arc::fit_path(&points, 0.012 * SCALE);
+        let mode = ArcFitting::EmitCenter;
+        let flavor = Flavor::BambuMarlin;
+        let prepared = Prepared::with_studio_arcs(&curve, 1., mode, (0., 0.), flavor, &arcs);
+        for (flow, expected) in [
+            (1., "G2 X.4 Y0 I.2 J-7.999 E.40004"),
+            (2., "G2 X.4 Y0 I.2 J-7.999 E.80008"),
+        ] {
+            let mut writer = Writer::with_config(flavor, &Config::defaults());
+            assert!(prepared.emit(&mut writer, 20., flow, mode));
+            assert_eq!(writer.as_str().lines().last(), Some(expected));
+        }
+    }
 
     #[test]
     fn studio_linear_e_uses_source_vertices_in_stream_and_cache() {

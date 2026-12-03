@@ -609,6 +609,40 @@ fn studio_feature_tags_and_command_markers_survive_the_preview_stream() {
 }
 
 #[test]
+fn studio_gap_infill_keeps_each_width_and_profile_speed_in_preview() {
+    // Consecutive LINE_WIDTH markers in the first Gap infill feature of each
+    // manufacturer's unmodified export. Segment storage quantizes widths to µm.
+    for (profile, widths, speed) in [
+        ("p1s", &[212, 179, 212][..], 250.),
+        ("a1-mini", &[155, 203, 251, 291][..], 50.),
+    ] {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/preview/marlin/hole-block")
+            .join(profile)
+            .join("studio.gcode");
+        let preview = open(&path).unwrap().finished.preview;
+        let mut gaps = Vec::new();
+        preview
+            .read_batches(0..preview.count, |segments| {
+                gaps.extend(
+                    segments
+                        .iter()
+                        .filter(|s| s.role() == Role::GapFill as u32)
+                        .map(|s| (s.size & 0xffff, s.speed())),
+                );
+            })
+            .unwrap();
+        assert!(gaps.len() >= widths.len(), "{profile}");
+        for (&(width, mm_s), &expected) in gaps.iter().zip(widths) {
+            assert_eq!((width, mm_s), (expected, speed), "{profile}");
+        }
+        let bucket = &preview.stats.roles[Role::GapFill as usize];
+        assert_eq!(bucket.count as usize, gaps.len());
+        assert!(bucket.volume_mm3 > 0.);
+    }
+}
+
+#[test]
 fn studio_nozzle_offsets_translate_all_display_vertices_only_once() {
     // Tool 0 selects the second physical nozzle, tool 15 defaults to the master nozzle.
     let header = "; extruder_offset = 0x2,-1.5x3.5\n; filament_map = 2\n; master_extruder_id = 1\n";

@@ -104,18 +104,27 @@ fn studio_grid_reverses_each_polyline_on_odd_object_layers_only() {
             anchor_length_max: anchor_max,
             ..sparse(0.15)
         };
-        let original = lines(&fill(Pattern::Grid, &area, &p));
-        if anchor_max == 0.0 {
-            assert!(original.len() > 1);
-        }
-        let reversed: Vec<Polyline> = original
-            .iter()
-            .map(|line| line.iter().rev().copied().collect())
-            .collect();
         for studio in [false, true] {
             let mut config = crate::config::Config::defaults();
             std::sync::Arc::make_mut(&mut config.native).studio_bbl_machine = Some(studio);
             let settings = crate::settings::PrintSettings::from_config(&config).unwrap();
+            // FillGrid generates its paths on the profile's coordinate grid before
+            // applying the odd-layer reversal. This is the unreversed layer-zero sweep.
+            let original = lines(&fill_with_bounds(
+                Pattern::Grid,
+                &area,
+                &p,
+                None,
+                &settings.zag,
+                studio,
+            ));
+            if anchor_max == 0.0 {
+                assert!(original.len() > 1);
+            }
+            let reversed: Vec<Polyline> = original
+                .iter()
+                .map(|line| line.iter().rev().copied().collect())
+                .collect();
             // Both saved cubes start sparse infill on the fourth object layer (index 3).
             for layer_id in [0, 1, 2, 3, 4] {
                 let p = FillParams { layer_id, ..p };

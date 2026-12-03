@@ -2,7 +2,9 @@
 // Provenance: adapted
 // Source: prusaslicer@b028299c77 src/libslic3r/PrintObject.cpp :: PrintObject::PrintObject
 // Source: prusaslicer@b028299c77 src/libslic3r/PerimeterGenerator.cpp :: process_arachne
-// Changes: Generate Arachne walls in object coordinates, then restore placed coordinates; classic retains its existing frame.
+// Changes: Generate Arachne walls in object coordinates, then restore placed coordinates; retain placed coordinates for other classic profiles.
+// Source: bambustudio@23a3375893 src/libslic3r/Print.hpp :: PrintObject::center_offset
+// Changes: Studio classic offsets round on both sides of the object origin before restoring plate positions.
 // Changes: Reuse transformed neighbours and their support offset across a layer wall group; on textured meshes each island sees only the neighbours near it.
 
 use crate::{
@@ -59,7 +61,9 @@ impl<'a> LayerFrame<'a> {
         settings: &PrintSettings,
         origin: Point,
     ) -> Self {
-        let local = settings.perimeter_generator == crate::settings::PerimeterGenerator::Arachne;
+        let arachne = settings.perimeter_generator == crate::settings::PerimeterGenerator::Arachne;
+        let local = arachne
+            || crate::perimeters::studio_sparse_wall_grid(settings, neighbors[0], neighbors[1]);
         let shift = Point::new(-origin.x, -origin.y);
         let neighbors = neighbors.map(|polygons| {
             polygons.map(|polygons| {
@@ -81,7 +85,7 @@ impl<'a> LayerFrame<'a> {
         });
         let supported = neighbors[0]
             .as_deref()
-            .filter(|_| local && settings.overhangs && !settings.supports_touching)
+            .filter(|_| arachne && settings.overhangs && !settings.supports_touching)
             .map(|lower| {
                 crate::geometry::clip::offset_ex(
                     lower,
@@ -89,7 +93,7 @@ impl<'a> LayerFrame<'a> {
                     crate::geometry::clip::Join::Miter,
                 )
             });
-        let boxes = (local && settings.textured_mesh).then(|| {
+        let boxes = (arachne && settings.textured_mesh).then(|| {
             std::array::from_fn(|k| {
                 neighbors[k].as_deref().map_or_else(Vec::new, |n| {
                     n.iter()
@@ -165,21 +169,37 @@ impl<'a> LayerFrame<'a> {
             .and_then(|_| crate::geometry::BoundingBox::from_points(local.contour.iter()));
         let margin = crate::geometry::scale(1.0);
         let (lower, upper) = (self.near(0, bb, margin), self.near(1, bb, margin));
-        let mut result = crate::arachne::make_walls_with_neighbors(
-            &local,
-            params,
-            settings,
-            crate::arachne::WallNeighbors {
-                lower: lower.as_deref(),
-                upper: upper.as_deref(),
-                supported: self.supported.as_deref(),
-            },
-            index,
-            &LocalPainting {
-                inner: painting,
-                origin,
-            },
-        );
+        let local_painting = LocalPainting {
+            inner: painting,
+            origin,
+        };
+        let mut result = match settings.perimeter_generator {
+            crate::settings::PerimeterGenerator::Classic => {
+                crate::perimeters::make_walls_selected_with_painting(
+                    &local,
+                    params,
+                    settings,
+                    lower.as_deref(),
+                    upper.as_deref(),
+                    index,
+                    &local_painting,
+                )
+            }
+            crate::settings::PerimeterGenerator::Arachne => {
+                crate::arachne::make_walls_with_neighbors(
+                    &local,
+                    params,
+                    settings,
+                    crate::arachne::WallNeighbors {
+                        lower: lower.as_deref(),
+                        upper: upper.as_deref(),
+                        supported: self.supported.as_deref(),
+                    },
+                    index,
+                    &local_painting,
+                )
+            }
+        };
         for wall in &mut result.loops {
             for p in &mut wall.polygon {
                 p.x += origin.x;

@@ -1,0 +1,41 @@
+{
+  "studio_version": "02.09.02.62",
+  "model": "cube20.stl",
+  "model_sha256": "747f586aaf629af8b9455ae89ed33c64e46a70dfbfa595131f36d592dfad0ddc",
+  "printer": "Bambu Lab P1S 0.4 nozzle",
+  "process": "0.20mm Standard @BBL X1C",
+  "filaments": [
+    "Bambu PLA Basic @BBL P1S 0.4 nozzle"
+  ],
+  "plate": "Textured PEI Plate",
+  "gcode_flavor": "marlin",
+  "nozzle_mm": 0.4,
+  "layers": 100,
+  "first_layer_z_mm": 0.2,
+  "last_layer_z_mm": 20.0,
+  "estimated_time_s": 906,
+  "filament_weight_g": 3.72,
+  "filament_length_mm": 1227.58,
+  "object_bbox_xy_mm": [
+    117.99999000000001,
+    117.99999000000001,
+    137.99999000000003,
+    137.99999000000003
+  ],
+  "project_instance_transform_3mf": [
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    128.0,
+    128.0,
+    10.0
+  ],
+  "gcode_sha256": "295bec0824d2894838aee7d1a46efd4cb7acbfe7a3fb7bb2495b212fabdccd16",
+  "plate_package_gcode_md5": "c263be05aeeca9253018ec8a121b353d"
+}

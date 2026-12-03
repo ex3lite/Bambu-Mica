@@ -6,6 +6,8 @@
 // Source: orca@8500fcdcca src/libslic3r/PrintConfig.cpp :: PrintConfigDef::init_fff_params
 // Changes: Typed optional settings, Clipper2 geometry, layer-local region redistribution and validated Rust PCHIP model.
 // Attribution: Small-area flow compensation is based on Alexander Þór's GPLv3 Small-Area-Flow-Comp, as credited by Orca.
+// Source: bambustudio@23a3375893 src/libslic3r/Fill/Fill.cpp :: Layer::make_fills
+// Changes: Preserve the selected Studio process’s monotonic_travel_into_wall percentage.
 
 //! Orca's independent dimension controls and opt-in small-feature treatment.
 use crate::{
@@ -30,6 +32,8 @@ pub struct SmallFeatureSettings {
     pub initial_layer_min_bead_width: Option<FloatOrPercent>,
     /// Minimum continuous thick polyline length in mm, before splitting into width steps.
     pub filter_out_gap_fill: f64,
+    /// Fraction of line width for Studio’s wipe between neighbouring monotonic lines.
+    pub monotonic_travel_into_wall: f64,
     pub flow_compensation: Option<FlowCompensation>,
 }
 impl Default for SmallFeatureSettings {
@@ -40,6 +44,7 @@ impl Default for SmallFeatureSettings {
             small_perimeter_threshold: 6.5,
             initial_layer_min_bead_width: None,
             filter_out_gap_fill: 0.,
+            monotonic_travel_into_wall: 0.,
             flow_compensation: None,
         }
     }
@@ -56,6 +61,21 @@ impl SmallFeatureSettings {
             } else {
                 Ok(n)
             }
+        };
+        let into_wall = if c.native.studio_bbl_machine == Some(true) {
+            let percent = match c.extra("monotonic_travel_into_wall") {
+                Some(raw) => raw
+                    .trim_end_matches('%')
+                    .parse::<f64>()
+                    .map_err(|_| ResolveError("invalid monotonic_travel_into_wall".into()))?,
+                None => c.float("monotonic_travel_into_wall").unwrap_or(0.),
+            };
+            if !percent.is_finite() || percent < 0. {
+                return Err(ResolveError("invalid monotonic_travel_into_wall".into()));
+            }
+            percent * 0.01
+        } else {
+            0.
         };
         let bead = number("initial_layer_min_bead_width", 0., true)?;
         let flow_compensation = if c
@@ -97,6 +117,7 @@ impl SmallFeatureSettings {
             small_perimeter_threshold: number("small_perimeter_threshold", 6.5, true)?,
             initial_layer_min_bead_width: (bead > 0.).then_some(FloatOrPercent::Percent(bead)),
             filter_out_gap_fill: number("filter_out_gap_fill", 0., true)?,
+            monotonic_travel_into_wall: into_wall,
             flow_compensation,
         })
     }

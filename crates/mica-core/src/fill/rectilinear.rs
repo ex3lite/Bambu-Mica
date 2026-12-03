@@ -3,6 +3,8 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/Fill/FillRectilinear.cpp :: FillRectilinear::fill_surface_by_lines
 // Source: prusaslicer@b028299c77 src/libslic3r/Fill/FillRectilinear.cpp :: FillRectilinear::fill_surface_by_multilines
 // Source: prusaslicer@b028299c77 src/libslic3r/Fill/FillRectilinear.cpp :: chain_monotonic_regions
+// Source: bambustudio@23a3375893 src/libslic3r/Fill/FillRectilinear.cpp :: FillRectilinear::fill_surface_by_multilines
+// Changes: Studio lattice sweeps keep the rotated endpoints and object-centred boundary on its native grid.
 // Source: bambustudio@23a3375893 src/libslic3r/Fill/FillRectilinear.cpp :: FillMonotonicLineWGapFill::fill_surface_by_lines, chain_monotonic_regions
 // Source: prusaslicer@b028299c77 src/libslic3r/Fill/FillRectilinear.hpp :: FillRectilinear
 // Source: prusaslicer@b028299c77 src/libslic3r/Fill/FillRectilinear.cpp :: FillSupportBase::fill_surface
@@ -33,7 +35,7 @@ use super::base::{
 use super::connect::connect_infill;
 use crate::geometry::clip::{DEFAULT_MITER_LIMIT, Join, offset, offset_expolygon, to_polygons};
 use crate::geometry::studio_grid;
-use crate::geometry::{BoundingBox, Coord, ExPolygon, Point, Polygon, Polyline, SCALE, scale};
+use crate::geometry::{BoundingBox, Coord, ExPolygon, Point, Polygon, Polyline, SCALE};
 
 /// Shrink the input a bit first to not push the infill lines out of the perimeters.
 const INFILL_OVERLAP_OVER_SPACING: f64 = 0.45;
@@ -2498,20 +2500,30 @@ pub(crate) fn fill_surface_by_multilines(
     expolygon: &ExPolygon,
     params: &LineFillParams,
     sweeps: &[Sweep],
+    studio: bool,
 ) -> Vec<Polyline> {
     let mut params = *params;
     params.density /= sweeps.len() as f64;
+    let native_area;
+    let unit = if studio { studio_grid::MICA_UNITS } else { 1 };
+    let area = if studio {
+        native_area = studio_grid::map_polygon(expolygon, studio_grid::from_mica);
+        &native_area
+    } else {
+        expolygon
+    };
+    let units_per_mm = SCALE / unit as f64;
     let base = ExPolygonWithOffset::new(
-        expolygon,
+        area,
         0.0,
-        scale_f(-0.5 * params.spacing) as f32 as Coord,
+        (-0.5 * params.spacing * units_per_mm) as f32 as Coord,
         0,
     );
     if base.n_contours == 0 {
         return Vec::new();
     }
-    let line_width = scale_f(params.spacing) as Coord;
-    let line_spacing = (scale_f(params.spacing) / params.density) as Coord;
+    let line_width = (params.spacing * units_per_mm) as Coord;
+    let line_spacing = (params.spacing * units_per_mm / params.density) as Coord;
     if line_spacing <= 0 {
         return Vec::new();
     }
@@ -2524,14 +2536,21 @@ pub(crate) fn fill_surface_by_multilines(
         if make_fill_lines(
             &base.rotated(-angle),
             angle,
-            line_width + SCALED_EPSILON,
+            line_width + SCALED_EPSILON / unit,
             line_spacing,
-            scale(sweep.pattern_shift),
+            (sweep.pattern_shift * units_per_mm).round() as Coord,
             &mut fill_lines,
         )
         .is_none()
         {
             return Vec::new();
+        }
+    }
+    // connect_infill measures clearances and limited anchor lengths in Mica's units.
+    let mut boundary = base.polygons_outer;
+    if studio {
+        for p in fill_lines.iter_mut().chain(&mut boundary).flatten() {
+            *p = studio_grid::to_mica(*p);
         }
     }
     if params.dont_connect() || fill_lines.len() <= 1 {
@@ -2540,7 +2559,7 @@ pub(crate) fn fill_surface_by_multilines(
         let bbox = bbox_of(expolygon.contour.iter()).unwrap();
         connect_infill(
             fill_lines,
-            &base.polygons_outer,
+            &boundary,
             bbox,
             params.spacing,
             params.anchor_length,

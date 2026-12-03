@@ -48,6 +48,8 @@ mod gyroid;
 mod honeycomb;
 mod plane_path;
 mod rectilinear;
+mod studio_gap;
+pub(crate) mod studio_gap_width;
 mod zag;
 pub use zag::{ZagSettings, line_width as locked_zag_line_width};
 
@@ -335,7 +337,7 @@ fn fill_with_bounds(
                         ]
                     }
                 };
-                rectilinear::fill_surface_by_multilines(&ex, &line_params, &sweeps)
+                rectilinear::fill_surface_by_multilines(&ex, &line_params, &sweeps, studio_bbl)
             }
             Pattern::Concentric => concentric::shrunk(&ex, params)
                 .iter()

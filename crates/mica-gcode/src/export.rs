@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: adapted
+// Source: bambustudio@23a3375893 src/libslic3r/GCode.cpp :: GCode::_extrude
+// Changes: Keep contiguous variable-width gap strokes joined at their unrounded path endpoint.
 // Source: bambustudio@23a3375893 src/libslic3r/GCode.cpp :: GCode::print_machine_envelope, GCode::_do_export
 // Changes: Emit the BBL motion envelope and bracket the single-filament machine and filament startup/shutdown macros in Studio order.
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode.cpp :: GCodeGenerator::_do_export, GCodeGenerator::print_machine_envelope, GCodeGenerator::_print_first_layer_extruder_temperatures
@@ -1982,6 +1984,20 @@ fn export(
                     filament_area
                 };
                 let (sx, sy) = mm(path.points[0]);
+                // Studio compares the original path endpoints. The writer also tracks
+                // rounded machine XY, which can differ even at a shared gap vertex.
+                let continuous_gap = bambu
+                    && path.role == Role::GapFill
+                    && index > 0
+                    && layer.paths[index - 1].role == Role::GapFill
+                    && path_object(index) == path_object(index - 1)
+                    && (!is_multi
+                        || scheduled.assignments[index].tool
+                            == scheduled.assignments[index - 1].tool)
+                    && last_path_position == Some((sx, sy))
+                    && w.retracted() == 0.
+                    && w.lifted() == 0.
+                    && inward.is_none();
                 // GCode::travel_to plans (and Orca's Auto Lift probes) the travel from here,
                 // before the retraction's wipe moves the nozzle.
                 // Orca's "move inwards before travel" does not update GCode::last_pos.
@@ -2077,7 +2093,7 @@ fn export(
                 if far || moves {
                     prusa_wipe.reset();
                 }
-                if orca {
+                if orca && !continuous_gap {
                     let key = if first {
                         "initial_layer_travel_acceleration"
                     } else if short && path.role == Role::ExternalPerimeter {
@@ -2154,16 +2170,18 @@ fn export(
                         travel_speed_z,
                     );
                 } else if w.position().is_some() {
-                    travels.emit_probed(
-                        &mut w,
-                        (sx, sy),
-                        travel_from,
-                        index,
-                        (far || (travels.is_orca() && index == 0 && layer_retract))
-                            && s.retract_length > 0.0,
-                        travel_speed,
-                        travel_speed_z,
-                    );
+                    if !continuous_gap {
+                        travels.emit_probed(
+                            &mut w,
+                            (sx, sy),
+                            travel_from,
+                            index,
+                            (far || (travels.is_orca() && index == 0 && layer_retract))
+                                && s.retract_length > 0.0,
+                            travel_speed,
+                            travel_speed_z,
+                        );
+                    }
                 } else {
                     // travel_to_first_position resets the one-shot modifiers.
                     acp.after_travel();
@@ -2999,6 +3017,71 @@ mod tests {
             machine_envelope(&c),
             "M201 X20000 Y20000 Z500 E5000\nM203 X500 Y500 Z20 E30\nM204 P20000 R5000 T20000\nM205 X9.00 Y9.00 Z3.00 E2.50\n"
         );
+    }
+
+    #[test]
+    fn studio_gap_width_changes_keep_the_deposited_chain_continuous() {
+        use mica_core::{
+            flow::Flow,
+            geometry::Point,
+            print::SlicedObject,
+            toolpath::{ExtrusionPath, LayerToolpaths},
+        };
+        let gap = |from, to, width| ExtrusionPath {
+            role: Role::GapFill,
+            points: vec![from, to],
+            flow: Flow::new(width, 0.3),
+            perimeter_index: None,
+            seam: None,
+            overhang: None,
+            brick: None,
+        };
+        // At this shared vertex the native coordinates and three-decimal G-code differ.
+        let joint = Point::from_mm(94.15949, 87.95049);
+        let object = SlicedObject {
+            layers: vec![LayerToolpaths {
+                height: 0.3,
+                print_z: 0.3,
+                paths: vec![
+                    gap(Point::from_mm(94.072, 87.825), joint, 0.155),
+                    gap(joint, Point::from_mm(94.247, 88.074), 0.204),
+                    gap(
+                        Point::from_mm(94.75, 88.25),
+                        Point::from_mm(95., 88.5),
+                        0.252,
+                    ),
+                ],
+                ..Default::default()
+            }],
+            outlines: vec![vec![]],
+            adhesion: Default::default(),
+            first_layer_bbox: None,
+            report: Default::default(),
+        };
+        let mut config = Config::defaults();
+        config.set_raw("gcode_flavor", "marlin").unwrap();
+        config.set_raw("use_relative_e_distances", "1").unwrap();
+        config.set_raw(mica_core::rules::KEY, "orcaslicer").unwrap();
+        std::sync::Arc::make_mut(&mut config.native).studio_bbl_machine = Some(true);
+        let settings = PrintSettings::from_config(&config).unwrap();
+        let exported = export_gcode(&object, &config, &settings, "gap").unwrap();
+        let moves: Vec<_> = exported
+            .gcode
+            .split_once("; FEATURE: Gap infill")
+            .unwrap()
+            .1
+            .lines()
+            .filter(|l| l.starts_with("G1 X"))
+            .take(4)
+            .collect();
+        assert_eq!(moves.len(), 4);
+        assert!(moves[0].starts_with("G1 X94.159 Y87.95 E"), "{moves:?}");
+        assert!(moves[1].starts_with("G1 X94.247 Y88.074 E"), "{moves:?}");
+        assert!(
+            moves[2].starts_with("G1 X94.75 Y88.25") && !moves[2].contains(" E"),
+            "{moves:?}"
+        );
+        assert!(moves[3].starts_with("G1 X95 Y88.5 E"), "{moves:?}");
     }
 
     /// The CORE One HF0.4 / 0.20mm SPEED / Prusament PLA config, as resolved by PrusaSlicer.

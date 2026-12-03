@@ -11,6 +11,8 @@
 // Changes: Locked Zag paths take the skeleton and skin line widths (one collection per area).
 // Source: bambustudio@23a3375893 src/libslic3r/Fill/FillRectilinear.cpp :: FillGrid::fill_surface
 // Changes: Studio BBL grid reverses each connected polyline on odd object layers.
+// Source: bambustudio@23a3375893 src/libslic3r/Fill/FillRectilinear.cpp :: FillMonotonicLineWGapFill::fill_surface_extrusion
+// Changes: Keep gap-fill paths and their adjacent monotonic lines in one ordered collection.
 
 use super::{FillParams, Pattern, adaptive::Octree, lightning::Generator};
 use crate::{
@@ -126,7 +128,7 @@ pub fn toolpaths(
     if arachne_concentric(pattern, p, s) {
         return super::concentric::arachne(area, p, flow, role, s);
     }
-    if s.adhesion.studio_bbl && pattern == Pattern::Grid {
+    if s.adhesion.studio_bbl && matches!(pattern, Pattern::Grid | Pattern::MonotonicLines) {
         let directed = collections(pattern, area, p, flow, role, s, context)
             .into_iter()
             .map(|collection| (collection, false))
@@ -281,6 +283,30 @@ pub fn collections(
         } else {
             vec![FillCollection {
                 entities,
+                no_sort: true,
+                multi: true,
+            }]
+        };
+    }
+    if s.adhesion.studio_bbl
+        && pattern == Pattern::MonotonicLines
+        && p.density >= 1.
+        && !role.is_bridge()
+    {
+        let mut lines = Vec::new();
+        let mut island_ends = Vec::with_capacity(area.len());
+        for island in area {
+            for filled in generate(pattern, std::slice::from_ref(island), p, flow, s, context) {
+                lines.extend(filled.polylines);
+            }
+            island_ends.push(lines.len());
+        }
+        let paths = super::studio_gap::fill(area, lines, &island_ends, p, flow, role, s);
+        return if paths.is_empty() {
+            Vec::new()
+        } else {
+            vec![FillCollection {
+                entities: paths,
                 no_sort: true,
                 multi: true,
             }]

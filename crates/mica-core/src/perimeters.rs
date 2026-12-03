@@ -17,6 +17,9 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/ExPolygon.cpp :: keep_largest_contour_only
 // Changes: Spiral vase layers keep only the largest outer-wall offset (process_classic).
 
+// Source: bambustudio@23a3375893 src/libslic3r/PerimeterGenerator.cpp :: process_classic
+// Changes: Use the native grid for concentric classic wall and infill inset operations.
+
 //! Wall loops ("perimeters"), thin walls and gap fill for one island.
 
 use crate::flow::Flow;
@@ -206,6 +209,8 @@ pub(crate) struct ClassicTop<'a> {
     /// Split exposed top surfaces from the inner walls after the first loop.
     split_top: bool,
     orca: bool,
+    studio: bool,
+    studio_gap_width: bool,
     /// Orca `min_width_top_surface`, scaled.
     min_width_top: f64,
     /// Solid / sparse infill extrusion width, scaled (half of it pulls the clip inwards).
@@ -216,6 +221,25 @@ pub(crate) struct ClassicTop<'a> {
     first_or_topmost: bool,
     /// Orca `precise_outer_wall` (inner/outer sequence): the outer-to-inner distance uses widths.
     precise_outer_wall: bool,
+}
+
+/// The native sparse boundary is built between adjacent material layers. Exposed
+/// top and first layers use their single-wall / surface fill path.
+pub(crate) fn studio_sparse_wall_grid(
+    settings: &crate::settings::PrintSettings,
+    lower: Option<&[ExPolygon]>,
+    upper: Option<&[ExPolygon]>,
+) -> bool {
+    settings.adhesion.studio_bbl
+        && matches!(
+            settings.fill_pattern,
+            crate::fill::Pattern::Grid
+                | crate::fill::Pattern::Triangles
+                | crate::fill::Pattern::Stars
+                | crate::fill::Pattern::Cubic
+        )
+        && lower.is_some()
+        && upper.is_some()
 }
 
 impl<'a> ClassicTop<'a> {
@@ -236,6 +260,8 @@ impl<'a> ClassicTop<'a> {
                 || (s.only_one_perimeter_first_layer && layer_index == 0),
             split_top: s.top_one_perimeter == TopOnePerimeter::TopSurfaces && upper.is_some(),
             orca,
+            studio: studio_sparse_wall_grid(s, lower, upper),
+            studio_gap_width: s.adhesion.studio_bbl,
             min_width_top: s.top_surface_min_width.resolve(width / SCALE, SCALE),
             infill_width: if orca {
                 s.infill_extrusion_width
@@ -338,20 +364,67 @@ fn make_walls_classic(
     p: &WallParams,
     top: Option<&ClassicTop<'_>>,
 ) -> IslandWalls {
-    let perimeter_width = p.internal.scaled_width() as f64;
-    let perimeter_spacing = p.internal.scaled_spacing() as f64;
-    let ext_width = p.external.scaled_width() as f64;
-    let ext_spacing = p.external.scaled_spacing() as f64;
-    // Distance between the outer wall and the first inner wall: average of the two spacings.
-    let ext_spacing2 = if top.is_some_and(|t| t.precise_outer_wall) {
-        (0.5 * (p.external.width + p.internal.width) * SCALE).round()
+    use crate::geometry::{clip64, studio_grid};
+    let studio = top.is_some_and(|t| t.studio);
+    let unit = if studio {
+        studio_grid::MICA_UNITS as f64
     } else {
-        (0.5 * (p.external.spacing() + p.internal.spacing()) * SCALE).round()
+        1.
     };
-    let solid_spacing = p.solid_infill.scaled_spacing() as f64;
-    // Minimum spacing of two adjacent traces before a collapsing part is left to the medial axis.
-    let min_spacing = (perimeter_spacing * (1.0 - INSET_OVERLAP_TOLERANCE)).trunc();
-    let ext_min_spacing = (ext_spacing * (1.0 - INSET_OVERLAP_TOLERANCE)).trunc();
+    let truncate = |distance: f64| (distance / unit).trunc() * unit;
+    let offset_ex = |ex: &[ExPolygon], delta: f64, join: Join| {
+        if !studio {
+            return offset_ex(ex, delta, join);
+        }
+        studio_grid::offset_areas(ex, |local| {
+            clip64::offset_ex(
+                local,
+                delta / unit,
+                join,
+                crate::geometry::clip::DEFAULT_MITER_LIMIT,
+            )
+        })
+    };
+    let offset2_ex = |ex: &[ExPolygon], first: f64, second: f64, join: Join| {
+        if !studio {
+            return offset2_ex(ex, first, second, join);
+        }
+        studio_grid::offset_areas(ex, |local| {
+            clip64::offset2_ex(
+                local,
+                first / unit,
+                second / unit,
+                join,
+                crate::geometry::clip::DEFAULT_MITER_LIMIT,
+            )
+        })
+    };
+    let spacing = |flow: Flow| {
+        if studio {
+            f64::from(flow.width as f32 - flow.height as f32 * (1. - std::f32::consts::FRAC_PI_4))
+        } else {
+            flow.spacing()
+        }
+    };
+    let perimeter_width = truncate(p.internal.scaled_width() as f64);
+    let perimeter_spacing = truncate(spacing(p.internal) * SCALE);
+    let ext_width = truncate(p.external.scaled_width() as f64);
+    let ext_spacing = truncate(spacing(p.external) * SCALE);
+    let precise_outer = top.is_some_and(|t| t.precise_outer_wall);
+    let (a, b) = if precise_outer {
+        (p.external.width, p.internal.width)
+    } else {
+        (spacing(p.external), spacing(p.internal))
+    };
+    // Studio's scaled<coord_t>(float) divides in float and truncates.
+    let ext_spacing2 = if studio {
+        f64::from((0.5_f32 * (a as f32 + b as f32) / studio_grid::COORD_MM as f32).trunc()) * unit
+    } else {
+        (0.5 * (a + b) * SCALE).round()
+    };
+    let solid_spacing = truncate(spacing(p.solid_infill) * SCALE);
+    let min_spacing = truncate(perimeter_spacing * (1.0 - INSET_OVERLAP_TOLERANCE));
+    let ext_min_spacing = truncate(ext_spacing * (1.0 - INSET_OVERLAP_TOLERANCE));
 
     let mut out = IslandWalls::default();
     let mut last = vec![island.clone()];
@@ -373,8 +446,8 @@ fn make_walls_classic(
                 let offsets = if p.thin_walls {
                     offset2_ex(
                         &last,
-                        -(ext_width / 2.0 + ext_min_spacing / 2.0 - 1.0),
-                        ext_min_spacing / 2.0 - 1.0,
+                        -(ext_width / 2.0 + ext_min_spacing / 2.0 - unit),
+                        ext_min_spacing / 2.0 - unit,
                         Join::Miter,
                     )
                 } else {
@@ -411,8 +484,8 @@ fn make_walls_classic(
                 let offsets = if p.thin_walls || top.is_some_and(|t| t.orca) {
                     offset2_ex(
                         &last,
-                        -(distance + min_spacing / 2.0 - 1.0),
-                        min_spacing / 2.0 - 1.0,
+                        -(distance + min_spacing / 2.0 - unit),
+                        min_spacing / 2.0 - unit,
                         Join::Miter,
                     )
                 } else {
@@ -486,13 +559,34 @@ fn make_walls_classic(
                 Join::Miter,
             ),
         );
+        let studio_gaps = top.is_some_and(|t| t.studio_gap_width);
         let polylines: Vec<ThickPolyline> = gaps_ex
             .iter()
-            .flat_map(|ex| medial_axis(ex, min, max))
+            .flat_map(|ex| {
+                if studio_gaps {
+                    let local = studio_grid::map_polygon(ex, studio_grid::from_mica);
+                    let units = studio_grid::MICA_UNITS as f64;
+                    crate::geometry::medial_axis::studio_medial_axis(
+                        &local,
+                        min / units,
+                        max / units,
+                    )
+                } else {
+                    medial_axis(ex, min, max)
+                }
+            })
             .filter(|line| line.length() >= p.filter_out_gap_fill * SCALE)
             .collect();
         if !polylines.is_empty() {
-            let gap_fill = variable_width_classic(&polylines, Role::GapFill, p.solid_infill);
+            let gap_fill = if studio_gaps {
+                polylines
+                    .iter()
+                    .map(|line| crate::fill::studio_gap_width::paths(line, p.solid_infill))
+                    .filter(|paths| !paths.is_empty())
+                    .collect()
+            } else {
+                variable_width_classic(&polylines, Role::GapFill, p.solid_infill)
+            };
             // Don't infill what is gap-filled. Growing the actual extrusions keeps gaps the medial axis
             // skipped (too short) in the infill area.
             last = diff_ex(&last, &polygons_covered_by_width(&gap_fill, 10.0));
@@ -504,22 +598,28 @@ fn make_walls_classic(
     // then an opening that drops slivers too narrow for an infill line.
     let inset = match loop_number {
         n if n < 0 => 0.0,
-        0 => (ext_spacing / 2.0).trunc(),
-        _ => (perimeter_spacing / 2.0).trunc(),
+        0 => truncate(ext_spacing / 2.),
+        _ => truncate(perimeter_spacing / 2.),
     };
-    let base = inset + solid_spacing / 2.0;
+    let base = inset
+        + if studio {
+            truncate(solid_spacing / 2.)
+        } else {
+            solid_spacing / 2.
+        };
     let top_overlap = top.and_then(|t| t.top_overlap);
     let overlap = if inset > 0.0 {
-        match top_overlap {
-            Some(o) if top.is_some_and(|t| t.first_or_topmost) => o,
-            _ => p.infill_overlap,
-        }
-        .resolve(base, SCALE)
-        .trunc()
+        truncate(
+            match top_overlap {
+                Some(o) if top.is_some_and(|t| t.first_or_topmost) => o,
+                _ => p.infill_overlap,
+            }
+            .resolve(base, SCALE),
+        )
     } else {
         0.0
     };
-    let min_infill_spacing = (solid_spacing * (1.0 - INSET_OVERLAP_TOLERANCE)).trunc();
+    let min_infill_spacing = truncate(solid_spacing * (1.0 - INSET_OVERLAP_TOLERANCE));
     let not_filled = union_ex(&last);
     out.infill_area = offset2_ex(
         &not_filled,

@@ -22,10 +22,14 @@ case $mode in
     test -f "$model" && [[ "$model" == *.stl ]] || { echo "Expected an STL file: $model" >&2; exit 2; }
     model=$(cd "$(dirname "$model")" && pwd)/$(basename "$model")
     filename=$(basename "$model")
+    if [[ -n ${STUDIO_GRID_LAYER:-} && ( $filename != cube20.stl || ${STUDIO_GRID_LAYER} != 4 ) ]]; then
+      echo 'Grid reference uses layer 4 of cube20.stl' >&2
+      exit 2
+    fi
     stem=${filename%.stl}
     if test "$filename" = cube20.stl; then stem=cube; fi
     extra_mounts=(--mount "type=bind,source=$model,target=/input/$filename,readonly"
-      --env "SAMPLE_FILE=$filename" --env "OUTPUT_STEM=$stem"
+      --env "SAMPLE_FILE=$filename" --env "OUTPUT_STEM=$stem" --env "GRID_LAYER=${STUDIO_GRID_LAYER:-}"
       --mount "type=bind,source=$srcdir/capture-slice.sh,target=/capture-slice.sh,readonly")
     ;;
   *) echo "Unknown capture mode: $mode" >&2; exit 2 ;;
