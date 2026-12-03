@@ -1,6 +1,6 @@
 # Bambu Mica
 
-Bambu Mica is an independent fork of [Mica Slicer](https://github.com/steenfeldt/mica-slicer). We are exploring filament inventory and the P1S workflow with AMS. The first milestone is selecting a physical spool by its remaining weight in **My filaments**. P1S printing and AMS changes have yet to be validated on hardware.
+Bambu Mica is an independent fork of [Mica Slicer](https://github.com/steenfeldt/mica-slicer). We use Bambu Studio 2.9.2 as the reference for the P1S workflow with AMS. Work starts with the Prepare screen and its build plate. Physical spool selection by remaining weight is the first planned inventory improvement. [Research roadmap and verified reference files (RU)](docs/bambu-studio-research.md). P1S printing and AMS changes have yet to be validated on hardware.
 
 ## Mica Slicer upstream
 
