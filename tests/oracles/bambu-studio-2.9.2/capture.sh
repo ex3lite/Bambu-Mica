@@ -66,13 +66,21 @@ arguments=()
 title='^Untitled$'
 if test "$CAPTURE_MODE" = slice; then
   arguments=("/input/$SAMPLE_FILE")
-  title='^\* Untitled$'
+  title='^[*] Untitled$'
 fi
 qemu-x86_64-static -E LD_LIBRARY_PATH="$HOME/app/bin" "$HOME/app/bin/bambu-studio" \
   --datadir "$HOME/.config/BambuStudio" "${arguments[@]}" >/tmp/studio.log 2>&1 &
 studio_pid=$!
-wid=$(timeout 240 xdotool search --onlyvisible --sync --name "$title" | head -1)
-wmctrl -ir "$wid" -b add,maximized_vert,maximized_horz
+# Wait for the managed client. Transient GTK windows can vanish during xdotool's tree walk.
+wid=
+for ((i=0;i<240;i++)); do
+  kill -0 "$studio_pid" || { cat /tmp/studio.log >&2; exit 1; }
+  wid=$(wmctrl -l 2>/dev/null | awk -v pattern="$title" '{ id=$1; sub(/^[^ ]+ +[^ ]+ +[^ ]+ +/, ""); if ($0 ~ pattern) print id }') || wid=
+  if [[ -n "$wid" ]] && wmctrl -ir "$wid" -b add,maximized_vert,maximized_horz; then break; fi
+  wid=
+  sleep 1
+done
+test -n "$wid"
 for i in {1..30}; do
   xwininfo -id "$wid" | grep -q 'Width: 1440' && break
   sleep 1

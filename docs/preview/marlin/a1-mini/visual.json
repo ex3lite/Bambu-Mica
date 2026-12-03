@@ -4,7 +4,7 @@
     941
   ],
   "studio_sha256": "b67ad838903248d5fc28cffc1bbc8cb33d3a9ac2ba2280c5d4fad071effdcb6c",
-  "mica_sha256": "8e5749992e78bb4e335e8cdfd9afdeab2e78cd9acf120d63b9b54babd70e2aee",
+  "mica_sha256": "97302e8b55caf754a86808233b8323ec756301b782cafdf971729ee730baec58",
   "studio_part_xyxy_exclusive": [
     288,
     334,
@@ -32,6 +32,16 @@
   "unobscured_grid_exact_percent": 100.0,
   "unobscured_grid_identical": true,
   "within_8_rgb_percent": {
+    "whole_client": 96.01,
+    "navigation": 93.17,
+    "plate_thumbnail": 93.45,
+    "slicing_result": 90.51,
+    "layer_slider": 98.16,
+    "move_slider": 98.99,
+    "toolpaths": 90.65
+  },
+  "prior_commit": "df33e27fb5cf0cecf206deabe26ff9ed3877a50f",
+  "prior_within_8_rgb_percent": {
     "whole_client": 95.92,
     "navigation": 92.79,
     "plate_thumbnail": 93.39,
@@ -39,15 +49,5 @@
     "layer_slider": 98.51,
     "move_slider": 99.01,
     "toolpaths": 90.65
-  },
-  "prior_commit": "a359dea7f187254fa28bb66a72df1062d3651105",
-  "prior_within_8_rgb_percent": {
-    "whole_client": 92.19,
-    "navigation": 92.02,
-    "plate_thumbnail": 93.39,
-    "slicing_result": 90.47,
-    "layer_slider": 97.88,
-    "move_slider": 98.63,
-    "toolpaths": 55.21
   }
 }

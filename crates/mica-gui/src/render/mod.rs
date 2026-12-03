@@ -2501,12 +2501,9 @@ impl Renderer {
         key: u64,
     ) -> Vec<toolpaths::Draw> {
         use toolpaths::{Detail, NEAR_LAYER_PX, Run};
-        self.ensure_layers(
-            device,
-            queue,
-            preview,
-            frame.view.color == ColorMode::ColorPrint,
-        );
+        let filament_colors =
+            matches!(frame.view.color, ColorMode::ColorPrint | ColorMode::Summary);
+        self.ensure_layers(device, queue, preview, filament_colors);
         let held = (preview.job.path.clone(), preview.count);
         if self.resident.as_ref().is_none_or(|r| r.key != held) {
             // Free the previous preview first.
@@ -2546,21 +2543,20 @@ impl Renderer {
             model: model.to_cols_array_2d(),
             ..*base
         };
-        if frame.view.color == ColorMode::ColorPrint
-            && let Some(cp) = &preview.color_print
-        {
+        if filament_colors && let Some(cp) = &preview.color_print {
+            uniform.params[1] = ColorMode::ColorPrint as u32;
             uniform.tools[..16].copy_from_slice(&cp.palette(&frame.tool_colors));
-        } else if frame.view.color == ColorMode::ColorPrint {
+        } else if filament_colors {
             // The tool colour supplies each extrusion when there are no colour changes.
             uniform.params[1] = ColorMode::Tool as u32;
         }
         if studio {
-            use crate::preview::legend::{STUDIO_RANGE, raw_range, studio_role_color};
+            use crate::preview::legend::{STUDIO_RANGE, studio_range, studio_role_color};
             let rgb = |bytes: [u8; 3]| to4(bytes.map(|c| f32::from(c) / 255.), 1.);
             if frame.view.color == ColorMode::Feature {
                 uniform.tools = std::array::from_fn(|role| rgb(studio_role_color(preview, role)));
             } else if frame.view.color.is_gradient() {
-                if let Some(range) = raw_range(frame.view.color, preview) {
+                if let Some(range) = studio_range(&frame.view, preview) {
                     let bounds = [range.min, range.max];
                     let [lo, hi] = if frame.view.color == ColorMode::LayerTimeLog {
                         bounds.map(|v| v.max(0.1).ln())
@@ -2828,7 +2824,7 @@ impl CallbackTrait for Frame {
 pub fn default_range(mode: ColorMode) -> [f32; 2] {
     match mode {
         ColorMode::Speed => [0., 300.],
-        ColorMode::Fan => [0., 100.],
+        ColorMode::Fan | ColorMode::AuxiliaryFan => [0., 100.],
         ColorMode::Width => [0.2, 0.8],
         ColorMode::Height => [0.05, 0.4],
         ColorMode::LayerTime | ColorMode::LayerTimeLog => [0., 60.],

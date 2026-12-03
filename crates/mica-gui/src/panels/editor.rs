@@ -454,13 +454,13 @@ fn row_layout(
     });
     let width = ui.available_width();
     let left = if studio {
-        (width * 0.07).clamp(18., 36.)
+        (width * 0.068).clamp(18., 36.)
     } else {
         LEFT
     };
-    let margin = if studio { width * 0.133 } else { MARGIN };
+    let margin = if studio { width * 0.136 } else { MARGIN };
     let control_w = if studio {
-        width * 0.282
+        width * 0.285
     } else {
         control_width(key)
     };
@@ -483,8 +483,8 @@ fn row_layout(
         + if two_lines { SECOND_LINE_H } else { 0. };
     let (row_rect, row_response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    let control =
-        widgets::control_rect_w(row_rect, control_w).translate(Vec2::new(MARGIN - margin, 0.));
+    let control = widgets::control_rect_w(row_rect, control_w)
+        .translate(Vec2::new(MARGIN - margin, if studio { 1. } else { 0. }));
     if indent > 0. {
         // Guide line between the changed-marker bar and the indented label.
         let x = row_rect.left() + left + indent * 0.45;
@@ -534,7 +534,8 @@ fn row_layout(
             label_right,
             row_rect.bottom() - if scope_line { SCOPE_LINE_H } else { 0. },
         ),
-    );
+    )
+    .translate(Vec2::new(0., if studio { 1. } else { 0. }));
     if scope_line && let Some(inherit) = ctx.inherit {
         // `3DBenchy · profile: 15 %` for an object, `was 15 %` for a part.
         let was = inherited_text(key, inherit.config, ctx.tool);

@@ -1,11 +1,11 @@
 {
   "checked_layers": 33,
   "studio_sha256": "ccf1342c5ada48be59a288463d57d17fcd983dec833acd37f226f2b23f042f14",
-  "mica_sha256": "bb7044c0d0a4979f9cc647c4a90dcd10b87e9b0b0d8092c2f9734e0853528f1c",
+  "mica_sha256": "3b20a021e229cdf32b4b9da343f8670c54986a57340b26a646e580bb8e620dd8",
   "span_x_mm": {
-    "max_absolute_difference_mm": 0.004026,
-    "at_z_mm": 2.7,
-    "studio_mm": 8.614355,
+    "max_absolute_difference_mm": 0.003876,
+    "at_z_mm": 8.7,
+    "studio_mm": 8.614505,
     "mica_mm": 8.618382
   },
   "span_y_mm": {
@@ -21,9 +21,9 @@
     "mica_mm": 90.001
   },
   "center_y_mm": {
-    "max_absolute_difference_mm": 0.00362,
+    "max_absolute_difference_mm": 0.00462,
     "at_z_mm": 6.0,
     "studio_mm": 90.00262,
-    "mica_mm": 89.999
+    "mica_mm": 89.998
   }
 }

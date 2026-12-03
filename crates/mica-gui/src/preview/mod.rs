@@ -723,6 +723,8 @@ pub enum ColorMode {
     Acceleration = 10,
     LayerTimeLog = 11,
     ColorPrint = 12,
+    Summary = 13,
+    AuxiliaryFan = 14,
 }
 impl ColorMode {
     /// In menu order (upstream's order, acceleration after flow).
@@ -756,6 +758,8 @@ impl ColorMode {
             Self::Acceleration => "Acceleration",
             Self::LayerTimeLog => "Layer time (log)",
             Self::ColorPrint => "Color print",
+            Self::Summary => "Summary",
+            Self::AuxiliaryFan => "AUX Fan Speed",
         }
     }
     /// Command-line / file name of the mode (`--color actual-speed`).
@@ -774,6 +778,8 @@ impl ColorMode {
             Self::Acceleration => "acceleration",
             Self::LayerTimeLog => "layertime-log",
             Self::ColorPrint => "color-print",
+            Self::Summary => "summary",
+            Self::AuxiliaryFan => "aux-fan",
         }
     }
     pub fn parse(name: &str) -> Option<Self> {
@@ -782,6 +788,8 @@ impl ColorMode {
             .into_iter()
             .find(|m| m.key() == name)
             .or(match name.as_str() {
+                "summary" => Some(Self::Summary),
+                "aux-fan" => Some(Self::AuxiliaryFan),
                 "filament" => Some(Self::Tool),
                 "actual" => Some(Self::ActualSpeed),
                 "volumetric" | "volumetric-flow" => Some(Self::VolumetricFlow),
@@ -796,7 +804,7 @@ impl ColorMode {
     pub fn unit(self) -> &'static str {
         match self {
             Self::Speed | Self::ActualSpeed => "mm/s",
-            Self::Fan => "%",
+            Self::Fan | Self::AuxiliaryFan => "%",
             Self::Width | Self::Height => "mm",
             Self::LayerTime | Self::LayerTimeLog => "s",
             Self::VolumetricFlow => "mm³/s",
@@ -807,7 +815,10 @@ impl ColorMode {
     }
     /// A gradient scheme (legend with a range) rather than one of discrete rows.
     pub fn is_gradient(self) -> bool {
-        !matches!(self, Self::Feature | Self::Tool | Self::ColorPrint)
+        !matches!(
+            self,
+            Self::Feature | Self::Tool | Self::ColorPrint | Self::Summary
+        )
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -856,6 +867,7 @@ impl View {
         match self.color {
             ColorMode::Speed => p.stats.speed.span(fallback),
             ColorMode::Fan => p.stats.fan.span(fallback),
+            ColorMode::AuxiliaryFan => p.stats.aux_fan.span(fallback),
             ColorMode::Width => p.stats.width.span(fallback),
             ColorMode::Height => p.stats.height.span(fallback),
             ColorMode::LayerTime | ColorMode::LayerTimeLog => p.stats.layer_time.span(fallback),

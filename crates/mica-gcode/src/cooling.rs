@@ -15,6 +15,7 @@
 
 //! Layer-local, per-extruder cooling. Durations use nominal feedrates, as upstream does.
 mod adjustment;
+pub(crate) mod camera;
 pub use adjustment::{CoolingLine, PerExtruderAdjustments, slow_down_multi};
 use mica_core::{config::Config, settings::PrintSettings};
 

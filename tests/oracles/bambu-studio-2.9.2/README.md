@@ -56,3 +56,5 @@ python3 tests/oracles/bambu-studio-2.9.2/compare_preview.py \
 ```sh
 ./capture.sh BambuStudio.AppImage ./empty-preview p1s empty-slice
 ```
+
+При съёмке куба P1S сценарий сохраняет также открытое меню Color Scheme, выбор Speed и выбор Summary. Он ждёт обновления шкалы и закрытия всплывающего меню перед записью PNG. Нативные жесты перемещения под Xvfb могут давать разное начальное положение по X. Проверьте границы детали в `preview.png` исходного прогона и задайте камеру Mica через `--pan` перед внеэкранной съёмкой. Готовые пары проверяет `python3 tests/oracles/bambu-studio-2.9.2/compare_schemes.py docs/preview/marlin/controls`.

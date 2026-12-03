@@ -26,16 +26,31 @@ pub fn studio_profiles() -> Option<PathBuf> {
         let dir = PathBuf::from(dir);
         return is_catalog(&dir).then_some(dir);
     }
+    studio_catalog_locations().find(|p| is_catalog(p))
+}
+
+/// Original GUI resources may live beside an installed Studio catalog even when
+/// Mica uses the packaged profiles-only catalog for slicing.
+pub fn studio_fonts() -> Option<PathBuf> {
+    std::env::var_os("MICA_BAMBU_STUDIO_PROFILES")
+        .map(PathBuf::from)
+        .into_iter()
+        .chain(studio_catalog_locations())
+        .filter_map(|catalog| Some(catalog.parent()?.join("fonts")))
+        .find(|dir| {
+            [
+                "HarmonyOS_Sans_SC_Regular.ttf",
+                "HarmonyOS_Sans_SC_Bold.ttf",
+            ]
+            .iter()
+            .all(|file| dir.join(file).is_file())
+        })
+}
+
+fn studio_catalog_locations() -> impl Iterator<Item = PathBuf> {
     let checkout =
         mica_core::user_data::upstream_dir().map(|p| p.join("bambustudio/resources/profiles"));
     let packaged = crate::vendor_profiles::bundled_root().map(|p| p.join("bambu-studio"));
-    if let Some(dir) = [checkout, packaged]
-        .into_iter()
-        .flatten()
-        .find(|p| is_catalog(p))
-    {
-        return Some(dir);
-    }
     let mut dirs = vec![
         PathBuf::from("/Applications/BambuStudio.app/Contents/Resources/profiles"),
         PathBuf::from("/usr/share/BambuStudio/profiles"),
@@ -49,7 +64,7 @@ pub fn studio_profiles() -> Option<PathBuf> {
             dirs.push(PathBuf::from(prefix).join("Bambu Studio/resources/profiles"));
         }
     }
-    dirs.into_iter().find(|dir| is_catalog(dir))
+    [checkout, packaged].into_iter().flatten().chain(dirs)
 }
 
 /// `Orca:Prusa` names OrcaSlicer's own vendor where Mica's plain name means another source

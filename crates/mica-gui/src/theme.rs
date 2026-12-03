@@ -2,6 +2,9 @@
 // Provenance: adapted
 // Source: bambustudio@23a3375893 src/slic3r/GUI/GLCanvas3D.cpp :: GLCanvas3D::_render_background
 // Source: bambustudio@23a3375893 src/slic3r/GUI/MainFrame.cpp :: MainFrame
+// Source: bambustudio@23a3375893 src/slic3r/GUI/Widgets/Label.cpp :: Label::sysFont
+// Source: bambustudio@23a3375893 src/slic3r/GUI/ImGuiWrapper.cpp :: ImGuiWrapper::init_font
+// Changes: Select the original regular and bold typefaces for Bambu workspaces when available.
 // Changes: Apply Studio canvas colors and action green through the egui and wgpu palettes.
 
 //! The application palette and the colors used by the 3D viewport.
@@ -10,7 +13,7 @@ use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
     Vec2,
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Mode {
@@ -447,13 +450,59 @@ pub fn font_definitions() -> FontDefinitions {
     fonts
 }
 
+fn studio_font_faces() -> Option<&'static [Arc<FontData>; 2]> {
+    static FACES: OnceLock<Option<[Arc<FontData>; 2]>> = OnceLock::new();
+    FACES
+        .get_or_init(|| {
+            let dir = mica_profiles::orca::discovery::studio_fonts()?;
+            let read = |file: &str| {
+                let bytes = std::fs::read(dir.join(file)).ok()?;
+                skrifa::FontRef::new(&bytes).ok()?;
+                Some(Arc::new(FontData::from_owned(bytes)))
+            };
+            Some([
+                read("HarmonyOS_Sans_SC_Regular.ttf")?,
+                read("HarmonyOS_Sans_SC_Bold.ttf")?,
+            ])
+        })
+        .as_ref()
+}
+
+pub(crate) fn workspace_fonts(ctx: &egui::Context, bambu: bool) {
+    let id = egui::Id::unique("mica-workspace-fonts");
+    if ctx.data(|d| d.get_temp::<bool>(id)) == Some(bambu) {
+        return;
+    }
+    let mut fonts = font_definitions();
+    if let Some([regular, bold]) = bambu.then(studio_font_faces).flatten() {
+        let normal = "HarmonyOS Sans SC";
+        let heading = "HarmonyOS Sans SC Bold";
+        fonts.font_data.insert(normal.into(), Arc::clone(regular));
+        fonts.font_data.insert(heading.into(), Arc::clone(bold));
+        for (family, face) in [
+            (FontFamily::Proportional, normal),
+            (FontFamily::Name(Arc::from(FAMILY_MEDIUM)), normal),
+            (FontFamily::Name(Arc::from(FAMILY_SEMIBOLD)), heading),
+        ] {
+            fonts
+                .families
+                .entry(family)
+                .or_default()
+                .insert(0, face.into());
+        }
+    }
+    ctx.set_fonts(fonts);
+    ctx.data_mut(|d| d.insert_temp(id, bambu));
+}
+
 /// Installs the fonts and the palette for both egui themes and selects `mode`. Call once at
 /// start-up and again whenever the mode changes.
 pub fn apply(ctx: &egui::Context, mode: Mode) {
-    let fonts_id = egui::Id::unique("mica-fonts-installed");
-    if !ctx.data(|d| d.get_temp::<bool>(fonts_id).unwrap_or(false)) {
-        ctx.set_fonts(font_definitions());
-        ctx.data_mut(|d| d.insert_temp(fonts_id, true));
+    if ctx
+        .data(|d| d.get_temp::<bool>(egui::Id::unique("mica-workspace-fonts")))
+        .is_none()
+    {
+        workspace_fonts(ctx, false);
     }
     ctx.options_mut(|o| o.fallback_theme = egui::Theme::Dark);
     ctx.set_theme(match mode {

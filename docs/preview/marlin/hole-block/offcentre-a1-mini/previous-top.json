@@ -1,0 +1,19 @@
+{
+  "commit": "df33e27fb5cf0cecf206deabe26ff9ed3877a50f",
+  "studio_sha256": "39d2ba37b44d35189d8202c63e6b345f330295f4325de7b4bb5af840f461cef6",
+  "mica_sha256": "a822c41b84001e5224c1b5e9c902fa4e255e8a98f8ab6ab577de76e9f3934545",
+  "final_layer_top_lines": {
+    "studio_lines": 62,
+    "mica_lines": 62,
+    "same_endpoints_either_direction": 59,
+    "same_direction_and_position_in_sequence": 59,
+    "ordered_endpoints_within_0_001_mm_per_axis": 60,
+    "max_ordered_endpoint_axis_error_mm": 0.004,
+    "studio_feedrates_mm_min": [
+      7559.13
+    ],
+    "mica_feedrates_mm_min": [
+      7364.0
+    ]
+  }
+}

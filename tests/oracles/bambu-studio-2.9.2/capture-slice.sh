@@ -27,7 +27,20 @@ client_frame() {
 }
 trap 'import -window root /out/failed-state.png; wmctrl -l; tail /tmp/studio.log' ERR
 # Direct STL launch uses an unsaved project titled "* Untitled".
-xdotool mousemove 136 34 click 1
+# The project title can appear before the model is loaded. Wait for the enabled
+# Slice plate action, then click Save with focus on the guest client.
+ready=0
+for ((i=0;i<100;i++)); do
+  import -window root /tmp/prepare-ready.png
+  ready=$(convert /tmp/prepare-ready.png -format '%[fx:p{1280,68}.g-p{1280,68}.r>0.45?1:0]' info:)
+  if test "$ready" = 1; then break; fi
+  sleep 1
+done
+test "$ready" = 1
+wmctrl -ia "$wid"
+xdotool mousemove 136 34
+sleep 0.6
+xdotool click 1
 dialog '[Ss]ave' >/dev/null
 choose_path "/out/$OUTPUT_STEM.3mf"
 finish_save "/out/$OUTPUT_STEM.3mf"
@@ -114,6 +127,26 @@ if [[ "$SAMPLE_FILE" == cube20.stl && "$SAMPLE_PRINTER" == p1s ]]; then
   client_frame preview-top-hidden
   legend_click 1241 287
   wait_for_pixel 'p{1241,287}.g-p{1241,287}.r>0.4'
+  # Color Scheme uses the same camera. Window decorations add 19 px to client Y.
+  legend_click 1000 140
+  xdotool mousemove 1428 948
+  wait_for_pixel 'p{930,191}.g-p{930,191}.r>0.45'
+  client_frame preview-scheme-menu
+  legend_click 980 236
+  xdotool mousemove 1428 948
+  # The speed legend updates one frame before the combo fades out.
+  wait_for_pixel 'p{804,191}.g-p{804,191}.r>0.8 && abs(p{930,191}.r-34/255)<0.005 && abs(p{930,191}.g-35/255)<0.005'
+  sleep 1
+  client_frame preview-speed
+  legend_click 1000 140
+  legend_click 980 169
+  xdotool mousemove 1428 948
+  wait_for_pixel 'p{1290,449}.r>0.23'
+  client_frame preview-summary
+  legend_click 1000 140
+  legend_click 980 191
+  xdotool mousemove 1428 948
+  wait_for_pixel 'p{804,191}.r>0.95 && p{804,191}.b<0.4'
 fi
 legend_click 1294 107
 xdotool mousemove 1428 948

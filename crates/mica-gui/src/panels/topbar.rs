@@ -550,7 +550,7 @@ impl App {
         /// The order the segments are drawn in (indices into `LABELS`).
         const ORDER: [usize; 7] = [3, 0, 1, 2, 4, 5, 6];
         let p = theme::of(ui);
-        let font = theme::sans(16.);
+        let font = theme::sans(15.5);
         let full_widths: [f32; 7] = [163., 163., 163., 48., 163., 163., 163.];
         let action_width = if self.worker.is_some() {
             PROGRESS_WIDTH + 220.

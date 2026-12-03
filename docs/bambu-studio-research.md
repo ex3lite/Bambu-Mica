@@ -78,3 +78,9 @@ git -C "$SRC" rev-parse "v02.09.02.62:resources/$ASSET"
 [mica-fil]: https://github.com/ex3lite/Bambu-Mica/blob/6af3f84d06a3ccb8ee74bd2ae4b3b59f5ce5cdca/crates/mica-profiles/src/filament_library.rs
 [mica-change]: https://github.com/ex3lite/Bambu-Mica/blob/6af3f84d06a3ccb8ee74bd2ae4b3b59f5ce5cdca/crates/mica-gcode/src/orca_toolchange.rs
 [host]: https://github.com/ex3lite/Bambu-Mica/blob/6af3f84d06a3ccb8ee74bd2ae4b3b59f5ce5cdca/docs/printhost.md
+
+### 4 декабря 2026 · Режимы Preview и замедление короткого слоя
+
+Меню Color Scheme, шкала Speed, видимость Travel и сводка Summary проверяются щелчками в штатных клиентах. Для одного профиля и камеры сравниваются и шкала, и цвета траекторий. При работе с Bambu клиент загружает оригинальные шрифты Studio из локального каталога ресурсов. [Сравнение интерфейса](preview/marlin/interface.md) · [Prepare](prepare/README.md)
+
+Для A1 mini измеряются движения к точке таймлапса и обратно во время расчёта минимальной длительности слоя. Отдельно отслеживаются геометрия, порядок верхних линий и скорость в штатном профиле на детали со сквозным отверстием. [Траектории, охлаждение и контрольные G-code](preview/marlin/hole-block/README.md)

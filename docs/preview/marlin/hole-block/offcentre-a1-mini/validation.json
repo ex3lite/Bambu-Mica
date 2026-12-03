@@ -1,0 +1,38 @@
+{
+  "studio": {
+    "errors": 0,
+    "warnings": 2,
+    "diagnostics": [
+      {
+        "severity": "Warning",
+        "line": 1220,
+        "rule": "service-travel",
+        "message": "selected printer profile travels to an off-plate station; physical station clearance is not verified"
+      },
+      {
+        "severity": "Warning",
+        "line": 7654,
+        "rule": "filament-total",
+        "message": "T0: simulated 978.75 mm, header 864.05 mm (macros/purge accounting can differ)"
+      }
+    ]
+  },
+  "mica": {
+    "errors": 0,
+    "warnings": 2,
+    "diagnostics": [
+      {
+        "severity": "Warning",
+        "line": 1148,
+        "rule": "service-travel",
+        "message": "selected printer profile travels to an off-plate station; physical station clearance is not verified"
+      },
+      {
+        "severity": "Warning",
+        "line": 8116,
+        "rule": "filament-total",
+        "message": "T0: simulated 977.60 mm, header 862.90 mm (macros/purge accounting can differ)"
+      }
+    ]
+  }
+}

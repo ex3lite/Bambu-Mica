@@ -408,7 +408,9 @@ impl RegionModel {
                     sliced_mesh(volume, index, displaced),
                     zs,
                     crate::slice::closing_radius(base),
-                    crate::slice::SliceRounding::Nearest,
+                    crate::slice::SliceRounding::for_placed_mesh(
+                        base.native.studio_bbl_machine == Some(true),
+                    ),
                     observer,
                 )
             };
@@ -499,7 +501,9 @@ impl RegionModel {
                     sliced_mesh(volume, index, displaced),
                     zs,
                     crate::slice::closing_radius(base),
-                    crate::slice::SliceRounding::Nearest,
+                    crate::slice::SliceRounding::for_placed_mesh(
+                        base.native.studio_bbl_machine == Some(true),
+                    ),
                     observer,
                 )
             };

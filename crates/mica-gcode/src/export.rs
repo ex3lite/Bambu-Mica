@@ -695,6 +695,9 @@ fn export(
             Var::int(first_layer_bed_temperature as i64),
         );
     }
+    let mut camera_timing = timelapse.as_ref().and_then(|_| {
+        crate::cooling::camera::CameraTiming::new(config.string("time_lapse_gcode")?, config, &ctx)
+    });
     let template = |key: &str| config.string(key).unwrap_or("").to_string();
     let template_at = |key: &str| config.string_at(key, initial).unwrap_or("").to_string();
     let tpl_err = ExportError::Template;
@@ -1285,6 +1288,9 @@ fn export(
                         travels.layer_change_along([x, y, from_z], to, route)
                     })
                 });
+            let camera_index = timelapse
+                .as_ref()
+                .map(|camera| camera.insertion_index(&layer.paths));
             // CoolingBuffer includes all non-adjustable motion, including E-only moves and Z.
             let mut travel_estimate =
                 if let (Some(points), Some((x, y))) = (&layer_change, wipe_end.or(w.position())) {
@@ -1439,6 +1445,27 @@ fn export(
                     .collect();
                 travel_estimate += m.tower_fixed_time(li, config, &paths);
                 travel_estimate += m.cooling_toolchange_time(li, config);
+            }
+            // BBL's GCodeEditor parses the parked XY moves in the expanded camera script
+            // even when M622 guards them on the printer. The structured travel estimate
+            // already counted the ordinary inter-path XY transfer.
+            if let (Some(timing), Some(index)) = (&mut camera_timing, camera_index) {
+                let from = if index == 0 {
+                    w.position()
+                } else {
+                    layer.paths[index - 1].end_position().map(mm)
+                };
+                if let Some(from) = from {
+                    let to = layer.paths.get(index).map(|p| mm(p.points[0]));
+                    travel_estimate += timing.detour(
+                        layer_num,
+                        z + print_z_shift,
+                        max_layer_z.max(z),
+                        from,
+                        to,
+                        travel_speed,
+                    );
+                }
             }
             // PrusaSlicer's cooling buffer also times the layer's custom G-code moves.
             if !orca && let (Some(item), picked) = custom_plan.at(li) {
@@ -1761,9 +1788,6 @@ fn export(
             // did not ramp, so the nozzle moves straight to the first point (a move the spiral
             // drops) at the layer's Z (already there: CoolingBuffer drops the repeated Z).
             let spiral_arrival = spiral_on && !orca && travels.ramps() && w.position().is_some();
-            let camera_index = timelapse
-                .as_ref()
-                .map(|camera| camera.insertion_index(&layer.paths));
             let mut last_bambu_object = None;
             for (index, path) in layer.paths.iter().enumerate() {
                 if bambu

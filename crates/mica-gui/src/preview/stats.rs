@@ -20,17 +20,23 @@ pub struct Bucket {
 pub struct Range {
     pub min: f32,
     pub max: f32,
+    /// Studio distinguishes one, two, and three or more sampled values.
+    pub count: u8,
 }
 impl Default for Range {
     fn default() -> Self {
         Self {
             min: f32::INFINITY,
             max: f32::NEG_INFINITY,
+            count: 0,
         }
     }
 }
 impl Range {
     pub fn add(&mut self, v: f32) {
+        if self.count < 3 && v != self.min && v != self.max {
+            self.count += 1;
+        }
         self.min = self.min.min(v);
         self.max = self.max.max(v);
     }
@@ -56,6 +62,8 @@ pub struct Stats {
     pub role_tool_volume: [[f64; 16]; super::ROLE_COUNT],
     pub tools: [Bucket; 16],
     pub speed: Range,
+    pub speed_with_travel: Range,
+    pub aux_fan: Range,
     pub fan: Range,
     pub width: Range,
     pub height: Range,
@@ -86,6 +94,9 @@ impl Stats {
         bucket.length_mm += length;
         bucket.count += 1;
         self.layer_seconds += time;
+        if super::is_extrusion(role as u32) || role == super::TRAVEL as usize {
+            self.speed_with_travel.add(speed);
+        }
         if !super::is_extrusion(role as u32) {
             return;
         }
@@ -111,6 +122,7 @@ impl Stats {
         if !super::is_extrusion(s.role()) {
             return;
         }
+        self.aux_fan.add(a.aux_fan);
         self.actual.add(a.actual());
         self.flow.add(attrs::volumetric(s) as f32);
         self.temp.add(a.temp());
@@ -185,14 +197,16 @@ mod tests {
             st.speed,
             Range {
                 min: 50.,
-                max: 100.
+                max: 100.,
+                count: 2,
             }
         );
         assert_eq!(
             st.fan,
             Range {
                 min: 30.,
-                max: 100.
+                max: 100.,
+                count: 2,
             }
         );
         assert_eq!(st.tool_changes, vec![0]);

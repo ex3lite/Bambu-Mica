@@ -12,6 +12,7 @@
 // Changes: crossings, and the float object frame (`prusa_object_mesh`, instances that only move the volume);
 // Changes: otherwise (Orca, regions, turned or scaled instances) nearest rounding.
 // Source: prusaslicer@b028299c77 src/libslic3r/TriangleMeshSlicer.cpp :: make_expolygons
+// Source: bambustudio@23a3375893 src/libslic3r/TriangleMeshSlicer.cpp :: make_expolygons
 // Changes: with those Prusa roundings the gap closing runs on the Clipper 6.4 port (`clip64`).
 // Source: orca@8500fcdcca src/libslic3r/TriangleMeshSlicer.cpp :: slice_facet, transform_mesh_vertices_for_slicing
 // Changes: Opt-in branch meshes use Positive fill and upstream float-scaled XY under both rules.
@@ -119,12 +120,14 @@ fn to_point(v: [f64; 3]) -> Point {
     Point::new((v[0] * SCALE).round() as i64, (v[1] * SCALE).round() as i64)
 }
 
-/// How intersection points snap to the scaled grid.
+/// How intersection points snap to the scaled grid, and the coordinate grid for gap closing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum SliceRounding {
     /// Nearest grid point (Orca's `floor(x + 0.5)` up to the halfway rule).
     #[default]
     Nearest,
+    /// Studio mesh contours use its 10 nm Clipper grid during gap closing.
+    Studio,
     /// PrusaSlicer 2.9's `slice_facet`: a vertex on the plane goes through
     /// `v3f_scaled_to_contour_point` (`floor(v + 0.5)`), but an edge crossing is interpolated as
     /// `a·(1 − t) + b·t + (0.5, 0.5)` and then passed through the same function, so it is rounded
@@ -139,6 +142,14 @@ pub enum SliceRounding {
 }
 
 impl SliceRounding {
+    pub(crate) fn for_placed_mesh(studio_bbl: bool) -> Self {
+        if studio_bbl {
+            Self::Studio
+        } else {
+            Self::Nearest
+        }
+    }
+
     fn xy_scale(self) -> f64 {
         if matches!(self, Self::PrusaScaled | Self::OrcaScaled) {
             1.0
@@ -149,7 +160,7 @@ impl SliceRounding {
 
     fn vertex(self, v: [f64; 3]) -> Point {
         match self {
-            Self::Nearest => to_point(v),
+            Self::Nearest | Self::Studio => to_point(v),
             Self::Prusa => Point::new(
                 (v[0] * SCALE + 0.5).floor() as i64,
                 (v[1] * SCALE + 0.5).floor() as i64,
@@ -163,7 +174,7 @@ impl SliceRounding {
     }
 
     fn crossing(self, a: [f64; 3], b: [f64; 3], t: f64) -> Point {
-        if self == Self::Nearest {
+        if matches!(self, Self::Nearest | Self::Studio) {
             return to_point([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, 0.]);
         }
         if self == Self::OrcaScaled {
@@ -553,6 +564,8 @@ fn slice_mesh_with_mode(
                         }
                     }
                     crate::geometry::clip64::union_ex(&loops, clipper2_rust::FillRule::Positive)
+                } else if rounding == SliceRounding::Studio {
+                    make_expolygons_studio(loops, closing_radius)
                 } else if rounding != SliceRounding::Nearest {
                     make_expolygons_prusa(&loops, closing_radius)
                 } else {
@@ -572,6 +585,37 @@ fn make_expolygons(loops: &[Polygon], closing_radius: f64) -> Vec<ExPolygon> {
     }
     let r = scale(closing_radius) as f64;
     offset_ex(&offset_ex(&ex, r, Join::Miter), -r, Join::Miter)
+}
+
+/// Studio `TriangleMeshSlicer::make_expolygons` uses nonzero union and a
+/// Clipper gap closing on its native grid. A second offset of a finely
+/// tessellated hole can otherwise leave tiny backtracks in its boundary.
+fn make_expolygons_studio(mut loops: Vec<Polygon>, closing_radius: f64) -> Vec<ExPolygon> {
+    use crate::geometry::{clip64, studio_grid};
+    for point in loops.iter_mut().flatten() {
+        *point = studio_grid::from_mica(*point);
+    }
+    let mut areas = clip64::union_ex(&loops, clipper2_rust::FillRule::NonZero);
+    if closing_radius > 0. && !areas.is_empty() {
+        let radius = f64::from(closing_radius as f32) / studio_grid::COORD_MM;
+        areas = clip64::offset2_ex(
+            &areas,
+            radius,
+            -radius,
+            Join::Miter,
+            crate::geometry::clip::DEFAULT_MITER_LIMIT,
+        );
+    }
+    for area in &mut areas {
+        for point in area
+            .contour
+            .iter_mut()
+            .chain(area.holes.iter_mut().flatten())
+        {
+            *point = studio_grid::to_mica(*point);
+        }
+    }
+    areas
 }
 
 /// PrusaSlicer's `make_expolygons` (TriangleMeshSlicer.cpp) with its Clipper 6.4 geometry:

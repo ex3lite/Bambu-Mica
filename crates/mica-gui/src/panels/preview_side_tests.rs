@@ -175,9 +175,12 @@ fn studio_preview_keeps_the_result_on_the_canvas_and_filters_the_current_slice()
         "Bambu Lab P1S 0.4 nozzle",
     );
     let in_scene = |w: &Window, text: &str| {
-        let pos = w.text_at(text).unwrap_or_else(|| panic!("missing {text}"));
-        assert!(w.app.viewport_rect.contains(pos), "{text} at {pos:?}");
-        pos + egui::vec2(4., 5.)
+        let (_, pos) = w
+            .texts
+            .iter()
+            .find(|(label, pos)| label == text && w.app.viewport_rect.contains(*pos))
+            .unwrap_or_else(|| panic!("missing {text} on the canvas in {:?}", w.app.view.color));
+        *pos + egui::vec2(4., 5.)
     };
     let title = in_scene(&w, "Slicing Result");
     let row = in_scene(&w, "Outer wall");
@@ -190,6 +193,35 @@ fn studio_preview_keeps_the_result_on_the_canvas_and_filters_the_current_slice()
     assert!(w.text_at("Total Estimation").is_none());
     w.click(title);
     assert!(w.text_at("Total Estimation").is_some());
+    // Exercise the overlay with ordinary pointer input, preserving the loaded slice and layers.
+    let job = w.app.finished().unwrap().preview.job.path.clone();
+    let layers = (w.app.view.low, w.app.view.high, w.app.view.moves);
+    // "Line Type" is also a column heading. Use the unique label beside the combo.
+    let scheme = in_scene(&w, "Color Scheme") + egui::vec2(155., 0.);
+    w.click(row);
+    let hidden = w.app.view.mask;
+    assert_ne!(hidden, mask, "unfolded result rows must receive clicks");
+    w.click(scheme);
+    let summary = in_scene(&w, "Summary");
+    let speed = in_scene(&w, "Speed");
+    assert!((speed.y - summary.y - 66.).abs() < 1.);
+    assert!(w.text_at("Actual speed").is_none());
+    w.click(speed);
+    assert_eq!(w.app.view.color, crate::preview::ColorMode::Speed);
+    assert_eq!(w.app.view.mask, hidden);
+    in_scene(&w, "Speed (mm/s)");
+    let travel = in_scene(&w, "travel");
+    w.click(travel);
+    assert!(w.app.view.travel_visible());
+    w.click(scheme);
+    w.click(in_scene(&w, "Summary"));
+    in_scene(&w, "Total:");
+    assert_eq!(w.app.view.color, crate::preview::ColorMode::Summary);
+    w.click(scheme);
+    w.click(in_scene(&w, "Line Type"));
+    assert_eq!(w.app.view.mask, mask | (1 << crate::preview::TRAVEL));
+    assert_eq!(w.app.finished().unwrap().preview.job.path, job);
+    assert_eq!((w.app.view.low, w.app.view.high, w.app.view.moves), layers);
     let left = w.app.viewport_rect.left_top();
     w.click(left + egui::vec2(14., 14.));
     assert!(w.app.keys.sidebar_hidden);

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
-// Source (original): Mica geometry module organization.
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/libslic3r/libslic3r.h :: SCALING_FACTOR
+// Changes: Convert explicitly between Mica points and Studio’s integer grid for Bambu slicing.
 // Changes: Expose the scoped Clipper cache job API.
 
 //! 2D geometry in scaled integer coordinates.
@@ -68,6 +69,23 @@ pub type Polygon = Vec<Point>;
 
 /// Open polyline.
 pub type Polyline = Vec<Point>;
+
+/// Integer coordinates in Bambu Studio 2.9.2 (`libslic3r.h::SCALING_FACTOR`).
+pub(crate) mod studio_grid {
+    use super::{Coord, Point};
+
+    pub const COORD_MM: f64 = 0.00001;
+    pub const MICA_UNITS: Coord = 10;
+
+    pub fn from_mica(p: Point) -> Point {
+        let snap = |value: Coord| (value as f64 / MICA_UNITS as f64).round() as Coord;
+        Point::new(snap(p.x), snap(p.y))
+    }
+
+    pub fn to_mica(p: Point) -> Point {
+        Point::new(p.x * MICA_UNITS, p.y * MICA_UNITS)
+    }
+}
 
 /// A polygon with holes.
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -1,0 +1,43 @@
+{
+  "size_px": [
+    1440,
+    941
+  ],
+  "studio_sha256": "819b23ae30685d3b94c3175eb76a812ec956a7f7f4e429929f1b94b4805d09e4",
+  "mica_sha256": "73698714859c4a5bb007cc514abb8535a1afd22e559d700aadd49e2f89d160e4",
+  "studio_part_xyxy_exclusive": [
+    313,
+    334,
+    657,
+    678
+  ],
+  "mica_part_xyxy_exclusive": [
+    313,
+    334,
+    657,
+    677
+  ],
+  "edge_difference_px": [
+    0,
+    0,
+    0,
+    -1
+  ],
+  "unobscured_grid_xyxy": [
+    152,
+    134,
+    785,
+    325
+  ],
+  "unobscured_grid_exact_percent": 100.0,
+  "unobscured_grid_identical": true,
+  "within_8_rgb_percent": {
+    "whole_client": 94.79,
+    "navigation": 93.17,
+    "plate_thumbnail": 93.05,
+    "slicing_result": 88.62,
+    "layer_slider": 96.26,
+    "move_slider": 98.85,
+    "toolpaths": 90.83
+  }
+}

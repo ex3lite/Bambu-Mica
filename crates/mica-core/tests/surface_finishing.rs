@@ -21,10 +21,31 @@ fn cube() -> TriangleMesh {
     mesh
 }
 
+fn studio_surface_settings(width: f64, height: f64, nozzle: f64) -> PrintSettings {
+    use mica_core::settings::{FloatOrPercent, TopOnePerimeter};
+
+    let mut s = PrintSettings::core_one_hf04_speed_pla();
+    s.adhesion.studio_bbl = true;
+    s.adhesion.orca = true;
+    s.perimeter_generator = PerimeterGenerator::Classic;
+    s.perimeters = 2;
+    s.top_one_perimeter = TopOnePerimeter::TopmostOnly;
+    s.top_fill_pattern = Pattern::MonotonicLines;
+    s.infill_overlap = FloatOrPercent::Percent(15.);
+    s.nozzle_diameter = nozzle;
+    s.first_layer_height = height;
+    s.layer_height = height;
+    s.complete_layer_heights = true;
+    s.external_perimeter_extrusion_width = width;
+    s.perimeter_extrusion_width = width;
+    s.solid_infill_extrusion_width = width;
+    s.top_infill_extrusion_width = width;
+    s
+}
+
 #[test]
 fn studio_cube_top_monotonic_lines_match_spacing_phase_and_wall_clearance() {
     use mica_core::geometry::SCALE;
-    use mica_core::settings::{FloatOrPercent, TopOnePerimeter};
 
     // First directed deposition and pitch along the starting wall, measured in
     // docs/preview/marlin/{p1s,a1-mini}/studio.gcode (Linux Studio 2.9.2).
@@ -52,22 +73,7 @@ fn studio_cube_top_monotonic_lines_match_spacing_phase_and_wall_clearance() {
     ] {
         let mut mesh = cube();
         mesh.place_on_bed(center.0, center.1);
-        let mut s = PrintSettings::core_one_hf04_speed_pla();
-        s.adhesion.studio_bbl = true;
-        s.adhesion.orca = true;
-        s.perimeter_generator = PerimeterGenerator::Classic;
-        s.perimeters = 2;
-        s.top_one_perimeter = TopOnePerimeter::TopmostOnly;
-        s.top_fill_pattern = Pattern::MonotonicLines;
-        s.infill_overlap = FloatOrPercent::Percent(15.);
-        s.nozzle_diameter = nozzle;
-        s.first_layer_height = height;
-        s.layer_height = height;
-        s.complete_layer_heights = true;
-        s.external_perimeter_extrusion_width = width;
-        s.perimeter_extrusion_width = width;
-        s.solid_infill_extrusion_width = width;
-        s.top_infill_extrusion_width = width;
+        let s = studio_surface_settings(width, height, nozzle);
         let object = prepare_object(&mesh, &s).unwrap();
         let last = object.layer_count() - 1;
         let layers = object.toolpaths(last..last + 1);
@@ -107,6 +113,71 @@ fn studio_cube_top_monotonic_lines_match_spacing_phase_and_wall_clearance() {
         }
     }
 }
+#[test]
+fn studio_hole_top_monotonic_lines_follow_both_sides_in_print_order() {
+    use mica_core::geometry::SCALE;
+
+    // Directed top-surface depositions on the final layer of the Studio
+    // through-hole oracles. Other roles, including the intervening gap fill,
+    // are excluded from these indices.
+    for (width, height, nozzle, center, count, sample) in [
+        (
+            0.62,
+            0.30,
+            0.6,
+            (90., 90.),
+            62,
+            [
+                (0, (99.384, 81.705), (98.295, 80.616)),
+                (15, (86.509, 80.616), (91.551, 85.658)),
+                (31, (94.342, 88.449), (99.384, 93.491)),
+            ],
+        ),
+        (
+            0.42,
+            0.20,
+            0.4,
+            (128., 126.),
+            94,
+            [
+                (0, (137.583, 134.815), (136.815, 135.583)),
+                (24, (129.421, 130.178), (124.017, 135.583)),
+                (47, (131.66, 128.472), (137.583, 122.55)),
+            ],
+        ),
+    ] {
+        let mut mesh = TriangleMesh::load_stl(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../tests/models/hole_block.stl"
+        ))
+        .unwrap();
+        mesh.place_on_bed(center.0, center.1);
+        let mut s = studio_surface_settings(width, height, nozzle);
+        s.gcode_resolution = 0.0125;
+        let object = prepare_object(&mesh, &s).unwrap();
+        let last = object.layer_count() - 1;
+        let layers = object.toolpaths(last..last + 1);
+        let lines: Vec<_> = layers[0]
+            .paths
+            .iter()
+            .filter(|p| p.role == Role::TopSolidInfill)
+            .collect();
+        assert_eq!(lines.len(), count);
+        for (i, start, end) in sample {
+            for (p, xy) in [
+                (lines[i].points[0], start),
+                (*lines[i].points.last().unwrap(), end),
+            ] {
+                assert!(
+                    (p.x as f64 / SCALE - xy.0).abs() < 0.001
+                        && (p.y as f64 / SCALE - xy.1).abs() < 0.001,
+                    "nozzle {nozzle} line {i}: {p:?}, expected {xy:?}"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn fuzzy_skin_statistics_and_boundary_selection() {
     let base = vec![

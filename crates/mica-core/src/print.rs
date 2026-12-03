@@ -500,7 +500,7 @@ pub(crate) fn prepare_with_source(
                     s.slice_closing_radius,
                     // Without the loaded mesh Mica's vertices are not PrusaSlicer's, and its
                     // edge-crossing rounding (`floor(p + 1)`) would flip on near-integer noise.
-                    crate::slice::SliceRounding::Nearest,
+                    crate::slice::SliceRounding::for_placed_mesh(s.adhesion.studio_bbl),
                     observer,
                 )
             }

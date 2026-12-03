@@ -33,12 +33,12 @@ fn bounds(viewport: Rect) -> Rect {
 
 fn text(ui: &Ui, r: Rect, x: f32, value: &str, bold: bool) {
     let font = if bold {
-        theme::semibold(15.75)
+        theme::semibold(15.5)
     } else {
         theme::sans(15.)
     };
     ui.painter().with_clip_rect(r).text(
-        pos2(r.left() + x, r.center().y),
+        pos2(r.left() + x, r.center().y + 1.),
         Align2::LEFT_CENTER,
         value,
         font,
@@ -69,22 +69,45 @@ fn chevron(ui: &Ui, center: Pos2, width: f32, height: f32) {
     }
 }
 
+const SCHEMES: [ColorMode; 11] = [
+    ColorMode::Summary,
+    ColorMode::Feature,
+    ColorMode::ColorPrint,
+    ColorMode::Speed,
+    ColorMode::Height,
+    ColorMode::Width,
+    ColorMode::VolumetricFlow,
+    ColorMode::LayerTimeLog,
+    ColorMode::Fan,
+    ColorMode::AuxiliaryFan,
+    ColorMode::Temperature,
+];
+
 fn scheme_name(mode: ColorMode) -> &'static str {
     match mode {
         ColorMode::Feature => "Line Type",
-        ColorMode::Tool => "Tool",
-        ColorMode::ColorPrint => "Filament",
+        ColorMode::ColorPrint | ColorMode::Tool => "Filament",
         ColorMode::Height => "Layer Height",
         ColorMode::Width => "Line Width",
         ColorMode::Fan => "Fan Speed",
         ColorMode::VolumetricFlow => "Flow",
         ColorMode::LayerTimeLog => "Layer Time",
-        ColorMode::LayerTime => "Layer Time (linear)",
         other => other.label(),
     }
 }
 
-fn scheme(ui: &mut Ui, view: &mut View) {
+fn select_scheme(view: &mut View, mode: ColorMode) {
+    // Studio's feature reset affects extrusions, leaving travel and point markers alone.
+    if matches!(mode, ColorMode::Feature | ColorMode::ColorPrint) {
+        view.mask |= ((1 << crate::preview::ROLE_COUNT) - 1) & !(1 << TRAVEL);
+    }
+    if mode == ColorMode::ColorPrint {
+        view.tool_mask = u32::MAX;
+    }
+    view.color = mode;
+}
+
+fn scheme(ui: &mut Ui, view: &mut View, show_auxiliary_fan: bool) {
     let header = row(ui, 32.);
     text(
         ui,
@@ -100,35 +123,61 @@ fn scheme(ui: &mut Ui, view: &mut View) {
     text(ui, rect, 28., scheme_name(view.color), false);
     let response = ui.interact(rect, ui.scope_id().with("scheme"), Sense::click());
     egui::Popup::menu(&response)
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .width(rect.width())
         .gap(0.)
         .frame(
             egui::Frame::new()
-                .fill(Color32::from_gray(32))
-                .inner_margin(4),
+                .fill(Color32::from_black_alpha(205))
+                .inner_margin(egui::Margin {
+                    left: 8,
+                    right: 3,
+                    top: 6,
+                    bottom: 6,
+                }),
         )
         .show(|ui| {
+            ui.set_width(rect.width() - 11.);
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.spacing_mut().scroll = egui::style::ScrollStyle {
+                bar_width: 9.,
+                bar_inner_margin: 10.,
+                ..egui::style::ScrollStyle::solid()
+            };
+            ui.spacing_mut().scroll.fade.strength = 0.;
+            let visuals = ui.visuals_mut();
+            visuals.extreme_bg_color = Color32::TRANSPARENT;
+            visuals.widgets.inactive.bg_fill = Color32::from_gray(102);
+            visuals.widgets.hovered.bg_fill = Color32::from_gray(128);
+            visuals.widgets.active.bg_fill = Color32::from_gray(150);
             egui::ScrollArea::vertical()
-                .max_height(280.)
+                .id_salt("Studio schemes")
+                .max_height(8. * 22.)
                 .show(ui, |ui| {
-                    for mode in [
-                        ColorMode::Feature,
-                        ColorMode::ColorPrint,
-                        ColorMode::Speed,
-                        ColorMode::Height,
-                        ColorMode::Width,
-                        ColorMode::VolumetricFlow,
-                        ColorMode::LayerTimeLog,
-                        ColorMode::Fan,
-                        ColorMode::Temperature,
-                        ColorMode::ActualSpeed,
-                        ColorMode::Acceleration,
-                        ColorMode::LayerTime,
-                        ColorMode::Tool,
-                    ] {
-                        let label = egui::RichText::new(scheme_name(mode)).color(Color32::WHITE);
-                        if ui.selectable_label(mode == view.color, label).clicked() {
-                            view.color = mode;
+                    for mode in SCHEMES {
+                        if mode == ColorMode::AuxiliaryFan && !show_auxiliary_fan {
+                            continue;
+                        }
+                        let selected = mode == view.color
+                            || (mode == ColorMode::ColorPrint && view.color == ColorMode::Tool);
+                        let (item, pick) =
+                            ui.allocate_exact_size(vec2(ui.available_width(), 22.), Sense::click());
+                        if selected && response.clicked() {
+                            pick.scroll_to_me(None);
+                        }
+                        if selected {
+                            ui.painter().rect_filled(item, 0., GREEN);
+                        } else if pick.hovered() || pick.has_focus() {
+                            ui.painter().rect_stroke(
+                                item,
+                                0.,
+                                Stroke::new(1., GREEN),
+                                egui::StrokeKind::Inside,
+                            );
+                        }
+                        text(ui, item, 20., scheme_name(mode), false);
+                        if pick.clicked() {
+                            select_scheme(view, mode);
                             ui.close();
                         }
                     }
@@ -199,7 +248,7 @@ fn visibility_row(ui: &mut Ui, title: &str, color: Color32, mask: &mut u32, bit:
         response.on_hover_text(title);
     }
     ui.painter().galley(
-        pos2(r.left() + 32., r.center().y - label.size().y * 0.5),
+        pos2(r.left() + 32., r.center().y + 1. - label.size().y * 0.5),
         label,
         Color32::WHITE,
     );
@@ -208,7 +257,11 @@ fn visibility_row(ui: &mut Ui, title: &str, color: Color32, mask: &mut u32, bit:
 }
 
 fn check(ui: &Ui, r: Rect, checked: bool) {
-    let box_rect = Rect::from_center_size(r.left_center() + vec2(455., 0.), Vec2::splat(18.));
+    check_at(ui, r.left_center() + vec2(455., 0.), checked);
+}
+
+fn check_at(ui: &Ui, center: Pos2, checked: bool) {
+    let box_rect = Rect::from_center_size(center, Vec2::splat(18.));
     ui.painter()
         .rect_filled(box_rect, 0., Color32::from_gray(85));
     if checked {
@@ -245,33 +298,78 @@ fn role_name(p: &Preview, role: usize) -> &'static str {
     }
 }
 
-fn numeric_legend(ui: &mut Ui, view: &View, p: &Preview) {
+fn numeric_legend(ui: &mut Ui, view: &mut View, p: &Preview) {
     let mode = view.color;
-    let unit = mode.unit();
-    let label = if unit.is_empty() {
-        scheme_name(mode).into()
-    } else {
-        format!("{} ({unit})", scheme_name(mode))
+    let label = match mode {
+        ColorMode::LayerTimeLog => "Layer Time".to_owned(),
+        ColorMode::VolumetricFlow => "Volumetric flow rate (mm³/s)".to_owned(),
+        ColorMode::AuxiliaryFan => "AUX  Fan Speed (%)".to_owned(),
+        _ => format!("{} ({})", scheme_name(mode), mode.unit()),
     };
     heading(ui, &[(&label, 12.)]);
-    if let Some(range) = legend::raw_range(mode, p) {
-        let single = legend::single_value(mode, p);
-        let vals = if let Some(v) = single {
-            vec![v]
-        } else {
-            legend::ticks(range.min, range.max, 10, mode == ColorMode::LayerTimeLog)
+    if let Some(range) = legend::studio_range(view, p) {
+        let last = legend::STUDIO_RANGE.len() - 1;
+        let decimals = match mode {
+            ColorMode::Width | ColorMode::Height | ColorMode::VolumetricFlow => 2,
+            ColorMode::LayerTime | ColorMode::LayerTimeLog => 1,
+            _ => 0,
         };
-        let last = vals.len() - 1;
-        for (i, &v) in vals.iter().enumerate().rev() {
+        let values = legend::ticks(
+            range.min,
+            range.max,
+            last + 1,
+            mode == ColorMode::LayerTimeLog,
+        );
+        for i in (0..=last).rev() {
+            if (range.count == 1 && i != 0) || (range.count == 2 && i != 0 && i != last) {
+                continue;
+            }
             let r = row(ui, 24.);
-            let t = if last == 0 {
-                0.
+            let [red, green, blue] = legend::STUDIO_RANGE[i];
+            swatch(ui, r, Color32::from_rgb(red, green, blue));
+            let value = if i == 0 {
+                range.min
+            } else if i == last {
+                range.max
             } else {
-                i as f32 / last as f32
+                values[i]
             };
-            swatch(ui, r, theme::to_color32(legend::studio_gradient(t)));
-            text(ui, r, 32., &legend::tick_text(mode, v), false);
+            text(ui, r, 32., &format!("{value:.decimals$}"), false);
         }
+    }
+    if mode == ColorMode::Speed {
+        ui.add_space(6.);
+        heading(ui, &[("Options", 12.), ("Display", 265.)]);
+        let (r, response) = ui.allocate_exact_size(vec2(ui.available_width(), 24.), Sense::click());
+        if response.clicked() {
+            view.mask ^= 1 << TRAVEL;
+        }
+        text(ui, r, 12., "travel", false);
+        check_at(ui, r.left_center() + vec2(278., 0.), view.travel_visible());
+    }
+}
+
+fn summary_table(ui: &mut Ui, summary: &Summary) {
+    for (title, value) in [
+        (
+            "Total:",
+            format!(
+                "{:.2} m / {:.2} g",
+                summary.filament_mm / 1000.,
+                summary.grams
+            ),
+        ),
+        ("Cost:", format!("{:.2}", summary.cost)),
+        ("Total time:", short_time(summary.time_s)),
+    ] {
+        let r = row(ui, 22.).translate(vec2(0., -1.));
+        text(ui, r, 12., title, false);
+        let width = ui
+            .painter()
+            .layout_no_wrap(title.to_owned(), theme::sans(15.), Color32::WHITE)
+            .size()
+            .x;
+        text(ui, r, 20. + width, &value, false);
     }
 }
 
@@ -282,7 +380,40 @@ impl App {
         let summary = f.summary.clone();
         let stats = f.stats;
         let tool_colors = self.tool_colors_f32();
+        let vendor = self
+            .gcode
+            .as_ref()
+            .and_then(|doc| doc.printer.preset.as_ref())
+            .map_or(self.profiles.vendor, |(vendor, _)| *vendor);
+        let show_auxiliary_fan = self
+            .profiles
+            .vendors
+            .get(vendor)
+            .is_some_and(|(key, bundle)| {
+                if !matches!(
+                    key.as_str(),
+                    "BBL" | mica_profiles::orca::discovery::STUDIO_BBL
+                ) {
+                    return false;
+                }
+                let crate::panels::profiles::Vendor::Orca(bundle) = bundle else {
+                    return false;
+                };
+                let bed = self
+                    .gcode
+                    .as_ref()
+                    .and_then(|d| d.bed.as_ref())
+                    .unwrap_or(&self.bed);
+                bundle
+                    .machine_model(&bed.name)
+                    .and_then(|model| model.get("support_side_panel_fan"))
+                    .and_then(|value| value.as_str())
+                    != Some("false")
+            });
         let view = &mut self.view;
+        if view.color == ColorMode::AuxiliaryFan && !show_auxiliary_fan {
+            select_scheme(view, ColorMode::Feature);
+        }
         let bounds = bounds(viewport);
         if bounds.width() < 1. || bounds.height() < TITLE_H {
             return;
@@ -297,6 +428,9 @@ impl App {
             .default_size(bounds.size())
             .show(ctx, |ui| {
                 ui.set_width(bounds.width());
+                // Area remembers the folded height. Give its child scroll area room to
+                // grow again when the title is reopened or a larger legend is selected.
+                ui.set_max_height(bounds.height());
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 egui::Frame::new().fill(PANEL).show(ui, |ui| {
                     let (r, toggle) = ui.allocate_exact_size(
@@ -323,15 +457,20 @@ impl App {
                         .auto_shrink([false, true])
                         .show(ui, |ui| {
                             ui.set_width(WIDTH);
-                            scheme(ui, view);
+                            scheme(ui, view, show_auxiliary_fan);
                             match view.color {
+                                ColorMode::Summary => summary_table(ui, &summary),
                                 ColorMode::Feature => feature_table(ui, view, &p, &summary, &stats),
                                 ColorMode::ColorPrint | ColorMode::Tool => {
                                     filament_table(ui, view, &p, &summary, &tool_colors, &stats)
                                 }
                                 _ => numeric_legend(ui, view, &p),
                             }
-                            ui.add_space(8.);
+                            ui.add_space(if view.color == ColorMode::Summary {
+                                4.
+                            } else {
+                                8.
+                            });
                         });
                 });
             });

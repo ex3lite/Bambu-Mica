@@ -59,8 +59,8 @@
     }
   },
   "mica": {
-    "sha256": "d1d33bcff5dd626976a1420c23f84b60019b0af917408723c9d68bf4ca42b96b",
-    "bytes": 251679,
+    "sha256": "5a0c92f9bfde0b3a9233670149e2bceab4a0f770aec5006ced635356fdac7b26",
+    "bytes": 251680,
     "declared_model_time": "9m 1s",
     "declared_total_time": "15m 15s",
     "declared_filament_mm": 1237.51,
@@ -86,7 +86,7 @@
     ],
     "extrusion_moves": 3703,
     "arc_extrusion_moves": 0,
-    "summed_deposition_e_mm": 1206.10541,
+    "summed_deposition_e_mm": 1206.10539,
     "first_deposition": {
       "line": 906,
       "text": "G1 X118.857 Y135.143 E.68108",
@@ -135,6 +135,8 @@
     "mica_lines": 70,
     "same_endpoints_either_direction": 69,
     "same_direction_and_position_in_sequence": 69,
+    "ordered_endpoints_within_0_001_mm_per_axis": 70,
+    "max_ordered_endpoint_axis_error_mm": 0.001,
     "studio_feedrates_mm_min": [
       12000.0
     ],

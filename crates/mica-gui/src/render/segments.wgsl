@@ -5,8 +5,8 @@
 // Source: bambustudio@23a3375893 src/slic3r/GUI/GCodeRenderer/AdvancedRenderer.cpp :: AdvancedRenderer::initialize_triangular_prism
 // Changes: WGSL Studio path for Bambu profiles with capped four-sided extrusions, corner
 // joins and per-fragment camera-space lighting. Colours and visibility come from the preview.
-// G-code preview. The 32-byte records and their 8-byte attribute records (actual speed, flow,
-// temperature, acceleration as u16 fixed point) stay on the GPU in chunks (group 1); a draw
+// G-code preview. The 32-byte records and their 12-byte attribute records (actual speed, flow,
+// temperature, acceleration as u16 fixed point and auxiliary fan as f32) stay on the GPU in chunks (group 1); a draw
 // walks a chunk's list of visible record indices, so hidden roles and tools cost nothing.
 // Each move is drawn at one of three levels of detail (`render::toolpaths::Detail`):
 // - `vs_full` + `fs_full`: a six-sided tube with elliptical cross-section and smooth normals (the
@@ -37,7 +37,8 @@ struct Record {
     kind: u32,
 }
 @group(1) @binding(0) var<storage, read> records: array<Record>;
-@group(1) @binding(1) var<storage, read> attrs: array<vec2<u32>>;
+struct AttrRecord { speeds: u32, machine: u32, auxiliary_fan: f32 }
+@group(1) @binding(1) var<storage, read> attrs: array<AttrRecord>;
 // The chunk's visible records (indices into `records`), in record order.
 @group(1) @binding(2) var<storage, read> visible: array<u32>;
 // x: global index of the chunk's first move; y: chunk length (also the offset of its predecessor).
@@ -120,6 +121,7 @@ struct Move {
     height: f32,
     attributes: u32,
     extra: vec4<u32>,
+    auxiliary_fan: f32,
     // Record index in the whole preview.
     index: u32,
 }
@@ -133,7 +135,8 @@ fn fetch(instance: u32) -> Move {
     m.width = f32(r.size & 65535u) / 1000.0;
     m.height = f32(r.size >> 16u) / 1000.0;
     m.attributes = r.kind;
-    m.extra = vec4(at.x & 65535u, at.x >> 16u, at.y & 65535u, at.y >> 16u);
+    m.extra = vec4(at.speeds & 65535u, at.speeds >> 16u, at.machine & 65535u, at.machine >> 16u);
+    m.auxiliary_fan = at.auxiliary_fan;
     m.index = chunk.x + local;
     return m;
 }
@@ -154,6 +157,7 @@ fn color_of(m: Move, studio: bool) -> vec3<f32> {
         var value = m.width;
         if mode == 2u { value = f32(m.attributes >> 16u); }
         if mode == 3u { value = f32((m.attributes >> 9u) & 127u); }
+        if mode == 14u { value = m.auxiliary_fan; }
         if mode == 5u { value = m.height; }
         if mode == 6u { value = layer_values[layer_of(m.index)]; }
         if mode == 7u { value = f32(m.extra.x) / 10.0; }

@@ -1,0 +1,41 @@
+{
+  "studio_version": "02.09.02.62",
+  "model": "offcentre.stl",
+  "model_sha256": "5647eed1279eb9b41f3315f61c5ec96df13da2ad1460161b5d5504f4501924f2",
+  "printer": "Bambu Lab A1 mini 0.6 nozzle",
+  "process": "0.30mm Standard @BBL A1M 0.6 nozzle",
+  "filaments": [
+    "Bambu PLA Basic @BBL A1M"
+  ],
+  "plate": "Textured PEI Plate",
+  "gcode_flavor": "marlin",
+  "nozzle_mm": 0.6,
+  "layers": 33,
+  "first_layer_z_mm": 0.3,
+  "last_layer_z_mm": 9.9,
+  "estimated_time_s": 652,
+  "filament_weight_g": 2.62,
+  "filament_length_mm": 864.05,
+  "object_bbox_xy_mm": [
+    80.0,
+    80.0,
+    100.00000000000001,
+    100.00000000000001
+  ],
+  "project_instance_transform_3mf": [
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    0.0,
+    0.0,
+    0.0,
+    1.0,
+    90.0,
+    90.0,
+    5.0
+  ],
+  "gcode_sha256": "39d2ba37b44d35189d8202c63e6b345f330295f4325de7b4bb5af840f461cef6",
+  "plate_package_gcode_md5": "97971e4f6bca008853ecd66db6dbe2c3"
+}

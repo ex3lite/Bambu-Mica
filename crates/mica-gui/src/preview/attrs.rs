@@ -6,7 +6,7 @@
 
 //! Extra per-record attributes for the preview colour modes that the 32-byte record cannot hold:
 //! simulated actual speed, volumetric flow, nozzle temperature and the emitted acceleration.
-//! They live in `attrs.bin` next to `preview.bin`, one 8-byte [`Attr`] per record in the same
+//! They live in `attrs.bin` next to `preview.bin`, one 12-byte [`Attr`] per record in the same
 //! order, and are read with the records batch by batch (never kept whole in CPU memory; the
 //! renderer holds both on the GPU, `render::toolpaths`), so switching colour modes needs no
 //! re-slice or re-parse.
@@ -15,15 +15,17 @@ use super::{Segment, TOWER, TRAVEL};
 use bytemuck::{Pod, Zeroable};
 use mica_core::{config::Config, settings::PrintSettings, toolpath::Role};
 
-/// 8 bytes per record. Fixed-point: `actual` 0.1 mm/s, `flow` 0.01 mm³/s, `temp` 0.1 °C,
+/// 12 bytes per record. Fixed-point: `actual` 0.1 mm/s, `flow` 0.01 mm³/s, `temp` 0.1 °C,
 /// `accel` mm/s² (0 = the printer gets no acceleration commands).
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Attr {
     pub actual: u16,
     pub flow: u16,
     pub temp: u16,
     pub accel: u16,
+    /// Last commanded auxiliary fan percentage (Bambu P2 or P10).
+    pub aux_fan: f32,
 }
 impl Attr {
     pub fn new(actual: f64, flow: f64, temp: f64, accel: f64) -> Self {
@@ -33,6 +35,7 @@ impl Attr {
             flow: q(flow, 100.),
             temp: q(temp, 10.),
             accel: q(accel, 1.),
+            aux_fan: 0.,
         }
     }
     pub fn actual(&self) -> f32 {
@@ -431,7 +434,7 @@ mod tests {
     #[test]
     fn packing_round_trips() {
         let a = Attr::new(123.45, 15.678, 215., 4000.);
-        assert_eq!(SIZE, 8);
+        assert_eq!(SIZE, 12);
         assert!((a.actual() - 123.4).abs() < 0.11);
         assert!((a.flow() - 15.68).abs() < 0.006);
         assert_eq!(a.temp(), 215.);

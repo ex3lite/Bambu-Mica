@@ -333,10 +333,19 @@ def final_top_lines(studio_moves, mica_moves):
     a, b = [endpoints(line) for line in left], [endpoints(line) for line in right]
     undirected_a = Counter(tuple(sorted(segment)) for segment in a)
     undirected_b = Counter(tuple(sorted(segment)) for segment in b)
+    # Endpoints are rounded to the source file's mm precision. Compare the
+    # corresponding start and end separately, preserving order and direction.
+    axis_errors = [
+        round(max(abs(x - y) for p, q in zip(first, second)
+                  for x, y in zip(p, q)), 6)
+        for first, second in zip(a, b)
+    ]
     return {
         'studio_lines': len(left), 'mica_lines': len(right),
         'same_endpoints_either_direction': sum((undirected_a & undirected_b).values()),
         'same_direction_and_position_in_sequence': sum(x == y for x, y in zip(a, b)),
+        'ordered_endpoints_within_0_001_mm_per_axis': sum(error <= 0.001 for error in axis_errors),
+        'max_ordered_endpoint_axis_error_mm': max(axis_errors, default=None),
         'studio_feedrates_mm_min': sorted({line['f_mm_min'] for line in left}),
         'mica_feedrates_mm_min': sorted({line['f_mm_min'] for line in right}),
     }

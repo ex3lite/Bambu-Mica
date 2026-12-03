@@ -8,7 +8,7 @@ use crate::{app::App, theme};
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
 
 /// IBM Plex size matching the widths of Studio's 14-point GTK process labels at 1×.
-pub(super) const TEXT_SIZE: f32 = 15.2;
+pub(super) const TEXT_SIZE: f32 = 14.75;
 
 #[derive(Clone, Copy)]
 pub(super) enum Icon {
@@ -278,7 +278,7 @@ pub(super) fn preset(
 ) -> (egui::Response, Option<PresetAction>) {
     let p = theme::of(ui);
     let (row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 26.), Sense::hover());
-    let field = Rect::from_min_max(row.min + Vec2::new(28., 0.), row.max - Vec2::new(63., 0.));
+    let field = Rect::from_min_max(row.min + Vec2::new(28., 0.), row.max - Vec2::new(66., 0.));
     let response = ui.interact(
         field,
         ui.make_persistent_id("process preset"),

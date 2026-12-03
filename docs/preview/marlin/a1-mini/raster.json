@@ -1,13 +1,13 @@
 {
   "studio_gcode_sha256": "8d592d754a1c48ccc452292de0f9cf8c8e36234401cc17beee1f02196d661c67",
-  "mica_gcode_sha256": "e89132854ba203dbf2d687a5948dcf18272bec738c81d3972b7a030f08ad9253",
+  "mica_gcode_sha256": "35481cf611afb71680243d22b658ce4395c9919f5afa86da8ab225cd0972c63e",
   "own_slice_4x": {
     "size_px": [
       1440,
       941
     ],
     "studio_sha256": "b67ad838903248d5fc28cffc1bbc8cb33d3a9ac2ba2280c5d4fad071effdcb6c",
-    "mica_sha256": "8e5749992e78bb4e335e8cdfd9afdeab2e78cd9acf120d63b9b54babd70e2aee",
+    "mica_sha256": "97302e8b55caf754a86808233b8323ec756301b782cafdf971729ee730baec58",
     "studio_part_xyxy_exclusive": [
       288,
       334,
@@ -35,22 +35,23 @@
     "unobscured_grid_exact_percent": 100.0,
     "unobscured_grid_identical": true,
     "within_8_rgb_percent": {
-      "whole_client": 95.92,
-      "navigation": 92.79,
-      "plate_thumbnail": 93.39,
-      "slicing_result": 90.15,
-      "layer_slider": 98.51,
-      "move_slider": 99.01,
+      "whole_client": 96.01,
+      "navigation": 93.17,
+      "plate_thumbnail": 93.45,
+      "slicing_result": 90.51,
+      "layer_slider": 98.16,
+      "move_slider": 98.99,
       "toolpaths": 90.65
     }
   },
+  "prior_commit": "df33e27fb5cf0cecf206deabe26ff9ed3877a50f",
   "own_slice_1x": {
     "size_px": [
       1440,
       941
     ],
     "studio_sha256": "b67ad838903248d5fc28cffc1bbc8cb33d3a9ac2ba2280c5d4fad071effdcb6c",
-    "mica_sha256": "9f809fb35efd6cb194aded18132d9c3165ce567004dabff663201890229ab65f",
+    "mica_sha256": "653819b1341307d11e7cd3a1beaa5370f3fa757bf51c56da052db19b5105bd07",
     "studio_part_xyxy_exclusive": [
       288,
       334,
@@ -78,12 +79,12 @@
     "unobscured_grid_exact_percent": 100.0,
     "unobscured_grid_identical": true,
     "within_8_rgb_percent": {
-      "whole_client": 96.4,
-      "navigation": 92.79,
-      "plate_thumbnail": 93.39,
-      "slicing_result": 90.15,
-      "layer_slider": 98.51,
-      "move_slider": 99.01,
+      "whole_client": 96.49,
+      "navigation": 93.17,
+      "plate_thumbnail": 93.45,
+      "slicing_result": 90.51,
+      "layer_slider": 98.16,
+      "move_slider": 98.99,
       "toolpaths": 96.15
     }
   },
@@ -93,7 +94,7 @@
       941
     ],
     "studio_sha256": "b67ad838903248d5fc28cffc1bbc8cb33d3a9ac2ba2280c5d4fad071effdcb6c",
-    "mica_sha256": "cd9ddf6a6a22329e6955d027398adaf5a65802ed04c129892bb92a7464c7a845",
+    "mica_sha256": "4cd73dd5e8d21105413d7e5f156955bc2e1b54fd4e24d4e69696afcee19d6c02",
     "studio_part_xyxy_exclusive": [
       288,
       334,
@@ -121,12 +122,12 @@
     "unobscured_grid_exact_percent": 100.0,
     "unobscured_grid_identical": true,
     "within_8_rgb_percent": {
-      "whole_client": 92.08,
-      "navigation": 92.26,
+      "whole_client": 92.09,
+      "navigation": 92.52,
       "plate_thumbnail": 0.79,
-      "slicing_result": 87.43,
-      "layer_slider": 98.51,
-      "move_slider": 92.05,
+      "slicing_result": 87.46,
+      "layer_slider": 98.16,
+      "move_slider": 91.8,
       "toolpaths": 90.65
     }
   },
@@ -136,7 +137,7 @@
       941
     ],
     "studio_sha256": "b67ad838903248d5fc28cffc1bbc8cb33d3a9ac2ba2280c5d4fad071effdcb6c",
-    "mica_sha256": "f317049c81734708ab3319ee6b55e454f39737f6668759368bc1ca252a7dd7af",
+    "mica_sha256": "d116bd4a94efa2336e92ab3703235c4137b1932f047ae22cf71ed94dc2de949e",
     "studio_part_xyxy_exclusive": [
       288,
       334,
@@ -164,12 +165,12 @@
     "unobscured_grid_exact_percent": 100.0,
     "unobscured_grid_identical": true,
     "within_8_rgb_percent": {
-      "whole_client": 92.56,
-      "navigation": 92.26,
+      "whole_client": 92.57,
+      "navigation": 92.52,
       "plate_thumbnail": 0.79,
-      "slicing_result": 87.43,
-      "layer_slider": 98.51,
-      "move_slider": 92.05,
+      "slicing_result": 87.46,
+      "layer_slider": 98.16,
+      "move_slider": 91.8,
       "toolpaths": 96.15
     }
   },

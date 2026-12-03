@@ -4,7 +4,7 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/GCodeProcessor.cpp :: GCodeProcessor::process_tags
 // Source: prusaslicer@b028299c77 src/libslic3r/ExtrusionRole.cpp :: string_to_gcode_extrusion_role
 // Source: bambustudio@23a3375893 src/libslic3r/GCode/GCodeProcessor.cpp :: GCodeProcessor::process_tags, GCodeProcessor::run_post_process
-// Source: bambustudio@23a3375893 src/libslic3r/GCode/GCodeProcessor.cpp :: process_G1, process_G2_G3, store_move_vertex
+// Source: bambustudio@23a3375893 src/libslic3r/GCode/GCodeProcessor.cpp :: process_G1, process_G2_G3, process_M106, process_M107, store_move_vertex
 // Changes: Read Studio's FEATURE roles, layer metadata, wipe, E-only retract/unretract and
 // closed exterior wall seam events into the same preview stream for generated and opened G-code.
 // Source: orca@8500fcdcca src/libslic3r/ExtrusionEntity.cpp :: ExtrusionEntity::string_to_role
@@ -593,7 +593,7 @@ pub struct Parsed {
 struct LayerBuf {
     segments: Vec<Segment>,
     moves: Vec<Move>,
-    temps: Vec<f64>,
+    temps_and_aux: Vec<(f64, f32)>,
     z: Option<f32>,
     extrusions: usize,
     /// Records of this layer already written (a chunked layer).
@@ -611,6 +611,7 @@ struct State<'a> {
     feed: f64,
     tool: usize,
     fan: f64,
+    aux_fan: f32,
     temps: [f64; 16],
     accel_print: f64,
     accel_travel: f64,
@@ -642,13 +643,16 @@ impl State<'_> {
             .layer
             .segments
             .iter()
-            .zip(&self.layer.temps)
-            .map(|(s, &temp)| {
+            .zip(&self.layer.temps_and_aux)
+            .map(|(s, &(temp, aux_fan))| {
                 if matches!(
                     s.role(),
                     preview::SEAM | preview::RETRACT | preview::UNRETRACT
                 ) {
-                    return Attr::new(0., 0., temp, 0.);
+                    return Attr {
+                        aux_fan,
+                        ..Attr::new(0., 0., temp, 0.)
+                    };
                 }
                 let actual = planned.next().unwrap();
                 let m = moves.next().unwrap();
@@ -656,7 +660,10 @@ impl State<'_> {
                 if actual > 0. {
                     time += length / actual;
                 }
-                Attr::new(actual, attrs::volumetric(s), temp, m.accel)
+                Attr {
+                    aux_fan,
+                    ..Attr::new(actual, attrs::volumetric(s), temp, m.accel)
+                }
             })
             .collect();
         let z = self.layer.z.unwrap_or(self.pos[2] as f32);
@@ -670,7 +677,7 @@ impl State<'_> {
         )?;
         self.layer.segments.clear();
         self.layer.moves.clear();
-        self.layer.temps.clear();
+        self.layer.temps_and_aux.clear();
         self.layer.written = true;
         Ok(())
     }
@@ -715,7 +722,9 @@ impl State<'_> {
             segment.b[2] = self.startup_height;
         }
         self.layer.segments.push(segment);
-        self.layer.temps.push(self.temps[self.tool.min(15)]);
+        self.layer
+            .temps_and_aux
+            .push((self.temps[self.tool.min(15)], self.aux_fan));
         if self.layer.segments.len() >= LAYER_CHUNK {
             self.flush()?;
         }
@@ -870,6 +879,7 @@ pub(super) fn parse_with_estimator(
         feed: 25.,
         tool: 0,
         fan: 0.,
+        aux_fan: 0.,
         temps: [0.; 16],
         accel_print: 0.,
         accel_travel: 0.,
@@ -1031,15 +1041,16 @@ pub(super) fn parse_with_estimator(
                 s.relative_e = true;
                 Ok(())
             }
-            (b'M', 106) => {
-                if matches!(param(l, b'P'), None | Some(0.)) {
-                    s.fan = param(l, b'S').map_or(100., |v| (v / 255. * 100.).clamp(0., 100.));
-                }
-                Ok(())
-            }
-            (b'M', 107) => {
-                if matches!(param(l, b'P'), None | Some(0.)) {
-                    s.fan = 0.;
+            (b'M', cmd @ (106 | 107)) => {
+                let speed = if cmd == 107 {
+                    0.
+                } else {
+                    param(l, b'S').map_or(100., |v| (v / 255. * 100.).clamp(0., 100.))
+                };
+                match (s.options.bambu_tags, param(l, b'P')) {
+                    (_, None) | (false, Some(0.)) | (true, Some(1.)) => s.fan = speed,
+                    (true, Some(2. | 10.)) => s.aux_fan = speed as f32,
+                    _ => {}
                 }
                 Ok(())
             }

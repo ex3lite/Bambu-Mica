@@ -731,6 +731,7 @@ impl App {
         // Dark unless the user explicitly chose light or to follow the system (a first run
         // and the old `system` value both resolve to dark).
         let mode = theme::Choice::from_name(&prefs.theme).resolve(ctx.system_theme());
+        theme::workspace_fonts(ctx, profiles.is_bambu());
         theme::apply(ctx, mode);
         let mut plates = Plates::new(bed.max - bed.min);
         plates.set_bed(&bed);
@@ -4726,6 +4727,11 @@ impl App {
     /// The whole window. Shared by the eframe app and the headless screenshot.
     pub fn show(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
+        let bambu = self.gcode.as_ref().map_or_else(
+            || self.profiles.is_bambu(),
+            |doc| doc.origin.vendor == Some("Bambu Lab"),
+        );
+        theme::workspace_fonts(&ctx, bambu);
         // The quick tour takes the keyboard first and draws over everything last.
         let touring = self.tour_begin_frame(&ctx);
         self.show_window(ui, touring);

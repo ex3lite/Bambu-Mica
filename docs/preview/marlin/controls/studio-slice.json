@@ -15,7 +15,7 @@
   "last_layer_z_mm": 20.0,
   "estimated_time_s": 906,
   "filament_weight_g": 3.72,
-  "filament_length_mm": 1227.58,
+  "filament_length_mm": 1227.67,
   "object_bbox_xy_mm": [
     117.99999000000001,
     117.99999000000001,
@@ -36,6 +36,6 @@
     128.0,
     10.0
   ],
-  "gcode_sha256": "295bec0824d2894838aee7d1a46efd4cb7acbfe7a3fb7bb2495b212fabdccd16",
-  "plate_package_gcode_md5": "c263be05aeeca9253018ec8a121b353d"
+  "gcode_sha256": "774457d6cb6d9f80bb834c6377ebcf61e34abcc5ce701bcb280bf02499a299cb",
+  "plate_package_gcode_md5": "fcbe4ea09ff2bf1dc3857bba0b03ed91"
 }

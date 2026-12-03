@@ -48,6 +48,8 @@
 //! `--place X,Y` puts the selected (else the first) object's centre at that bed position before
 //! the camera frames it; `--command move-inside` then runs Move inside on it. A `--state sliced`
 //! slice that fails shows the window's failed-slice state.
+//! Repeat `--click X,Y` to operate several controls in order, for example to open a menu
+//! and then select an item. Every click goes through the normal egui input path.
 //! `--zoom` and `--orbit` adjust the camera after the framing flags (closer by `F`; angles in
 //! degrees).
 //! `--color-by` picks the preview colour scheme (`feature`, `height`, `width`, `speed`,
@@ -213,7 +215,7 @@ struct Args {
     /// The ring of the scripted drag: 0 = X, 1 = Y, 2 = Z (default).
     ring_axis: Option<usize>,
     /// A click (press + release) at this point before the final passes.
-    click: Option<[f32; 2]>,
+    clicks: Vec<[f32; 2]>,
     /// Text typed after the click, committed with Enter (`--type 200`).
     typed: Option<String>,
     /// A left drag from one point to another with intermediate moves, released before the
@@ -594,7 +596,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--click" => {
                 let v = value(&mut iter, "--click")?;
                 let (x, y) = v.split_once(',').ok_or("--click needs X,Y")?;
-                a.click = Some([
+                a.clicks.push([
                     x.trim().parse().map_err(|_| "bad click x")?,
                     y.trim().parse().map_err(|_| "bad click y")?,
                 ]);
@@ -2224,7 +2226,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let script = Script {
         pan: a.pan,
         pointer: a.pointer,
-        click: a.click,
+        clicks: a.clicks.clone(),
         typed: a.typed.clone(),
         drag_ring: a.drag_ring,
         ring_axis: a.ring_axis.unwrap_or(2),
@@ -2715,7 +2717,7 @@ struct Crop {
 struct Script {
     pan: Option<[f32; 2]>,
     pointer: Option<[f32; 2]>,
-    click: Option<[f32; 2]>,
+    clicks: Vec<[f32; 2]>,
     /// Typed after the click: the text on one pass, Enter pressed and released on the next two.
     typed: Option<String>,
     drag_ring: Option<(f32, f32)>,
@@ -2854,25 +2856,23 @@ impl Script {
                 _ => vec![egui::Event::PointerMoved(target)],
             };
         }
-        if let Some(c) = self.click {
-            let c = at(c);
-            // The click goes in the middle (earlier when text follows); hover afterwards.
-            let mid = if self.typed.is_some() {
-                passes / 2 - 2
-            } else {
-                passes / 2
-            };
-            if pass + 2 == mid {
-                return vec![egui::Event::PointerMoved(c)];
-            }
-            if pass + 1 == mid {
-                return vec![button(c, true)];
-            }
-            if pass == mid {
-                return vec![button(c, false)];
-            }
-            if pass < mid {
-                return vec![];
+        if !self.clicks.is_empty() {
+            // Each extra click has four passes: hover, press, release, settle.
+            // Keep the first click and subsequent text at the same offsets as a single click.
+            let extra = (self.clicks.len() - 1) * 4;
+            let first = (passes - extra) / 2 - if self.typed.is_some() { 2 } else { 0 };
+            let mid = first + extra;
+            if pass <= mid {
+                let Some(step) = (pass + 2).checked_sub(first) else {
+                    return vec![];
+                };
+                let pos = at(self.clicks[step / 4]);
+                return match step % 4 {
+                    0 => vec![egui::Event::PointerMoved(pos)],
+                    1 => vec![button(pos, true)],
+                    2 => vec![button(pos, false)],
+                    _ => vec![],
+                };
             }
             if let Some(text) = &self.typed {
                 let enter = |pressed| egui::Event::Key {
@@ -2958,13 +2958,17 @@ async fn render(
         14
     } else if script.typed.is_some() {
         12
-    } else if script.click.is_some() || script.drag_ring.is_some() || script.right_click.is_some() {
+    } else if !script.clicks.is_empty()
+        || script.drag_ring.is_some()
+        || script.right_click.is_some()
+    {
         7
     } else if script.settle.is_some() {
         12
     } else {
         4
     };
+    let passes = passes + 4 * script.clicks.len().saturating_sub(1);
     let mut ring: Option<(egui::Pos2, egui::Pos2)> = None;
     for pass in 0..passes {
         if pass == 1
@@ -3292,7 +3296,7 @@ mod tests {
     fn scripted_events() {
         let s = Script {
             pan: None,
-            click: Some([10., 20.]),
+            clicks: vec![[10., 20.]],
             pointer: Some([30., 40.]),
             typed: None,
             drag_ring: None,
@@ -3320,6 +3324,17 @@ mod tests {
             [egui::Event::PointerButton { pressed: false, .. }]
         ));
         assert!(matches!(s.events(6, 7, None)[..], [egui::Event::PointerMoved(p)] if p.x == 30.));
+        let menu = Script {
+            clicks: vec![[10., 20.], [50., 70.]],
+            ..Default::default()
+        };
+        assert!(
+            matches!(menu.events(3, 11, None)[..], [egui::Event::PointerButton { pos, pressed: false, .. }] if pos.x == 10.)
+        );
+        assert!(menu.events(4, 11, None).is_empty());
+        assert!(
+            matches!(menu.events(7, 11, None)[..], [egui::Event::PointerButton { pos, pressed: false, .. }] if pos.x == 50.)
+        );
         let ring = Some((egui::Pos2::new(0., 0.), egui::Pos2::new(100., 0.)));
         let d = Script {
             drag_ring: Some((45., 1.)),
@@ -3333,7 +3348,7 @@ mod tests {
         assert!(matches!(d.events(6, 7, ring)[..], [egui::Event::PointerMoved(p)] if p.x == 100.));
         // `--type`: 12 passes, the click ends at pass 4, the text goes in at 6, Enter at 7 / 8.
         let t = Script {
-            click: Some([10., 20.]),
+            clicks: vec![[10., 20.]],
             typed: Some("200".into()),
             ..Default::default()
         };

@@ -169,18 +169,36 @@ M83
 ; LINE_WIDTH: 0.5
 T1000
 G1 X10 Y10 Z0.2 F3000
+M106 P1 S255
+M106 P2 S178
+M106 P3 S255
 G1 X20 Y10 E1
 ; CHANGE_LAYER
 ; Z_HEIGHT: 0.4
 ; LAYER_HEIGHT: 0.2
 ; FEATURE: Top surface
 G1 Z0.4
+M107 P1
+M106 P10 S51
 G1 X10 Y10 E1
 ; EXECUTABLE_BLOCK_END
 ";
     let path = temp_file("studio.gcode", gcode.as_bytes());
     let doc = open(&path).unwrap();
     let preview = &doc.finished.preview;
+    let mut fans = Vec::new();
+    preview
+        .read_batches_with_attrs(0..preview.count, |segments, attrs| {
+            fans.extend(segments.iter().zip(attrs).filter_map(|(s, a)| {
+                crate::preview::is_extrusion(s.role()).then_some((s.fan(), a.aux_fan))
+            }));
+        })
+        .unwrap();
+    assert_eq!(fans.len(), 2);
+    assert_eq!(fans[0].0, 100);
+    assert!((fans[0].1 - 100. * 178. / 255.).abs() < 0.001);
+    assert_eq!(fans[1], (0, 20.));
+    assert_eq!(preview.stats.aux_fan.count, 2);
     assert_eq!(doc.scan.layer_tags, 2);
     assert_eq!(
         doc.origin.generator.as_deref(),

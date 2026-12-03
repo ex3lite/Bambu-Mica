@@ -132,16 +132,6 @@ pub const STUDIO_RANGE: [[u8; 3]; 10] = [
     [0, 255, 0],
 ];
 
-/// Linear filtering of Studio's one-dimensional RGBA8 range texture, clamped at both edges.
-pub fn studio_gradient(t: f32) -> [f32; 3] {
-    let last = STUDIO_RANGE.len() - 1;
-    let x = (t * STUDIO_RANGE.len() as f32 - 0.5).clamp(0., last as f32);
-    let lo = x as usize;
-    let a = STUDIO_RANGE[lo];
-    let b = STUDIO_RANGE[(lo + 1).min(last)];
-    std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * x.fract()) / 255.)
-}
-
 pub const TOOLS: [[u8; 3]; 8] = [
     [255, 125, 56],
     [65, 180, 240],
@@ -318,6 +308,7 @@ pub fn raw_range(mode: ColorMode, preview: &Preview) -> Option<super::stats::Ran
     let r = match mode {
         ColorMode::Speed => s.speed,
         ColorMode::Fan => s.fan,
+        ColorMode::AuxiliaryFan => s.aux_fan,
         ColorMode::Width => s.width,
         ColorMode::Height => s.height,
         ColorMode::LayerTime | ColorMode::LayerTimeLog => s.layer_time,
@@ -325,9 +316,21 @@ pub fn raw_range(mode: ColorMode, preview: &Preview) -> Option<super::stats::Ran
         ColorMode::VolumetricFlow => s.flow,
         ColorMode::Temperature => s.temp,
         ColorMode::Acceleration => s.accel,
-        ColorMode::Feature | ColorMode::Tool | ColorMode::ColorPrint => return None,
+        ColorMode::Feature | ColorMode::Tool | ColorMode::ColorPrint | ColorMode::Summary => {
+            return None;
+        }
     };
     r.is_valid().then_some(r)
+}
+
+/// Studio includes travel feedrates only while travel paths are visible.
+pub fn studio_range(view: &View, preview: &Preview) -> Option<super::stats::Range> {
+    if view.color == ColorMode::Speed && view.travel_visible() {
+        let r = preview.stats.speed_with_travel;
+        r.is_valid().then_some(r)
+    } else {
+        raw_range(view.color, preview)
+    }
 }
 
 /// The one value of a `[min, max]` range when its spread is below what the labels show.

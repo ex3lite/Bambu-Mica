@@ -23,13 +23,13 @@
     "diagnostics": [
       {
         "severity": "Warning",
-        "line": 1118,
+        "line": 1120,
         "rule": "service-travel",
         "message": "selected printer profile travels to an off-plate station; physical station clearance is not verified"
       },
       {
         "severity": "Warning",
-        "line": 9729,
+        "line": 9728,
         "rule": "filament-total",
         "message": "T0: simulated 1560.70 mm, header 1446.00 mm (macros/purge accounting can differ)"
       }

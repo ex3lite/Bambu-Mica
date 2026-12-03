@@ -1,0 +1,50 @@
+{
+  "studio": {
+    "sha256": {
+      "expanded": "fae043c540d2cd9323c57ceab04cf436118c55796bbbdebf6e9baacfbcc90659",
+      "scheme-menu": "dd187b6d15b86a72b0d1970e98daf795da7cf5d7171a77b8b758e2d1c74d8021",
+      "speed": "feb21ddbd331a5845a8e5cc8fc137d01cb7198a24ebfca4498d2188718e26f09",
+      "summary": "e1340f83544d4a0ab550d207b9016cd12993ed033fc3b6ac038f64a19962120f"
+    },
+    "part_xyxy": [
+      294,
+      340,
+      626,
+      672
+    ],
+    "changed_part_percent": {
+      "speed": 99.93,
+      "summary": 99.93
+    },
+    "first_speed_label_xyxy": [
+      819,
+      167,
+      843,
+      178
+    ]
+  },
+  "mica": {
+    "sha256": {
+      "expanded": "a08fe6b8854ecda55ff46d23be9de850958498c690f01c15ddef87233cec6a55",
+      "scheme-menu": "0a37561c55225e7bb3ea109e2456e80ff62d29c4d05307faae7b4e2cfce77acd",
+      "speed": "6ed0b408271c920da58a8fc5b26e7e106f9142ffb0377f7d5d84db573c4e2903",
+      "summary": "dc51a5531aefcdb0b04fd2427f5b82ef2b652b9b539a564d920350e0fde6dbed"
+    },
+    "part_xyxy": [
+      294,
+      340,
+      626,
+      671
+    ],
+    "changed_part_percent": {
+      "speed": 99.95,
+      "summary": 99.95
+    },
+    "first_speed_label_xyxy": [
+      819,
+      167,
+      843,
+      178
+    ]
+  }
+}

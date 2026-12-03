@@ -60,13 +60,13 @@
     }
   },
   "mica": {
-    "sha256": "8772af0c36d97edded4d688c9e82733a9c51bfe3a0939a97c0a5617b908de7ab",
-    "bytes": 226646,
-    "declared_model_time": "5m 38s",
+    "sha256": "ef24a1ec06755163fdbe21152314cd67fc259acf67a34200b0b433c3929cfc23",
+    "bytes": 227997,
+    "declared_model_time": "5m 39s",
     "declared_total_time": "11m 53s",
-    "declared_filament_mm": 759.58,
+    "declared_filament_mm": 758.99,
     "declared_filament_g": 2.3,
-    "command_count": 6743,
+    "command_count": 6796,
     "marked_layers": 50,
     "printed_z_count": 50,
     "first_z_mm": 0.2,
@@ -85,12 +85,12 @@
         10.0
       ]
     ],
-    "extrusion_moves": 3061,
-    "arc_extrusion_moves": 302,
-    "summed_deposition_e_mm": 728.1816,
+    "extrusion_moves": 3045,
+    "arc_extrusion_moves": 296,
+    "summed_deposition_e_mm": 727.59117,
     "first_deposition": {
       "line": 907,
-      "text": "G3 X128 Y130.858 I-4.66 J-1.425 E.23083",
+      "text": "G3 X132.765 Y126.948 I-4.647 J-1.41 E1.11871",
       "value": {
         "role": "wall.inner",
         "start_xyz_mm": [
@@ -99,17 +99,17 @@
           0.2
         ],
         "end_xyz_mm": [
-          128.0,
-          130.858,
+          132.765,
+          126.948,
           0.2
         ],
-        "e_mm": 0.23083,
+        "e_mm": 1.11871,
         "f_mm_min": 3000.0,
         "arc": {
           "direction": "G3",
           "ij_mm": [
-            -4.66,
-            -1.425
+            -4.647,
+            -1.41
           ]
         }
       }
@@ -118,31 +118,33 @@
       "fill.bottom": 146,
       "fill.bridge": 154,
       "fill.solid": 969,
-      "fill.sparse": 1084,
+      "fill.sparse": 1088,
       "fill.top": 94,
-      "wall.inner": 304,
-      "wall.outer": 310
+      "wall.inner": 294,
+      "wall.outer": 300
     }
   },
   "walls": {
     "wall.inner": {
       "studio_count": 384,
-      "mica_count": 304,
+      "mica_count": 294,
       "same_ordered_geometry": 0,
       "max_abs_e_diff_mm_on_matching_segments": null
     },
     "wall.outer": {
       "studio_count": 377,
-      "mica_count": 310,
-      "same_ordered_geometry": 4,
-      "max_abs_e_diff_mm_on_matching_segments": 0.0
+      "mica_count": 300,
+      "same_ordered_geometry": 0,
+      "max_abs_e_diff_mm_on_matching_segments": null
     }
   },
   "final_layer_top_lines": {
     "studio_lines": 94,
     "mica_lines": 94,
-    "same_endpoints_either_direction": 91,
-    "same_direction_and_position_in_sequence": 91,
+    "same_endpoints_either_direction": 92,
+    "same_direction_and_position_in_sequence": 92,
+    "ordered_endpoints_within_0_001_mm_per_axis": 94,
+    "max_ordered_endpoint_axis_error_mm": 0.001,
     "studio_feedrates_mm_min": [
       12000.0
     ],
@@ -153,7 +155,7 @@
   "sections": {
     "literal_commands": {
       "studio_count": 6520,
-      "mica_count": 6743,
+      "mica_count": 6796,
       "first_difference": {
         "index": 49,
         "studio": {
@@ -170,7 +172,7 @@
     },
     "executable_commands": {
       "studio_count": 6520,
-      "mica_count": 6743,
+      "mica_count": 6796,
       "first_difference": {
         "index": 49,
         "studio": {
@@ -194,7 +196,7 @@
     },
     "commands_except_display_progress": {
       "studio_count": 6408,
-      "mica_count": 6628,
+      "mica_count": 6681,
       "first_difference": {
         "index": 226,
         "studio": {
@@ -261,7 +263,7 @@
           ]
         },
         "mica": {
-          "line": 8928,
+          "line": 8993,
           "text": "G1 X119.185 Y116.417 E-.76",
           "value": [
             "G1",
@@ -279,7 +281,7 @@
     },
     "model_moves": {
       "studio_count": 3253,
-      "mica_count": 3061,
+      "mica_count": 3045,
       "first_difference": {
         "index": 1,
         "studio": {
@@ -303,7 +305,7 @@
         },
         "mica": {
           "line": 907,
-          "text": "G3 X128 Y130.858 I-4.66 J-1.425 E.23083",
+          "text": "G3 X132.765 Y126.948 I-4.647 J-1.41 E1.11871",
           "value": {
             "role": "wall.inner",
             "start_xyz_mm": [
@@ -312,17 +314,17 @@
               0.2
             ],
             "end_xyz_mm": [
-              128.0,
-              130.858,
+              132.765,
+              126.948,
               0.2
             ],
-            "e_mm": 0.23083,
+            "e_mm": 1.11871,
             "f_mm_min": 3000.0,
             "arc": {
               "direction": "G3",
               "ij_mm": [
-                -4.66,
-                -1.425
+                -4.647,
+                -1.41
               ]
             }
           }
@@ -377,7 +379,7 @@
           ]
         },
         "mica": {
-          "line": 8962,
+          "line": 9027,
           "text": "M73 P98 R0",
           "value": [
             "M73",

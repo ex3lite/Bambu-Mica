@@ -32,6 +32,7 @@ use super::base::{
 };
 use super::connect::connect_infill;
 use crate::geometry::clip::{DEFAULT_MITER_LIMIT, Join, offset, offset_expolygon, to_polygons};
+use crate::geometry::studio_grid;
 use crate::geometry::{BoundingBox, Coord, ExPolygon, Point, Polygon, Polyline, SCALE, scale};
 
 /// Shrink the input a bit first to not push the infill lines out of the perimeters.
@@ -1527,6 +1528,7 @@ fn monotonic_region_path_length(
     dir: bool,
     pwo: &ExPolygonWithOffset,
     segs: &Segs,
+    coord_mm: f64,
 ) -> f64 {
     let mut i_intersection = region.left_intersection_point(dir);
     let mut i_vline = region.left.vline;
@@ -1607,13 +1609,14 @@ fn monotonic_region_path_length(
         }
         i_vline += 1;
     }
-    f64::from((f64::from(total) / SCALE) as f32)
+    f64::from((f64::from(total) * coord_mm) as f32)
 }
 
 fn connect_monotonic_regions(
     regions: &mut [MonotonicRegion],
     pwo: &ExPolygonWithOffset,
     segs: &Segs,
+    coord_mm: f64,
 ) {
     let mut by_start: HashMap<(usize, usize), usize> = HashMap::new();
     let mut by_end: HashMap<(usize, usize), usize> = HashMap::new();
@@ -1694,8 +1697,8 @@ fn connect_monotonic_regions(
     }
 
     for r in regions.iter_mut() {
-        let len1 = f64::from(monotonic_region_path_length(r, false, pwo, segs) as f32);
-        let len2 = f64::from(monotonic_region_path_length(r, true, pwo, segs) as f32);
+        let len1 = f64::from(monotonic_region_path_length(r, false, pwo, segs, coord_mm) as f32);
+        let len2 = f64::from(monotonic_region_path_length(r, true, pwo, segs, coord_mm) as f32);
         // Keep only the positive difference of the two.
         if len1 > len2 {
             r.len1 = len1 - len2;
@@ -1795,6 +1798,7 @@ struct AntPathMatrix<'a> {
     segs: &'a Segs,
     paths: HashMap<usize, AntPath>,
     initial_pheromone: f64,
+    coord_mm: f64,
 }
 
 impl<'a> AntPathMatrix<'a> {
@@ -1818,7 +1822,7 @@ impl<'a> AntPathMatrix<'a> {
             // holds, so the length along the contour is never used: links are straight distances.
             let dx = (vt.pos - vf.pos) as f64;
             let dy = (vt.intersections[i_to].pos() - vf.intersections[i_from].pos()) as f64;
-            let length = (dx * dx + dy * dy).sqrt() / SCALE;
+            let length = (dx * dx + dy * dy).sqrt() * self.coord_mm;
             self.paths.insert(
                 key,
                 AntPath {
@@ -1885,6 +1889,11 @@ fn chain_monotonic_regions(
         segs,
         paths: HashMap::new(),
         initial_pheromone: 0.5,
+        coord_mm: if studio_monotonic_lines {
+            studio_grid::COORD_MM
+        } else {
+            1. / SCALE
+        },
     };
 
     #[derive(Clone, Copy)]
@@ -2112,6 +2121,7 @@ fn polylines_from_paths(
     regions: &[MonotonicRegion],
     pwo: &ExPolygonWithOffset,
     segs: &Segs,
+    scaled_epsilon: Coord,
     out: &mut Vec<Polyline>,
 ) {
     let mut open = false;
@@ -2120,7 +2130,7 @@ fn polylines_from_paths(
         let pl = &mut out[n - 1];
         remove_duplicate_points(pl);
         let close = |a: Point, b: Point| {
-            (a.x - b.x).abs() < SCALED_EPSILON && (a.y - b.y).abs() < SCALED_EPSILON
+            (a.x - b.x).abs() < scaled_epsilon && (a.y - b.y).abs() < scaled_epsilon
         };
         if pl.len() <= 1 || (pl.len() == 2 && close(pl[0], pl[1])) {
             out.pop();
@@ -2313,19 +2323,33 @@ pub(crate) fn fill_surface_by_lines(
     let mut spacing = params.spacing;
     let mut out = Vec::new();
     let angle = params.angle;
-    // Studio's Flow::scaled_spacing truncates the nominal bead spacing to
-    // its 10 nm coordinate grid before dividing by density.
+    // Keep rotated outlines, offsets and rational scanline intersections on
+    // Studio's grid until the directed lines have been rotated back.
+    let mut studio_area;
+    let (area, units, coord_mm) = if params.studio_monotonic_lines {
+        studio_area = expolygon.clone();
+        for p in studio_area
+            .contour
+            .iter_mut()
+            .chain(studio_area.holes.iter_mut().flatten())
+        {
+            *p = studio_grid::from_mica(*p);
+        }
+        (&studio_area, studio_grid::MICA_UNITS, studio_grid::COORD_MM)
+    } else {
+        (expolygon, 1, 1. / SCALE)
+    };
     let mut line_spacing = if params.studio_monotonic_lines {
-        let studio_spacing = (spacing / 0.00001) as Coord;
-        (studio_spacing as f64 / params.density) as Coord * 10
+        let nominal = (spacing / coord_mm) as Coord;
+        (nominal as f64 / params.density) as Coord
     } else {
         (scale_f(spacing) / params.density) as Coord
     };
     let pwo = ExPolygonWithOffset::new(
-        expolygon,
+        area,
         -angle,
-        scale_f(-(0.5 - INFILL_OVERLAP_OVER_SPACING) * spacing) as f32 as Coord,
-        scale_f(-0.5 * spacing) as f32 as Coord,
+        (scale_f(-(0.5 - INFILL_OVERLAP_OVER_SPACING) * spacing) / units as f64) as f32 as Coord,
+        (scale_f(-0.5 * spacing) / units as f64) as f32 as Coord,
     );
     if pwo.n_contours_inner == 0 || line_spacing <= 0 {
         // Not a single infill line fits.
@@ -2351,7 +2375,7 @@ pub(crate) fn fill_surface_by_lines(
     let mut n_vlines = ((bb.max.x - bb.min.x + line_spacing - 1) / line_spacing).max(0) as usize;
     let mut x0 = bb.min.x;
     if params.full_infill() {
-        x0 += (line_spacing + SCALED_EPSILON) / 2;
+        x0 += (line_spacing + SCALED_EPSILON / units) / 2;
     }
     if let Some(horiz_move) = params.horiz_move {
         // Orca: shift by whole pairs of lines plus the remainder, so the zig-zag keeps its phase.
@@ -2371,17 +2395,24 @@ pub(crate) fn fill_surface_by_lines(
         &pwo,
         &mut segs,
         params.dont_connect(),
-        params.link_max_length,
+        params.link_max_length / units,
     );
     if params.monotonic {
         pinch_contours_insert_phony_outer_intersections(&mut segs);
         let mut regions = generate_monotonic_regions(&mut segs);
-        connect_monotonic_regions(&mut regions, &pwo, &segs);
+        connect_monotonic_regions(&mut regions, &pwo, &segs, coord_mm);
         if !regions.is_empty() {
             let mut rng = Mt19937_64::new();
             let path =
                 chain_monotonic_regions(&regions, &segs, &mut rng, params.studio_monotonic_lines);
-            polylines_from_paths(&path, &regions, &pwo, &segs, &mut out);
+            polylines_from_paths(
+                &path,
+                &regions,
+                &pwo,
+                &segs,
+                SCALED_EPSILON / units,
+                &mut out,
+            );
         }
     } else {
         traverse_graph_generate_polylines(&pwo, &mut segs, params.consistent, &mut out);
@@ -2389,6 +2420,11 @@ pub(crate) fn fill_surface_by_lines(
     // Rotate back.
     for pl in &mut out {
         rotate_points(pl, angle);
+        if params.studio_monotonic_lines {
+            for p in pl.iter_mut() {
+                *p = studio_grid::to_mica(*p);
+            }
+        }
         remove_duplicate_points(pl);
     }
     (out, spacing)

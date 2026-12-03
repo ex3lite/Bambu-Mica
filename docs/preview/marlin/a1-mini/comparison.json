@@ -59,13 +59,13 @@
     }
   },
   "mica": {
-    "sha256": "e89132854ba203dbf2d687a5948dcf18272bec738c81d3972b7a030f08ad9253",
-    "bytes": 220097,
-    "declared_model_time": "9m 44s",
-    "declared_total_time": "15m 38s",
+    "sha256": "35481cf611afb71680243d22b658ce4395c9919f5afa86da8ab225cd0972c63e",
+    "bytes": 220098,
+    "declared_model_time": "8m 59s",
+    "declared_total_time": "14m 53s",
     "declared_filament_mm": 1446.0,
     "declared_filament_g": 4.38,
-    "command_count": 6785,
+    "command_count": 6784,
     "marked_layers": 67,
     "printed_z_count": 67,
     "first_z_mm": 0.3,
@@ -86,9 +86,9 @@
     ],
     "extrusion_moves": 1805,
     "arc_extrusion_moves": 6,
-    "summed_deposition_e_mm": 1422.26074,
+    "summed_deposition_e_mm": 1422.26081,
     "first_deposition": {
-      "line": 1086,
+      "line": 1087,
       "text": "G1 X80.866 Y99.134 E1.2407",
       "value": {
         "role": "wall.inner",
@@ -135,6 +135,8 @@
     "mica_lines": 46,
     "same_endpoints_either_direction": 46,
     "same_direction_and_position_in_sequence": 46,
+    "ordered_endpoints_within_0_001_mm_per_axis": 46,
+    "max_ordered_endpoint_axis_error_mm": 0.0,
     "studio_feedrates_mm_min": [
       7559.13
     ],
@@ -145,42 +147,40 @@
   "sections": {
     "literal_commands": {
       "studio_count": 6701,
-      "mica_count": 6785,
+      "mica_count": 6784,
       "first_difference": {
-        "index": 1,
+        "index": 76,
         "studio": {
-          "line": 648,
-          "text": "M73 P0 R14",
-          "value": "M73 P0 R14"
+          "line": 743,
+          "text": "M400",
+          "value": "M400"
         },
         "mica": {
-          "line": 575,
-          "text": "M73 P0 R15",
-          "value": "M73 P0 R15"
+          "line": 670,
+          "text": "M73 P3 R14",
+          "value": "M73 P3 R14"
         }
       }
     },
     "executable_commands": {
       "studio_count": 6701,
-      "mica_count": 6785,
+      "mica_count": 6784,
       "first_difference": {
-        "index": 1,
+        "index": 76,
         "studio": {
-          "line": 648,
-          "text": "M73 P0 R14",
+          "line": 743,
+          "text": "M400",
           "value": [
-            "M73",
-            "P0",
-            "R14"
+            "M400"
           ]
         },
         "mica": {
-          "line": 575,
-          "text": "M73 P0 R15",
+          "line": 670,
+          "text": "M73 P3 R14",
           "value": [
             "M73",
-            "P0",
-            "R15"
+            "P3",
+            "R14"
           ]
         }
       }
@@ -201,7 +201,7 @@
           ]
         },
         "mica": {
-          "line": 1075,
+          "line": 1077,
           "text": "M204 S6000",
           "value": [
             "M204",
@@ -217,25 +217,23 @@
     },
     "before_first_layer": {
       "studio_count": 388,
-      "mica_count": 389,
+      "mica_count": 391,
       "first_difference": {
-        "index": 1,
+        "index": 76,
         "studio": {
-          "line": 648,
-          "text": "M73 P0 R14",
+          "line": 743,
+          "text": "M400",
           "value": [
-            "M73",
-            "P0",
-            "R14"
+            "M400"
           ]
         },
         "mica": {
-          "line": 575,
-          "text": "M73 P0 R15",
+          "line": 670,
+          "text": "M73 P3 R14",
           "value": [
             "M73",
-            "P0",
-            "R15"
+            "P3",
+            "R14"
           ]
         }
       }
@@ -254,7 +252,7 @@
           ]
         },
         "mica": {
-          "line": 9573,
+          "line": 9572,
           "text": "G1 X80.616 Y98.295 E-1.33",
           "value": [
             "G1",
@@ -295,7 +293,7 @@
           }
         },
         "mica": {
-          "line": 1158,
+          "line": 1160,
           "text": "G1 X98.662 Y81.974 E.0861",
           "value": {
             "role": "fill.bottom",
@@ -327,7 +325,7 @@
     },
     "tagged_machine_start": {
       "studio_count": 377,
-      "mica_count": 378,
+      "mica_count": 380,
       "first_difference": {
         "index": 70,
         "studio": {
@@ -339,11 +337,11 @@
         },
         "mica": {
           "line": 670,
-          "text": "M73 P3 R15",
+          "text": "M73 P3 R14",
           "value": [
             "M73",
             "P3",
-            "R15"
+            "R14"
           ]
         }
       }
@@ -363,7 +361,7 @@
           ]
         },
         "mica": {
-          "line": 9671,
+          "line": 9670,
           "text": "M73 P98 R0",
           "value": [
             "M73",

@@ -17,9 +17,9 @@
     "diagnostics": [
       {
         "severity": "Warning",
-        "line": 8993,
+        "line": 9058,
         "rule": "filament-total",
-        "message": "T0: simulated 865.78 mm, header 759.58 mm (macros/purge accounting can differ)"
+        "message": "T0: simulated 865.19 mm, header 758.99 mm (macros/purge accounting can differ)"
       }
     ]
   }

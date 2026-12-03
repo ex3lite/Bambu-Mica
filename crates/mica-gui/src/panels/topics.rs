@@ -998,7 +998,7 @@ impl App {
         let buttons_h = step * rail_names.len() as f32;
         let bbl_simple = !preview_rail && !self.prefs.advanced && self.profiles.is_bambu();
         if bbl_simple {
-            let mut x = full.left();
+            let mut x = full.left() - 1.;
             let extra_topics: Vec<_> = topics
                 .iter()
                 .map(|t| t.name)
@@ -1030,16 +1030,16 @@ impl App {
                     egui::Color32::from_gray(102)
                 };
                 let galley = ui.painter().layout_no_wrap(text.into(), font, text_color);
-                let width = if compact { 56. } else { galley.size().x + 31. };
+                let width = if compact { 56. } else { galley.size().x + 30. };
                 let rect = Rect::from_min_size(Pos2::new(x, top), Vec2::new(width, 31.));
                 x += width;
                 let response =
                     ui.interact(rect, ui.make_persistent_id(("rail", name)), Sense::click());
-                let center = rect.center() + Vec2::new(0., 2.);
+                let center = rect.center() + Vec2::new(0., 1.);
                 if active {
                     let half = (galley.size().x * 0.5 + 3.).min(width * 0.5);
                     let bar = Rect::from_center_size(
-                        Pos2::new(center.x, rect.bottom() - 0.5),
+                        Pos2::new(center.x, rect.bottom() - 2.),
                         Vec2::new(half * 2., 3.),
                     );
                     ui.painter().rect_filled(bar, 1.5, p.accent);
