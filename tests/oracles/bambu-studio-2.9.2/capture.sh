@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Apple Silicon + Docker. Usage: capture.sh RELEASE.AppImage NEW_OUTPUT_DIR [p1s|a1-mini]
+# Apple Silicon + Docker. Usage: capture.sh RELEASE.AppImage NEW_OUTPUT_DIR [p1s|a1-mini] [prepare|slice]
 set -euo pipefail
-if (( $# < 2 || $# > 3 )); then
-  echo "Usage: $0 release.AppImage new-output-directory [p1s|a1-mini]" >&2
+if (( $# < 2 || $# > 4 )); then
+  echo "Usage: $0 release.AppImage new-output-directory [p1s|a1-mini] [prepare|slice]" >&2
   exit 2
 fi
 case ${3:-p1s} in
@@ -11,6 +11,16 @@ case ${3:-p1s} in
   *) echo "Unknown printer: $3" >&2; exit 2 ;;
 esac
 srcdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+mode=${4:-prepare}
+case $mode in
+  prepare) extra_mounts=() ;;
+  slice)
+    cube=$(cd "$srcdir/../../models" && pwd)/cube20.stl
+    extra_mounts=(--mount "type=bind,source=$cube,target=/input/cube20.stl,readonly"
+      --mount "type=bind,source=$srcdir/capture-slice.sh,target=/capture-slice.sh,readonly")
+    ;;
+  *) echo "Unknown capture mode: $mode" >&2; exit 2 ;;
+esac
 asset=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 digest=01a9d25179df6495ecb3d402628232b31a10cff1f8991f052988383adf680eea
 if command -v shasum >/dev/null; then actual=$(shasum -a 256 "$asset"); else actual=$(sha256sum "$asset"); fi
@@ -26,21 +36,33 @@ docker run --rm -i --platform linux/arm64 --group-add "$(id -g)" --network none 
   --security-opt no-new-privileges --shm-size=1g \
   --mount "type=bind,source=$asset,target=/release.AppImage,readonly" \
   --mount "type=bind,source=$srcdir/$seed,target=/seed.json,readonly" \
+  --env "CAPTURE_MODE=$mode" --env "SAMPLE_PRINTER=${3:-p1s}" ${extra_mounts[@]+"${extra_mounts[@]}"} \
   --mount "type=bind,source=$out,target=/out" "$tag" bash -se <<'GUEST'
 export DISPLAY=:98
 export XDG_RUNTIME_DIR=/tmp/studio-runtime
 mkdir -p "$XDG_RUNTIME_DIR" "$HOME/.config/BambuStudio"
 chmod 0700 "$XDG_RUNTIME_DIR"
-cp /seed.json "$HOME/.config/BambuStudio/BambuStudio.conf"
+if test "$CAPTURE_MODE" = slice; then
+  # The vendor default is Filament; its persisted option 1 selects Line Type.
+  sed '/"app": {/a\    "enable_record_gcodeviewer_option_item": true, "gcodeviewer_option_item": "1", "zoom_to_mouse": false,' /seed.json > "$HOME/.config/BambuStudio/BambuStudio.conf"
+else
+  cp /seed.json "$HOME/.config/BambuStudio/BambuStudio.conf"
+fi
 unsquashfs -processors 4 -o 944632 -d app /release.AppImage >/tmp/extract.log
 Xvfb :98 -screen 0 1440x960x24 -dpi 96 -ac -nolisten tcp +extension GLX >/tmp/xvfb.log 2>&1 &
 for i in {1..30}; do xdpyinfo >/dev/null 2>&1 && break; sleep 1; done
 eval "$(dbus-launch --sh-syntax)"
 openbox >/tmp/openbox.log 2>&1 &
+arguments=()
+title='^Untitled$'
+if test "$CAPTURE_MODE" = slice; then
+  arguments=(/input/cube20.stl)
+  title='^\* Untitled$'
+fi
 qemu-x86_64-static -E LD_LIBRARY_PATH="$HOME/app/bin" "$HOME/app/bin/bambu-studio" \
-  --datadir "$HOME/.config/BambuStudio" >/tmp/studio.log 2>&1 &
+  --datadir "$HOME/.config/BambuStudio" "${arguments[@]}" >/tmp/studio.log 2>&1 &
 studio_pid=$!
-wid=$(timeout 240 xdotool search --onlyvisible --sync --name '^Untitled$' | head -1)
+wid=$(timeout 240 xdotool search --onlyvisible --sync --name "$title" | head -1)
 wmctrl -ir "$wid" -b add,maximized_vert,maximized_horz
 for i in {1..30}; do
   xwininfo -id "$wid" | grep -q 'Width: 1440' && break
@@ -48,6 +70,10 @@ for i in {1..30}; do
 done
 # Top-left Prepare tab at 96 dpi. Allow a cold-start WebKit homepage to settle first.
 sleep 3
+if test "$CAPTURE_MODE" = slice; then
+  source /capture-slice.sh
+  exit
+fi
 xdotool mousemove 129 68 click 1 mousemove 1428 954
 # Require multiple state-specific pixels before recording. This prevents a blank or stale framebuffer.
 capture_state() {
@@ -86,3 +112,6 @@ grep -E '"(curr_bed_type|language|use_perspective_camera|user_mode|nozzle_diamet
 xwininfo -id "$wid" > /out/client-x11.txt
 xwininfo -root -tree > /out/x11-tree.txt
 GUEST
+if test "$mode" = slice; then
+  python3 "$srcdir/extract-slice.py" "$out"
+fi

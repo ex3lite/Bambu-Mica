@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: adapted
+// Source: bambustudio@23a3375893 src/libslic3r/GCode.cpp :: GCode::print_machine_envelope, GCode::_do_export
+// Changes: Emit the BBL motion envelope and bracket the single-filament machine and filament startup/shutdown macros in Studio order.
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode.cpp :: GCodeGenerator::_do_export, GCodeGenerator::print_machine_envelope, GCodeGenerator::_print_first_layer_extruder_temperatures
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode.cpp :: GCodeGenerator::process_layer, GCodeGenerator::_print_first_layer_bed_temperature
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/GCodeWriter.cpp :: GCodeWriter::set_bed_temperature
@@ -366,13 +368,36 @@ fn path_description(role: Role, object: Option<&str>) -> String {
 
 /// Machine limits header (`print_machine_envelope`), for Marlin 2 when limits are emitted to G-code.
 fn machine_envelope(c: &Config) -> String {
-    if c.string("gcode_flavor") != Some("marlin2")
-        || c.string("machine_limits_usage") != Some("emit_to_gcode")
+    let bambu = Flavor::from_config_value(c, c.string("gcode_flavor").unwrap_or(""))
+        == Some(Flavor::BambuMarlin);
+    if !bambu
+        && (c.string("gcode_flavor") != Some("marlin2")
+            || c.string("machine_limits_usage") != Some("emit_to_gcode"))
     {
         return String::new();
     }
     let f = |k: &str| c.float(k).unwrap_or(0.0);
     let i = |k: &str| (f(k) + 0.5) as i64;
+    if bambu {
+        return format!(
+            "M201 X{} Y{} Z{} E{}\nM203 X{} Y{} Z{} E{}\nM204 P{} R{} T{}\nM205 X{:.2} Y{:.2} Z{:.2} E{:.2}\n",
+            i("machine_max_acceleration_x"),
+            i("machine_max_acceleration_y"),
+            i("machine_max_acceleration_z"),
+            i("machine_max_acceleration_e"),
+            i("machine_max_feedrate_x"),
+            i("machine_max_feedrate_y"),
+            i("machine_max_feedrate_z"),
+            i("machine_max_feedrate_e"),
+            i("machine_max_acceleration_extruding"),
+            i("machine_max_acceleration_retracting"),
+            i("machine_max_acceleration_extruding"),
+            f("machine_max_jerk_x"),
+            f("machine_max_jerk_y"),
+            f("machine_max_jerk_z"),
+            f("machine_max_jerk_e")
+        );
+    }
     let mut s = format!(
         "M201 X{} Y{} Z{} E{} ; sets maximum accelerations, mm/sec^2\n",
         i("machine_max_acceleration_x"),
@@ -564,22 +589,22 @@ fn export(
     let full_config = config;
     let overridden = mica_core::filament_overrides::apply(config);
     let config = &overridden;
-    let flavor = match config.string("gcode_flavor").unwrap_or("") {
-        "marlin2" => Flavor::PrusaBuddy,
-        "klipper" => Flavor::Klipper,
-        flavor => {
-            return Err(ExportError::Unsupported(format!(
-                "G-code flavor '{flavor}' is not supported (Marlin 2 and Klipper only)"
-            )));
-        }
-    };
+    let flavor_name = config.string("gcode_flavor").unwrap_or("");
+    let flavor = Flavor::from_config_value(config, flavor_name).ok_or_else(|| {
+        ExportError::Unsupported(format!(
+            "G-code flavor '{flavor_name}' is not supported for this printer (Marlin 2, Klipper, or Bambu Studio BBL Marlin required)"
+        ))
+    })?;
+    let bambu = flavor == Flavor::BambuMarlin;
+    let timelapse = crate::bambu_timelapse::Timelapse::from_config(config, bambu)
+        .map_err(ExportError::Unsupported)?;
     // Firmware dialect (commands, file layout) follows gcode_flavor; engine behaviour follows
     // mica_slicing_rules. docs/slicing-rules.md classifies every branch below.
     let klipper = flavor == Flavor::Klipper;
     let orca = mica_core::rules::Rules::of(config).is_orca();
-    // Orca-format templates (Orca variable names, writer-backed placeholders): Orca rules or a
-    // Klipper printer (whose profiles come from Orca).
-    let orca_templates = klipper || orca;
+    // Bambu and Klipper printer profiles use these template variables even when the user
+    // changes the slicing rules for path generation.
+    let orca_templates = klipper || bambu || orca;
     let mut multi = obj
         .print_job()
         .map(|job| crate::multi::Multi::new(job, config))
@@ -591,6 +616,11 @@ fn export(
     let used_tools = multi
         .as_ref()
         .map_or(&[0][..], |m| m.job.ordering.used.as_slice());
+    if bambu && (used_tools != [0] || config.vector_len("nozzle_diameter") > 1) {
+        return Err(ExportError::Unsupported(
+            "Bambu Marlin multi-filament and multi-nozzle jobs need nozzle mapping; use one nozzle and filament 1".into(),
+        ));
+    }
     // An empty first layer (an object resting on an edge or a point slices to nothing there)
     // takes the first tool of the first layer that prints, as Orca's
     // ToolOrdering::handle_dontcare_extruder fills layer 0 from the first layer with slices.
@@ -687,10 +717,19 @@ fn export(
     let cooling = cooling_config(config, s);
 
     let mut w = Writer::with_config(flavor, config);
-    if is_multi {
+    if is_multi || bambu {
         w.select_tool(initial, config);
     }
-    if klipper {
+    if bambu {
+        crate::bambu_metadata::header(
+            &mut w,
+            full_config,
+            obj.layer_count(),
+            obj.max_print_z(),
+            used_tools,
+        )
+        .map_err(ExportError::Io)?;
+    } else if klipper {
         w.raw("; HEADER_BLOCK_START");
         w.raw(&crate::identity::line(config).map_err(ExportError::Io)?);
         w.raw(&format!("; total layer number: {}", obj.layer_count()));
@@ -711,22 +750,27 @@ fn export(
         w.raw(&crate::identity::line(config).map_err(ExportError::Io)?);
         w.raw(";");
     }
-    if !thumbnails.is_empty() {
-        let mut blocks = Vec::new();
-        crate::thumbnails::write_text(&mut blocks, thumbnails, klipper).map_err(ExportError::Io)?;
-        w.raw(std::str::from_utf8(&blocks).expect("thumbnail comments are ASCII"));
+    if bambu {
+        w.raw("; EXECUTABLE_BLOCK_START");
+    } else {
+        if !thumbnails.is_empty() {
+            let mut blocks = Vec::new();
+            crate::thumbnails::write_text(&mut blocks, thumbnails, klipper)
+                .map_err(ExportError::Io)?;
+            w.raw(std::str::from_utf8(&blocks).expect("thumbnail comments are ASCII"));
+        }
+        for (label, width) in [
+            ("external perimeters", s.external_perimeter_extrusion_width),
+            ("perimeters", s.perimeter_extrusion_width),
+            ("infill", s.infill_extrusion_width),
+            ("solid infill", s.solid_infill_extrusion_width),
+            ("top infill", s.top_infill_extrusion_width),
+            ("first layer", s.first_layer_extrusion_width),
+        ] {
+            w.raw(&format!("; {label} extrusion width = {width:.2}mm"));
+        }
+        w.raw("");
     }
-    for (label, width) in [
-        ("external perimeters", s.external_perimeter_extrusion_width),
-        ("perimeters", s.perimeter_extrusion_width),
-        ("infill", s.infill_extrusion_width),
-        ("solid infill", s.solid_infill_extrusion_width),
-        ("top infill", s.top_infill_extrusion_width),
-        ("first layer", s.first_layer_extrusion_width),
-    ] {
-        w.raw(&format!("; {label} extrusion width = {width:.2}mm"));
-    }
-    w.raw("");
     w.raw(crate::time_estimate::FIRST_M73);
     let envelope = machine_envelope(config);
     if !envelope.is_empty() {
@@ -740,6 +784,21 @@ fn export(
         w.set_fan(0.0);
         if config.bool("auxiliary_fan").unwrap_or(false) {
             w.set_auxiliary_fan(0.0);
+        }
+    } else if bambu {
+        if config
+            .int_at("disable_fan_first_layers", initial)
+            .unwrap_or(0)
+            > 0
+        {
+            let speed = config
+                .raw("first_x_layer_part_fan_speed")
+                .and_then(|v| v.split(',').next()?.parse::<f64>().ok())
+                .unwrap_or(0.);
+            w.set_fan(speed);
+            if config.bool("auxiliary_fan").unwrap_or(false) {
+                w.set_auxiliary_fan(0.);
+            }
         }
     } else if !is_multi && config.string("gcode_label_objects") == Some("firmware") {
         let name = crate::multi::label_name(object_name);
@@ -757,7 +816,7 @@ fn export(
     // G-code doesn't set them itself.
     let start =
         process("start_gcode", &template("start_gcode"), &mut ctx, &mut w).map_err(tpl_err)?;
-    let autoemit = !orca && config.bool("autoemit_temperature_commands").unwrap_or(true);
+    let autoemit = bambu || !orca && config.bool("autoemit_temperature_commands").unwrap_or(true);
     let (bed_set, bed_by_gcode) = sets_temperature(&start, 140, 190);
     // Prusa records the custom startup target when autoemit is enabled. Orca's
     // corresponding override is disabled (#if 0), so it remembers the planned target.
@@ -765,7 +824,7 @@ fn export(
         // _do_export skips _print_first_layer_bed_temperature for Klipper; the
         // writer keeps its initial target (0), even when custom startup sets the bed.
         0.0
-    } else if autoemit {
+    } else if autoemit && !bambu {
         bed_by_gcode
             .filter(|&t| (0..1000).contains(&t))
             .map_or(first_layer_bed_temperature, |t| t as f64)
@@ -795,34 +854,52 @@ fn export(
             ));
         }
     }
-    w.raw(";TYPE:Custom");
+    let custom_feature = if bambu {
+        "; FEATURE: Custom"
+    } else {
+        ";TYPE:Custom"
+    };
+    w.raw(custom_feature);
     w.raw(&start);
-    if autoemit && !nozzle_set && s.first_layer_temperature > 0.0 {
-        if let Some(m) = &multi {
-            w.raw(&format!(
-                "M109 S{} T{initial} ; set temperature and wait for it to be reached",
-                num(m.tools[initial].settings.first_layer_temperature, 0)
-            ));
-        } else {
-            w.raw(&format!(
-                "M109 S{} ; set temperature and wait for it to be reached",
-                num(s.first_layer_temperature, 0)
-            ));
+    if bambu {
+        w.raw("; MACHINE_START_GCODE_END");
+    }
+    let finish_startup_temperature = |w: &mut Writer| {
+        if autoemit && !nozzle_set && s.first_layer_temperature > 0.0 {
+            if !bambu && let Some(m) = &multi {
+                w.raw(&format!(
+                    "M109 S{} T{initial} ; set temperature and wait for it to be reached",
+                    num(m.tools[initial].settings.first_layer_temperature, 0)
+                ));
+            } else {
+                w.raw(&format!(
+                    "M109 S{} ; set temperature and wait for it to be reached",
+                    num(s.first_layer_temperature, 0)
+                ));
+            }
         }
+        if orca && let Some(fan) = exhaust_fan(config, used_tools, true) {
+            w.raw(&fan);
+        }
+    };
+    if !bambu {
+        finish_startup_temperature(&mut w);
     }
-    if orca && let Some(fan) = exhaust_fan(config, used_tools, true) {
-        w.raw(&fan);
+    let preamble = |w: &mut Writer| {
+        w.raw(if klipper || bambu {
+            "G90\nG21"
+        } else {
+            "G21 ; set units to millimeters\nG90 ; use absolute coordinates"
+        });
+        w.raw(if config.bool("use_relative_e_distances").unwrap_or(true) {
+            "M83 ; use relative distances for extrusion"
+        } else {
+            "M82 ; use absolute distances for extrusion"
+        });
+    };
+    if !bambu {
+        preamble(&mut w);
     }
-    w.raw(if klipper {
-        "G90\nG21"
-    } else {
-        "G21 ; set units to millimeters\nG90 ; use absolute coordinates"
-    });
-    w.raw(if config.bool("use_relative_e_distances").unwrap_or(true) {
-        "M83 ; use relative distances for extrusion"
-    } else {
-        "M82 ; use absolute distances for extrusion"
-    });
     if let Some(m) = &multi {
         m.initialize(&mut ctx, &mut w, config)?;
     }
@@ -836,6 +913,11 @@ fn export(
     )
     .map_err(tpl_err)?;
     w.raw(&filament_start);
+    if bambu {
+        w.raw(&format!(";VT{initial} H-1"));
+        finish_startup_temperature(&mut w);
+        preamble(&mut w);
+    }
     if obj.calibration_control(0, 0).is_some() {
         crate::calib::after_start(
             &mut w,
@@ -861,7 +943,11 @@ fn export(
     {
         w.set_pressure_advance(config.float_at("pressure_advance", initial).unwrap_or(0.0));
     }
-    if orca {
+    if bambu {
+        if !sequential {
+            w.raw("M981 S1 P20000 ;open spaghetti detector");
+        }
+    } else if orca {
         // The first layer's change_extruder_set_fan writes both fans next (CoolingBuffer
         // starts without a fan speed).
         w.raw(&format!("T{initial}"));
@@ -1399,16 +1485,16 @@ fn export(
                 layer_time,
             );
 
-            if !orca {
-                w.set_fan(fan_speed(layer.index, layer_time, &cooling));
-            } else {
-                // CoolingBuffer::apply_layer_cooldown starts the layer's G-code (before
-                // ;LAYER_CHANGE) with change_extruder_set_fan for the current filament and no
-                // fan requests.
-                let tool = multi.as_ref().map_or(0, |m| m.active);
-                let c = multi.as_ref().map_or(config, |m| &m.tools[tool].config);
+            let change_layer_fan = |w: &mut Writer, multi: Option<&crate::multi::Multi<'_>>| {
+                let tool = multi.map_or(0, |m| m.active);
+                let c = multi.map_or(config, |m| &m.tools[tool].config);
                 let fan = fan_speed(layer.index, layer_time, &cooling_tools[tool]);
                 w.with_orca_fan(|f, w| f.change_extruder(w, c, tool, layer.index, fan, true));
+            };
+            if !orca {
+                w.set_fan(fan_speed(layer.index, layer_time, &cooling));
+            } else if !bambu {
+                change_layer_fan(&mut w, multi.as_ref());
             }
 
             w.begin_cooling_layer();
@@ -1418,22 +1504,30 @@ fn export(
             } else {
                 layer.height
             };
-            w.raw(&format!(
-                ";LAYER_CHANGE\n;Z:{}\n;HEIGHT:{}",
-                // Six significant digits, as PrusaSlicer's float_to_string_decimal_point and
-                // Orca's %g write them: two layers 0.0003 mm apart (variable layer heights on
-                // two objects) keep distinct markers instead of both reading 0.8.
-                if klipper {
-                    decimal_g6(z + print_z_shift)
-                } else {
-                    num_g6(z + print_z_shift)
-                },
-                if klipper {
+            if bambu {
+                w.raw(&format!(
+                    "; CHANGE_LAYER\n; Z_HEIGHT: {}\n; LAYER_HEIGHT: {}",
+                    decimal_g6(z + print_z_shift),
                     decimal_g6(marker_height)
-                } else {
-                    num_g6(marker_height)
-                }
-            ));
+                ));
+            } else {
+                w.raw(&format!(
+                    ";LAYER_CHANGE\n;Z:{}\n;HEIGHT:{}",
+                    // Six significant digits, as PrusaSlicer's float_to_string_decimal_point and
+                    // Orca's %g write them: two layers 0.0003 mm apart (variable layer heights on
+                    // two objects) keep distinct markers instead of both reading 0.8.
+                    if klipper {
+                        decimal_g6(z + print_z_shift)
+                    } else {
+                        num_g6(z + print_z_shift)
+                    },
+                    if klipper {
+                        decimal_g6(marker_height)
+                    } else {
+                        num_g6(marker_height)
+                    }
+                ));
+            }
             if !first || orca {
                 set_layer_vars(
                     &mut ctx,
@@ -1513,7 +1607,20 @@ fn export(
                     .map_err(tpl_err)?;
                 w.raw(&after);
             }
-            if orca {
+            if bambu {
+                // Studio's GCodeEditor replaces the internal changing-layer marker here,
+                // after the layer macro and before power-loss recovery and layer travel.
+                change_layer_fan(&mut w, multi.as_ref());
+                if layer.index == 1 {
+                    w.raw("; open powerlost recovery\nM1003 S1");
+                }
+                let key = if first {
+                    "initial_layer_travel_acceleration"
+                } else {
+                    "travel_acceleration"
+                };
+                w.set_travel_acceleration(config.float(key).unwrap_or(0.));
+            } else if orca {
                 w.raw(";_SET_FAN_SPEED_CHANGING_LAYER");
                 if first {
                     w.set_acceleration(s.first_layer_acceleration);
@@ -1525,6 +1632,7 @@ fn export(
                 }
             }
             if layer.index == 1 {
+                let nozzle_command = if bambu { "M104 M" } else { "M104" };
                 if let Some(m) = &multi {
                     for &tool in &m.job.ordering.used {
                         // Match both process_layer implementations: standby tools are left
@@ -1540,7 +1648,7 @@ fn export(
                         let t = &m.tools[tool].settings;
                         if t.temperature != t.first_layer_temperature && t.temperature > 0. {
                             w.raw(&format!(
-                                "M104 S{}{} ; set temperature",
+                                "{nozzle_command} S{}{} ; set temperature",
                                 num(t.temperature, 0),
                                 tool_word(m, tool)
                             ));
@@ -1549,7 +1657,7 @@ fn export(
                 }
                 if !is_multi && s.temperature != s.first_layer_temperature && s.temperature > 0.0 {
                     w.raw(&format!(
-                        "M104 S{} ; set temperature",
+                        "{nozzle_command} S{} ; set temperature",
                         num(s.temperature, 0)
                     ));
                 }
@@ -1620,7 +1728,10 @@ fn export(
                     let text = label_change(&mut multi, &mut single_label, None, config);
                     w.raw_nonempty(&text);
                 }
-            } else if !is_multi && config.string("gcode_label_objects") == Some("firmware") {
+            } else if !bambu
+                && !is_multi
+                && config.string("gcode_label_objects") == Some("firmware")
+            {
                 w.raw("M486 S0");
             }
             // The object a path belongs to for its label: none for skirt and brim.
@@ -1643,7 +1754,32 @@ fn export(
             // did not ramp, so the nozzle moves straight to the first point (a move the spiral
             // drops) at the layer's Z (already there: CoolingBuffer drops the repeated Z).
             let spiral_arrival = spiral_on && !orca && travels.ramps() && w.position().is_some();
+            let camera_index = timelapse
+                .as_ref()
+                .map(|camera| camera.insertion_index(&layer.paths));
+            let mut last_bambu_object = None;
             for (index, path) in layer.paths.iter().enumerate() {
+                if bambu
+                    && let Some(object) = path_label(index)
+                        .map(|id| multi.as_ref().map_or(id, |m| m.object_label_id(id)))
+                    && last_bambu_object != Some(object)
+                {
+                    // A slice-local instance identifier: Studio's own numeric IDs are transient.
+                    w.raw(&format!("; OBJECT_ID: {object}"));
+                    last_bambu_object = Some(object);
+                }
+                if camera_index == Some(index)
+                    && let Some(camera) = &timelapse
+                {
+                    if camera
+                        .emit(true, &process, &mut ctx, &mut w, config, s, &mut orca_wipe)
+                        .map_err(tpl_err)?
+                    {
+                        acp_from = None;
+                        last_path_position = None;
+                        inward = None;
+                    }
+                }
                 // Raised walls of an earlier layer stand below this layer: travels may drop again.
                 w.settle_raised(layer.print_z);
                 if index == 0 && spiral_arrival {
@@ -1715,7 +1851,11 @@ fn export(
                         acp_from = None;
                         last_type = None;
                         last_width = None;
-                        w.raw(&format!(";HEIGHT:{}", num(layer.height, 6)));
+                        w.raw(&crate::bambu_metadata::dimension(
+                            bambu,
+                            "HEIGHT",
+                            layer.height,
+                        ));
                         last_height = Some(layer.height);
                     }
                     if let Some((tool, item)) = custom_after_tool
@@ -2037,7 +2177,7 @@ fn export(
                     w.set_acceleration(role_acceleration(s, path.role, first));
                 }
                 if last_type != Some(path.role) {
-                    let name = if klipper {
+                    let name = if klipper || bambu {
                         match path.role {
                             Role::Skirt => "Skirt",
                             Role::Brim => "Brim",
@@ -2045,8 +2185,14 @@ fn export(
                             Role::Perimeter => "Inner wall",
                             Role::OverhangPerimeter => "Overhang wall",
                             Role::BridgeInfill => "Bridge",
+                            Role::InternalBridgeInfill if bambu => "Bridge",
                             Role::InternalBridgeInfill => "Internal Bridge",
                             Role::InternalInfill => "Sparse infill",
+                            Role::SolidInfill
+                                if bambu && first && (z - layer.height).abs() <= 1e-5 =>
+                            {
+                                "Bottom surface"
+                            }
                             Role::SolidInfill => "Internal solid infill",
                             Role::TopSolidInfill => "Top surface",
                             Role::Ironing => "Ironing",
@@ -2057,16 +2203,25 @@ fn export(
                     } else {
                         path.role.name()
                     };
-                    w.raw(&format!(";TYPE:{name}"));
+                    let tag = if bambu { "; FEATURE: " } else { ";TYPE:" };
+                    w.raw(&format!("{tag}{name}"));
                     last_type = Some(path.role);
                 }
                 if last_width != Some(path.flow.width) {
-                    w.raw(&format!(";WIDTH:{}", num(path.flow.width, 6)));
+                    w.raw(&crate::bambu_metadata::dimension(
+                        bambu,
+                        "WIDTH",
+                        path.flow.width,
+                    ));
                     last_width = Some(path.flow.width);
                 }
                 // GCodeGenerator::_extrude: a new height only past EPSILON (both slicers).
                 if last_height.is_none_or(|h| (h - path.flow.height).abs() > 1e-4) {
-                    w.raw(&format!(";HEIGHT:{}", num(path.flow.height, 6)));
+                    w.raw(&crate::bambu_metadata::dimension(
+                        bambu,
+                        "HEIGHT",
+                        path.flow.height,
+                    ));
                     last_height = Some(path.flow.height);
                 }
                 let e_per_mm = path.mm3_per_mm() * s.extrusion_multiplier / filament_area;
@@ -2139,11 +2294,24 @@ fn export(
                     let text = label_change(&mut multi, &mut single_label, None, config);
                     w.raw_nonempty(&text);
                 }
-            } else if !klipper
+            } else if !bambu
+                && !klipper
                 && !is_multi
                 && config.string("gcode_label_objects") == Some("firmware")
             {
                 w.raw("M486 S-1");
+            }
+            if camera_index == Some(layer.paths.len())
+                && let Some(camera) = &timelapse
+            {
+                if camera
+                    .emit(false, &process, &mut ctx, &mut w, config, s, &mut orca_wipe)
+                    .map_err(tpl_err)?
+                {
+                    acp_from = None;
+                    last_path_position = None;
+                    inward = None;
+                }
             }
             if let Some(m) = &mut multi {
                 let route = crate::wipe_tower::Route {
@@ -2203,6 +2371,9 @@ fn export(
         Ok(())
     })?;
 
+    if bambu && layer_count > 1 {
+        w.raw("; close powerlost recovery\nM1003 S0");
+    }
     crate::calib::finish(&mut w, flavor, obj.calibration_control(0, 0));
     {
         let (c, st) = multi.as_ref().map_or((config, s), |m| {
@@ -2231,14 +2402,24 @@ fn export(
     if klipper && exclude {
         w.raw(&format!("EXCLUDE_OBJECT_END NAME={label}"));
     }
-    if orca {
-        w.set_fan(0.0);
+    if orca || bambu {
+        if bambu {
+            w.force_fan(0.0);
+        } else {
+            w.set_fan(0.0);
+        }
         // Orca's end-of-print `set_additional_fan(0)` is unconditional (a static writer helper
         // without state), so it is emitted even when the auxiliary fan is already off.
         if config.bool("auxiliary_fan").unwrap_or(false) {
             w.force_auxiliary_fan(0.0);
         }
-        w.raw(";TYPE:Custom");
+        if bambu {
+            w.raw("M981 S0 P20000 ; close spaghetti detector");
+        }
+        w.raw(custom_feature);
+        if bambu {
+            w.raw("; MACHINE_END_GCODE_START");
+        }
     } else {
         w.raw("M107\n;TYPE:Custom");
     }
@@ -2293,7 +2474,12 @@ fn export(
     w.raw(crate::time_estimate::LAST_M73);
     let mut stats = w.stats;
     stats.tool_changes = multi.as_ref().map_or(0, |m| m.changes);
-    if !klipper && config.string("gcode_label_objects") == Some("firmware") {
+    if bambu {
+        w.raw("; EXECUTABLE_BLOCK_END\n\n");
+        w.drain_to(sink).map_err(ExportError::Io)?;
+        return Ok(stats);
+    }
+    if !bambu && !klipper && config.string("gcode_label_objects") == Some("firmware") {
         if let Some(job) = obj.print_job() {
             w.raw(&format!(
                 "; objects_info = {}",
@@ -2712,6 +2898,43 @@ mod tests {
     use super::*;
     use mica_core::mesh::TriangleMesh;
     use mica_core::print::slice_object;
+
+    #[test]
+    fn bambu_marlin_is_scoped_to_its_machine_and_emits_the_legacy_envelope() {
+        let mut c = Config::defaults();
+        c.set_raw("gcode_flavor", "marlin").unwrap();
+        c.set_raw("machine_limits_usage", "time_estimate_only")
+            .unwrap();
+        assert_eq!(Flavor::from_config_value(&c, "marlin"), None);
+        std::sync::Arc::make_mut(&mut c.native).studio_bbl_machine = Some(true);
+        assert_eq!(
+            Flavor::from_config_value(&c, "marlin"),
+            Some(Flavor::BambuMarlin)
+        );
+        for (key, value) in [
+            ("machine_max_acceleration_x", "20000"),
+            ("machine_max_acceleration_y", "20000"),
+            ("machine_max_acceleration_z", "500"),
+            ("machine_max_acceleration_e", "5000"),
+            ("machine_max_feedrate_x", "500"),
+            ("machine_max_feedrate_y", "500"),
+            ("machine_max_feedrate_z", "20"),
+            ("machine_max_feedrate_e", "30"),
+            ("machine_max_acceleration_extruding", "20000"),
+            ("machine_max_acceleration_retracting", "5000"),
+            ("machine_max_acceleration_travel", "12000"),
+            ("machine_max_jerk_x", "9"),
+            ("machine_max_jerk_y", "9"),
+            ("machine_max_jerk_z", "3"),
+            ("machine_max_jerk_e", "2.5"),
+        ] {
+            c.set_raw(key, value).unwrap();
+        }
+        assert_eq!(
+            machine_envelope(&c),
+            "M201 X20000 Y20000 Z500 E5000\nM203 X500 Y500 Z20 E30\nM204 P20000 R5000 T20000\nM205 X9.00 Y9.00 Z3.00 E2.50\n"
+        );
+    }
 
     /// The CORE One HF0.4 / 0.20mm SPEED / Prusament PLA config, as resolved by PrusaSlicer.
     fn core_one_config() -> Config {

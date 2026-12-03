@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: ported
+// Source: bambustudio@23a3375893 src/libslic3r/GCode/GCodeProcessor.cpp :: GCodeProcessor::TimeMachine::calculate_time
+// Changes: Attribute initial Custom feature blocks to the Bambu preparation-time subtotal.
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/GCodeProcessor.cpp :: TimeBlock::calculate_trapezoid, TimeMachine::calculate_time, process_G1, calc_junction_acceleration
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/GCodeProcessor.hpp :: TimeProcessor::Planner
 // Source: orca@8500fcdcca src/libslic3r/GCode/GCodeProcessor.cpp :: get_axis_max_jerk
@@ -25,6 +27,7 @@ struct State {
 struct Block {
     line: u64,
     first_layer: bool,
+    preparing: bool,
     distance: f32,
     acceleration: f32,
     cruise: f32,
@@ -83,6 +86,8 @@ pub(super) struct Machine {
     pub flow: f32,
     pub time: f64,
     pub first_layer: f32,
+    pub preparing: bool,
+    pub prepare: f64,
     /// Orca's (BBS) planner for Klipper: centripetal corner limit and XYZ vector jerk.
     orca: bool,
     prev: State,
@@ -138,6 +143,8 @@ impl Machine {
             flow: 1.0,
             time: 0.0,
             first_layer: 0.0,
+            preparing: false,
+            prepare: 0.,
             orca: klipper,
             prev: State::default(),
             blocks: Vec::with_capacity(REFRESH + 1),
@@ -354,6 +361,7 @@ impl Machine {
         let mut block = Block {
             line,
             first_layer,
+            preparing: self.preparing,
             distance,
             acceleration: accel,
             cruise,
@@ -422,6 +430,9 @@ impl Machine {
         for (i, b) in self.blocks.drain(..n).enumerate() {
             let time = b.time + if i + 1 == n { additional } else { 0.0 };
             self.time += f64::from(time);
+            if b.preparing {
+                self.prepare += f64::from(time);
+            }
             if b.first_layer {
                 self.first_layer += time;
             }

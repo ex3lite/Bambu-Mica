@@ -72,6 +72,10 @@ struct Label {
     hull: Vec<mica_core::geometry::Point>,
 }
 impl<'a> Multi<'a> {
+    pub(crate) fn object_label_id(&self, object: usize) -> usize {
+        self.object_labels[object]
+    }
+
     pub fn new(job: &'a PreparedPrint, c: &Config) -> Result<Self, ExportError> {
         if c.bool("single_extruder_multi_material").unwrap_or(false) && job.ordering.used.len() > 1
         {
@@ -219,7 +223,15 @@ impl<'a> Multi<'a> {
             && Self::style(c) == mica_core::merged::LabelObjects::Firmware
     }
     fn enabled(c: &Config) -> bool {
-        Self::style(c) != mica_core::merged::LabelObjects::Disabled
+        let style = Self::style(c);
+        if style == mica_core::merged::LabelObjects::Firmware
+            && crate::Flavor::from_config_value(c, c.string("gcode_flavor").unwrap_or(""))
+                == Some(crate::Flavor::BambuMarlin)
+        {
+            // M486 belongs to Buddy. Bambu Studio's object skip protocol uses M624/M625.
+            return false;
+        }
+        style != mica_core::merged::LabelObjects::Disabled
     }
     pub fn definitions(&self, w: &mut Writer, c: &Config) {
         if !Self::enabled(c) {

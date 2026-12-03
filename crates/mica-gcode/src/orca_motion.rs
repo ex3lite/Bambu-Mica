@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: adapted
 // Source: orca@8500fcdcca src/libslic3r/GCode.cpp :: Wipe::calculateWipeRetractionLengths, Wipe::wipe, GCode::needs_retraction, GCode::retract
+// Source: bambustudio@23a3375893 src/libslic3r/GCode.cpp :: Wipe::wipe, GCode::retract
+// Changes: BBL spreads 95% of the retraction remaining after the initial retract over the wipe path.
 // Source: orca@8500fcdcca src/libslic3r/GCodeWriter.cpp :: GCodeWriter::travel_to_xyz, GCodeWriter::_spiral_travel_to_z
 // Source: orca@8500fcdcca src/libslic3r/GCode/RetractWhenCrossingPerimeters.cpp :: travel_inside_internal_regions
 // Source: orca@8500fcdcca src/libslic3r/Polyline.cpp :: Polyline::clip_end
@@ -251,24 +253,25 @@ impl Wipe {
                     .unwrap_or(s.travel_speed * 0.8)
             }
             .max(10.);
-            // config.retraction_speed: Orca's print config carries the filament override
-            // (Snapmaker PLA @U1: 60 mm/s over the machine's 40), as the retraction itself.
-            let wipe_rate = s.retract_speed;
-            let (before, during) = wipe_retraction(
-                total,
-                number(c, "retract_before_wipe", 0.) / 100.,
-                wipe_rate,
-                distance,
-                speed,
-            );
+            let fraction = (number(c, "retract_before_wipe", 0.) / 100.).clamp(0., 1.);
+            let (before, during, wipe_distance) = if w.flavor() == crate::Flavor::BambuMarlin {
+                let before = total * fraction;
+                let clipped_distance = distance.min(length(&points));
+                (before, (total - before) * 0.95, clipped_distance)
+            } else {
+                // Orca caps the in-motion retraction at the filament's configured rate.
+                let (before, during) =
+                    wipe_retraction(total, fraction, s.retract_speed, distance, speed);
+                (before, during, distance)
+            };
             w.retract_to(before, s.retract_speed);
             w.begin_wipe();
             for pair in points.windows(2) {
-                let e = during * pair[0].distance_to(pair[1]) / SCALE / distance;
+                let e = during * pair[0].distance_to(pair[1]) / SCALE / wipe_distance;
                 let (x, y) = mm(pair[1]);
                 w.wipe_to(x, y, e, speed);
             }
-            w.raw(";WIPE_END");
+            w.end_wipe();
         }
         // GCodeWriter::_retract writes nothing for a zero (EPSILON) remainder.
         if total - w.retracted() >= 1e-4 {
@@ -738,6 +741,41 @@ mod tests {
         assert!(w.as_str().contains("G1 E-.4 F3600")); // the (filament) retraction rate bounds the wipe
         assert!(w.as_str().contains("G1 F18000")); // wipe retains pre-cooling speed
     }
+    #[test]
+    fn bambu_wipe_leaves_the_stationary_remainder_even_on_a_short_path() {
+        let mut c = config("Normal Lift");
+        let s = PrintSettings {
+            retract_length: 0.8,
+            retract_speed: 30.,
+            ..PrintSettings::core_one_hf04_speed_pla()
+        };
+        // The clipped wipe is only 1 mm long (2 mm configured). The second case
+        // first tops up an existing 0.1 mm retraction to the requested 25%.
+        for (setting, initial, pre, xy, remainder) in [
+            ("0%", 0., "", ".38", ".04"),
+            ("25%", 0.1, "G1 E-.1 F1800", ".285", ".03"),
+        ] {
+            c.set_raw("retract_before_wipe", setting).unwrap();
+            let mut w = Writer::with_config(crate::Flavor::BambuMarlin, &c);
+            w.apply_template_state(Some([0., 0., 1.]), initial, 0.);
+            let mut wipe = Wipe::default();
+            wipe.set_path(&[[0., 0.], [0.5, 0.], [0.5, 0.5]], 0);
+            wipe.retract(&mut w, &c, &s);
+            let lines: Vec<_> = w.as_str().lines().filter(|l| l.contains(" E")).collect();
+            let mut expected = Vec::new();
+            if !pre.is_empty() {
+                expected.push(pre.to_owned());
+            }
+            expected.extend([
+                format!("G1 X.5 Y0 E-{xy}"),
+                format!("G1 X.5 Y.5 E-{xy}"),
+                format!("G1 E-{remainder} F1800"),
+            ]);
+            assert_eq!(lines, expected);
+            assert!((w.retracted() - 0.8).abs() < 1e-9);
+        }
+    }
+
     #[test]
     fn retraction_split_uses_total_fraction_rate_and_short_path() {
         for (total, fraction, rate, distance, speed, before, during) in [

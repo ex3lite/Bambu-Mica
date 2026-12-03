@@ -134,16 +134,11 @@ pub(super) fn parsed(raw: &RawConfig, dialect: Dialect) -> RawConfig {
     {
         out.insert("only_one_wall_top".into(), Value::String("1".into()));
     }
-    for key in [
-        "sparse_infill_pattern",
-        "top_surface_pattern",
-        "bottom_surface_pattern",
-        "internal_solid_infill_pattern",
-        "ironing_pattern",
-        "support_ironing_pattern",
-    ] {
-        if raw.get(key).and_then(Value::as_str) == Some("zig-zag") {
-            out.insert(key.into(), Value::String("rectilinear".into()));
+    if dialect != Dialect::StudioBbl {
+        for &key in schema::FILL_PATTERN_KEYS {
+            if raw.get(key).and_then(Value::as_str) == Some("zig-zag") {
+                out.insert(key.into(), Value::String("rectilinear".into()));
+            }
         }
     }
     // Old BBS profiles gave these as a percentage; Orca drops such a value (the inherited or

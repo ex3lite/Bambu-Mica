@@ -66,7 +66,7 @@ project stays honest about its origins, stays license-clean, and can pull in ups
 
 | Id | Project | Pinned at | License | Used for |
 |---|---|---|---|---|
-| `bambustudio` | [Bambu Studio](https://github.com/bambulab/BambuStudio) | `v02.09.02.62` | AGPL-3.0 | Prepare workflow, viewport and build plates |
+| `bambustudio` | [Bambu Studio](https://github.com/bambulab/BambuStudio) | `v02.09.02.62` | AGPL-3.0 | Prepare workflow, build plates, official profile inheritance, machine templates and Bambu Marlin G-code |
 | `prusaslicer` | [PrusaSlicer](https://github.com/prusa3d/PrusaSlicer) | `version_2.9.6` | AGPL-3.0 | **Primary source.** Structure and most algorithms, supports, G-code core, Prusa profiles and 3MF |
 | `orca` | [OrcaSlicer](https://github.com/OrcaSlicer/OrcaSlicer) | `v2.4.2` | AGPL-3.0 | Extra features on top of Prusa's structure, Klipper output, U1 profiles, Orca 3MF, setting names |
 | `snapmaker-orca` | [Snapmaker Orca](https://github.com/Snapmaker/OrcaSlicer) | `v2.4.0` | AGPL-3.0 | Small U1-specific G-code tweaks only (its base is older than `orca`) |
@@ -86,6 +86,26 @@ tree-support files (ps `src/libslic3r/Support/TreeSupport*`, `TreeModelVolumes*`
 CuraEngine (Ultimaker, AGPLv3); libbgcode's MeatPack is adapted from scottmudge/OctoPrint-MeatPack
 (BSD-3-Clause), whose notice must be kept. Fetch the checkouts with
 `scripts/fetch-upstream.sh`; git ignores them.
+
+## Bambu Studio Marlin text and Preview
+
+Reference: `bambustudio@23a3375893`. Both [cube scenarios](docs/preview/marlin/README.md) use the upstream BBL presets and the official Studio executable.
+
+| File | Kind | Upstream source | Behaviour |
+| --- | --- | --- | --- |
+| `crates/mica-gcode/src/bambu_metadata.rs` | ported | `src/libslic3r/GCode.cpp` and `src/libslic3r/GCode/GCodeProcessor.cpp` | Writes the Studio header, configuration, layer/role comments, progress and execution boundaries, retaining Mica's generator identity. |
+| `crates/mica-gcode/src/bambu_timelapse.rs` | adapted | `src/libslic3r/GCode.cpp` and `src/libslic3r/GCode/GCodeProcessor.cpp` | Schedules traditional timelapse for CoreXY and i3, and restores writer state after the camera template. |
+| `crates/mica-gcode/src/writer.rs` and `crates/mica-gcode/src/export.rs` | adapted | `src/libslic3r/GCodeWriter.cpp` and `src/libslic3r/GCode.cpp` | Selects legacy Marlin for a Studio BBL machine, emits machine limits, fan commands, acceleration and single-nozzle coordinates using the selected profile. |
+| `crates/mica-profiles/src/orca.rs` and `crates/mica-profiles/src/orca/schema.rs` | adapted | `src/libslic3r/PresetBundle.cpp`, `src/libslic3r/Preset.cpp`, `src/libslic3r/Config.cpp` and `src/libslic3r/PrintConfig.cpp` | Merges included machine and material templates, Studio's option defaults and the selected single-nozzle filament variant. |
+| `crates/mica-template/src/context.rs` and `crates/mica-template/src/parser.rs` | adapted | `src/libslic3r/PlaceholderParser.cpp` | The Studio template context resolves a vector used as a scalar against the active physical extruder. |
+| `crates/mica-core/src/brim/geometry.rs` and `settings.rs` | adapted | `src/libslic3r/Print.cpp` | Applies Studio’s skirt activation rule when calculating the first-layer area passed to the bed-leveling template. |
+| `crates/mica-core/src/resolve.rs` | adapted | `src/libslic3r/PerimeterGenerator.cpp` | Resolves the top and bottom infill overlap from the active BBL process. |
+| `crates/mica-gcode/src/orca_motion.rs` | adapted | `src/libslic3r/GCode.cpp` | Bambu’s moving wipe retracts 95% of the distance and completes retraction at rest. |
+| `crates/mica-gcode/src/time_estimate/{mod,planner,filament}.rs` | adapted | `src/libslic3r/GCode/GCodeProcessor.cpp` and `src/libslic3r/MultiNozzleUtils.cpp` | Arc feed rates, printer-specific load and leveling time, and filament statistics. |
+| `crates/mica-gcode/src/bambu_gcode_options.tsv`, `full_config.rs` and `crates/mica-profiles/src/orca/gcode_config.rs` | adapted | `src/libslic3r/PrintConfig.cpp` and `src/libslic3r/GCode.cpp` | Filters exported configuration by the Studio FFF option definitions. Rebuild the table with `scripts/bambu-gcode-options.py`. |
+| `crates/mica-gui/src/gcode_doc/parse.rs` | adapted | `src/libslic3r/GCode/GCodeProcessor.cpp` | Reads Studio layer, extrusion feature and time metadata when opening an exported file. |
+| `crates/mica-gcode/src/validate.rs` | adapted | `src/libslic3r/GCode/GCodeProcessor.cpp` | Recognizes the reserved BBL tool-selection codes and Studio producer metadata while validating an opened plate. |
+| `crates/mica-gcode/src/validate/bambu.rs` | adapted | `src/libslic3r/GCode/GCodeProcessor.cpp` and the selected BBL machine’s `time_lapse_gcode` template (e.g. `resources/profiles/BBL/machine/Bambu Lab A1 mini 0.4 nozzle template time_lapse_gcode.json`) | Checks service travel against the selected profile, separately from printable motion. |
 
 ## Per-layer custom G-code (colour change, pause, custom and template G-code)
 

@@ -92,6 +92,12 @@ impl Origin {
         };
         let vendor = if says("snapmaker") || model.as_deref().is_some_and(|m| m.contains("U1")) {
             Some("Snapmaker")
+        } else if [&preset, &model]
+            .into_iter()
+            .flatten()
+            .any(|name| name.starts_with("Bambu Lab "))
+        {
+            Some("Bambu Lab")
         } else if says("prusa") || scan.printer_check.is_some() {
             Some("Prusa")
         } else {
@@ -333,16 +339,34 @@ fn numbers(v: &str) -> Vec<f64> {
 /// The file's totals as the slice summary has them: time, layers, filament per tool (the
 /// footer's figures where it has them, else the moves'), weight and cost.
 pub fn summary(scan: &Scan, parsed: &parse::Parsed, layers: usize, time_s: f64) -> Summary {
+    // Studio's header lists only used filaments, in slot order starting at one.
+    let header_values = |key: &str| {
+        let ids = scan
+            .values
+            .get("filament")?
+            .split(',')
+            .map(|s| s.trim().parse::<usize>().ok()?.checked_sub(1))
+            .collect::<Option<Vec<_>>>()?;
+        let values = numbers(scan.values.get(key)?);
+        (values.len() == ids.len()).then(|| ids.into_iter().zip(values).collect::<Vec<_>>())
+    };
+    let header_lengths = header_values("total filament length [mm]");
+    let header_grams = header_values("total filament weight [g]").unwrap_or_default();
     let total_mm = scan
         .footer("filament used [mm]")
         .map(|v| numbers(v).iter().sum::<f64>())
+        .or_else(|| {
+            header_lengths
+                .as_ref()
+                .map(|tools| tools.iter().map(|(_, mm)| mm).sum())
+        })
         .filter(|v| *v > 0.)
         .unwrap_or_else(|| parsed.extruded_mm.iter().filter(|v| **v > 0.).sum());
     let tail = scan.tail_text();
     let mut per_tool = if tail.contains("; filament used T") {
         crate::worker::per_tool_filament(&tail, total_mm)
     } else {
-        Vec::new()
+        header_lengths.unwrap_or_default()
     };
     if per_tool.is_empty() {
         let used: Vec<(usize, f64)> = parsed
@@ -402,7 +426,15 @@ pub fn summary(scan: &Scan, parsed: &parse::Parsed, layers: usize, time_s: f64) 
             ToolUsage {
                 tool,
                 filament_mm: mm,
-                grams: exact.or(listed).unwrap_or_else(estimated),
+                grams: exact
+                    .or(listed)
+                    .or_else(|| {
+                        header_grams
+                            .iter()
+                            .find(|(slot, _)| *slot == tool)
+                            .map(|(_, grams)| *grams)
+                    })
+                    .unwrap_or_else(estimated),
                 cost: 0.,
                 filament: names.get(tool).cloned().unwrap_or_default(),
                 ..Default::default()
@@ -558,6 +590,7 @@ pub fn load(
         config: config.clone(),
         unknown: parse::unknown_slot(&scan.types),
         layer_tags: scan.layer_tags > 0,
+        bambu_tags: scan.bambu_tags,
     };
     let start = span + (1. - span) * scan_share;
     // The file's own estimate (footer, M73), else Mica's time estimator over it.

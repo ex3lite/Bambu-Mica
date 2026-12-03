@@ -4,6 +4,11 @@
 // Source: orca@8500fcdcca src/libslic3r/PrintConfig.cpp :: PrintConfigDef
 // Source: snapmaker-orca@b1831e5dcb src/libslic3r/PrintConfig.cpp :: PrintConfigDef
 // Source: bambustudio@23a3375893 src/libslic3r/PrintConfig.cpp :: PrintConfigDef (tree_support_wall_count)
+// Source: bambustudio@23a3375893 src/libslic3r/PrintConfig.cpp :: PrintConfigDef, filament_options_with_variant
+// Source: bambustudio@23a3375893 src/libslic3r/Preset.cpp :: filament_options, printer_options
+// Source: bambustudio@23a3375893 src/libslic3r/PrintConfig.cpp :: PrintConfigDef, ConfigOptionEnum<InfillPattern>
+// Changes: Studio wall, seam, fill, and travel defaults; the native "zig-zag" spelling denotes ipRectilinear.
+// Changes: Studio filament template defaults and types used by the vendor include diff.
 // Changes: Studio supports -1 (Auto) in addition to the 0..2 range of the Orca schema.
 // Changes: Checked JSON data tables, strict value diagnostics, and lossless unknown options.
 // Source: orca@8500fcdcca src/libslic3r/Config.hpp :: ConfigOptionIntsTempl::deserialize, ConfigOptionInt::deserialize
@@ -23,7 +28,16 @@ use mica_core::config::{
 };
 use serde_json::Value;
 
-use super::{Dialect, RawConfig};
+use super::{Dialect, Kind, RawConfig};
+
+pub(super) const FILL_PATTERN_KEYS: &[&str] = &[
+    "sparse_infill_pattern",
+    "top_surface_pattern",
+    "bottom_surface_pattern",
+    "internal_solid_infill_pattern",
+    "ironing_pattern",
+    "support_ironing_pattern",
+];
 
 pub(super) fn schema(dialect: Dialect) -> &'static BTreeMap<String, Value> {
     static ORCA: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
@@ -33,9 +47,165 @@ pub(super) fn schema(dialect: Dialect) -> &'static BTreeMap<String, Value> {
         Dialect::StudioBbl => {
             return STUDIO.get_or_init(|| {
                 let mut defs = schema(Dialect::Orca242).clone();
+                // Studio resolves loading time against the machine's preset AMS type; -1
+                // uses the older machine load/unload pair, even when an AMS is not connected.
+                for (key, ty, default) in [
+                    ("machine_prepare_compensation_time", "Float", "260"),
+                    ("default_ams_type", "Int", "-1"),
+                    ("ams_filament_load_time_ams", "Float", "0"),
+                    ("ams_filament_unload_time_ams", "Float", "0"),
+                    ("ams_filament_load_time_ams_lite", "Float", "0"),
+                    ("ams_filament_unload_time_ams_lite", "Float", "0"),
+                    ("ams_filament_load_time_n3f_s", "Float", "0"),
+                    ("ams_filament_unload_time_n3f_s", "Float", "0"),
+                ] {
+                    defs.insert(
+                        key.into(),
+                        serde_json::json!({
+                            "type": ty, "default": default, "scope": ["machine"],
+                            "full": true, "nullable": false, "extruder": false,
+                        }),
+                    );
+                }
                 let count = defs.get_mut("tree_support_wall_count").unwrap();
                 count["min"] = Value::from(-1);
                 count["default"] = Value::from("-1");
+                defs.get_mut("filament_wipe_distance").unwrap()["default"] =
+                    serde_json::json!(["2"]);
+                defs.get_mut("filament_z_hop_types").unwrap()["default"] =
+                    serde_json::json!(["Spiral Lift"]);
+                // BBL process presets intentionally omit options provided by PrintConfigDef.
+                for (key, default) in [
+                    ("precise_outer_wall", "0"),
+                    ("seam_gap", "15%"),
+                    ("internal_solid_infill_pattern", "zig-zag"),
+                    ("ironing_pattern", "zig-zag"),
+                    ("support_ironing_pattern", "zig-zag"),
+                    ("seam_slope_conditional", "1"),
+                    ("seam_slope_inner_walls", "1"),
+                    ("travel_jerk", "9"),
+                    ("accel_to_decel_enable", "0"),
+                ] {
+                    defs.get_mut(key).unwrap()["default"] = Value::from(default);
+                }
+                // Studio dispatches bridge infill to bridge_speed (GCode::_extrude).
+                // Keep parsing a user override, but do not synthesize Orca's separate 150% feed.
+                let internal = defs.get_mut("internal_bridge_speed").unwrap();
+                internal["scope"] = serde_json::json!([]);
+                internal["full"] = Value::Bool(false);
+                defs.get_mut("seam_gap").unwrap()["type"] = Value::from("Percent");
+                for key in FILL_PATTERN_KEYS {
+                    let allowed = defs.get_mut(*key).unwrap()["enum"].as_array_mut().unwrap();
+                    allowed.push(Value::from("zig-zag"));
+                }
+                defs.insert(
+                    "detect_floating_vertical_shell".into(),
+                    serde_json::json!({
+                        "type": "Bool", "default": "1", "scope": ["process"],
+                        "full": true, "nullable": false, "extruder": false,
+                    }),
+                );
+                defs.insert(
+                    "vertical_shell_speed".into(),
+                    serde_json::json!({
+                        "type": "FloatsOrPercents", "default": ["80%"], "scope": ["process"],
+                        "min": 0, "ratio": "internal_solid_infill_speed",
+                        "full": true, "nullable": true, "extruder": false,
+                    }),
+                );
+                // Studio's nullable per-nozzle filament options that Orca's catalog lacks.
+                for (key, ty, default, min, max) in [
+                    ("filament_bridge_speed", "Floats", "25", Some(0), None),
+                    ("filament_enable_overhang_speed", "Bools", "1", None, None),
+                    ("filament_flush_temp_fast", "Ints", "0", Some(0), Some(360)),
+                    ("filament_overhang_1_4_speed", "Floats", "0", Some(0), None),
+                    ("filament_overhang_2_4_speed", "Floats", "0", Some(0), None),
+                    ("filament_overhang_3_4_speed", "Floats", "0", Some(0), None),
+                    ("filament_overhang_4_4_speed", "Floats", "0", Some(0), None),
+                    (
+                        "filament_overhang_totally_speed",
+                        "Floats",
+                        "10",
+                        Some(0),
+                        None,
+                    ),
+                    (
+                        "filament_pre_cooling_temperature",
+                        "Ints",
+                        "0",
+                        Some(0),
+                        None,
+                    ),
+                    (
+                        "filament_pre_cooling_temperature_nc",
+                        "Ints",
+                        "0",
+                        Some(0),
+                        None,
+                    ),
+                    (
+                        "filament_preheat_temperature_delta",
+                        "Floats",
+                        "0",
+                        None,
+                        None,
+                    ),
+                    (
+                        "filament_ramming_travel_time_nc",
+                        "Floats",
+                        "0",
+                        Some(0),
+                        None,
+                    ),
+                    (
+                        "filament_ramming_volumetric_speed",
+                        "Floats",
+                        "-1",
+                        Some(-1),
+                        Some(200),
+                    ),
+                    (
+                        "filament_ramming_volumetric_speed_nc",
+                        "Floats",
+                        "-1",
+                        Some(-1),
+                        Some(200),
+                    ),
+                    (
+                        "filament_retract_length_nc",
+                        "Floats",
+                        "10",
+                        Some(0),
+                        Some(18),
+                    ),
+                    (
+                        "filament_retract_length_toolchange",
+                        "Floats",
+                        "nil",
+                        None,
+                        None,
+                    ),
+                    (
+                        "filament_retract_restart_extra_toolchange",
+                        "Floats",
+                        "nil",
+                        None,
+                        None,
+                    ),
+                    ("override_process_overhang_speed", "Bools", "0", None, None),
+                ] {
+                    defs.insert(key.into(), serde_json::json!({
+                        "type": ty, "default": [default], "min": min, "max": max,
+                        "scope": ["filament"], "full": true, "nullable": true, "extruder": false,
+                    }));
+                }
+                defs.insert(
+                    "min_temperature_when_ec".into(),
+                    serde_json::json!({
+                        "type": "Floats", "default": ["-1"], "scope": ["filament", "machine"],
+                        "full": true, "nullable": false, "extruder": false,
+                    }),
+                );
                 defs
             });
         }
@@ -43,6 +213,33 @@ pub(super) fn schema(dialect: Dialect) -> &'static BTreeMap<String, Value> {
         Dialect::Snapmaker240 => (&SNAP, include_str!("snapmaker-orca_schema.json")),
     };
     cell.get_or_init(|| serde_json::from_str(text).expect("checked-in Orca schema"))
+}
+
+// ConfigBase::diff compares typed values and only keys in both configurations.
+pub(super) fn differs_from_studio_default(kind: Kind, key: &str, value: &Value) -> bool {
+    let Some(def) = schema(Dialect::StudioBbl).get(key) else {
+        return false;
+    };
+    let default = &def["default"];
+    if value == default
+        || !def["scope"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v == kind.directory())
+    {
+        return false;
+    }
+    let ty = def["type"].as_str().unwrap();
+    // G-code and enum spellings compare directly. Numeric spellings such as 0.20 and
+    // 0.2 deserialize to the same option and must not overwrite an inherited setting.
+    if matches!(ty, "String" | "Strings") || ty.starts_with("Enum") {
+        return true;
+    }
+    match (typed(value, ty), typed(default, ty)) {
+        (Ok(v), Ok(d)) => v != d,
+        _ => true,
+    }
 }
 
 /// Native scope for Orca options which Mica retains outside its canonical schema.

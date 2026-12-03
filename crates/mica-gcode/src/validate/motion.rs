@@ -91,7 +91,7 @@ pub(crate) fn inside(p: (f64, f64), polygon: &[(f64, f64)]) -> bool {
     inside
 }
 impl Simulator<'_> {
-    pub(super) fn movement(&mut self, command: &str, args: &BTreeMap<char, f64>) {
+    pub(super) fn movement(&mut self, code: &str, command: &str, args: &BTreeMap<char, f64>) {
         let start = self.xyz;
         let was_known = self.known;
         for (i, axis) in ['X', 'Y', 'Z'].into_iter().enumerate() {
@@ -212,13 +212,34 @@ impl Simulator<'_> {
         samples.push((self.xyz[0], self.xyz[1]));
         if printing && (self.printed || deposited > 0.001) && self.known[0] && self.known[1] {
             if samples.iter().any(|&p| !inside(p, &self.p.bed)) {
-                self.error(
-                    "print-volume",
-                    format!(
-                        "motion outside bed at X{:.3} Y{:.3}",
-                        self.xyz[0], self.xyz[1]
-                    ),
-                );
+                let profile_travel = self.p.bambu.as_ref().is_some_and(|profile| {
+                    let linear_travel = self.absolute
+                        && self.unit == 1.
+                        && !args.contains_key(&'E')
+                        && matches!(command, "G0" | "G1");
+                    self.service.outside(
+                        profile,
+                        code,
+                        start,
+                        self.xyz,
+                        &self.p.bed,
+                        self.layer_z,
+                        linear_travel,
+                    )
+                });
+                if !profile_travel {
+                    self.error(
+                        "print-volume",
+                        format!(
+                            "motion outside bed at X{:.3} Y{:.3}",
+                            self.xyz[0], self.xyz[1]
+                        ),
+                    );
+                } else if self.service.below_return_z(self.xyz[2]) {
+                    self.warn("service-clearance", "parked nozzle moves below the pre-detection camera travel height before returning to the bed");
+                } else if !self.counts.contains_key("service-travel") {
+                    self.warn("service-travel", "selected printer profile travels to an off-plate station; physical station clearance is not verified");
+                }
             }
             if samples
                 .iter()

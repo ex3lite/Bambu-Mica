@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NativeConfig {
+    /// Catalog of the machine being applied. Sparse process/filament and object overrides
+    /// leave this unset so they keep the selected printer's firmware capabilities.
+    pub studio_bbl_machine: Option<bool>,
     pub options: BTreeMap<String, String>,
     pub baseline: BTreeMap<String, String>,
     /// Distinguish a later typed edit from a stale raw twin (and vice versa).

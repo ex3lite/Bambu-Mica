@@ -5,6 +5,8 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/PrintConfig.cpp :: PrintConfigDef::init_fff_params, DynamicPrintConfig::normalize_fdm
 // Source: prusaslicer@b028299c77 src/libslic3r/PlaceholderParser.cpp :: MyContext::scalar_variable_reference
 // Source: orca@8500fcdcca src/libslic3r/PerimeterGenerator.cpp :: PerimeterGenerator::process_arachne
+// Source: bambustudio@23a3375893 src/libslic3r/PerimeterGenerator.cpp :: PerimeterGenerator::process_classic, PerimeterGenerator::add_infill_contour_for_arachne
+// Changes: BBL top and bottom infill take the wall overlap from the active process.
 // Source: orca@8500fcdcca src/libslic3r/Fill/Fill.cpp :: Layer::make_fills
 // Source: orca@8500fcdcca src/libslic3r/LayerRegion.cpp :: LayerRegion::process_external_surfaces
 // Source: orca@8500fcdcca src/libslic3r/Support/SupportMaterial.cpp :: PrintObjectSupportMaterial::raft_and_intermediate_support_layers
@@ -552,7 +554,9 @@ impl PrintSettings {
             top_bottom_infill_overlap: rules
                 .is_orca()
                 .then(|| {
-                    if c.get("top_bottom_infill_wall_overlap").is_some()
+                    if c.native.studio_bbl_machine == Some(true) {
+                        float_or_percent(c, "infill_overlap")
+                    } else if c.get("top_bottom_infill_wall_overlap").is_some()
                         || c.extra("top_bottom_infill_wall_overlap").is_some()
                     {
                         float_or_percent(c, "top_bottom_infill_wall_overlap")

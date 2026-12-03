@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: adapted
+// Source: bambustudio@23a3375893 src/libslic3r/GCodeWriter.cpp :: GCodeWriter::set_acceleration_impl, set_jerk_xy, set_pressure_advance, set_fan
+// Changes: BBL legacy Marlin shares print and travel acceleration and emits fractional fan PWM.
 // Source: orca@8500fcdcca src/libslic3r/GCodeWriter.cpp :: apply_print_config, set_accel_and_jerk, set_acceleration_internal, set_jerk_xy, set_pressure_advance, set_fan, set_additional_fan
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/GCodeWriter.cpp :: extrude_to_xy_G2G3IJ, travel_to_xyz_force, travel_to_xy_force, travel_to_z_force
 // Source: orca@8500fcdcca src/libslic3r/GCodeWriter.cpp :: GCodeWriter::_spiral_travel_to_z
@@ -121,7 +123,7 @@ pub struct MoveStats {
 use crate::Flavor;
 
 #[derive(Default)]
-struct KlipperLimits {
+struct MotionLimits {
     acceleration: f64,
     jerk: f64,
     accel_to_decel: Option<f64>,
@@ -140,7 +142,7 @@ pub enum ArcCommand {
 pub struct Writer {
     out: String,
     flavor: Flavor,
-    limits: KlipperLimits,
+    limits: MotionLimits,
     jerk: Option<f64>,
     fan: Option<f64>,
     auxiliary_fan: Option<f64>,
@@ -195,7 +197,7 @@ impl Writer {
         Self {
             out: String::with_capacity(1 << 20),
             flavor: Flavor::PrusaBuddy,
-            limits: KlipperLimits::default(),
+            limits: MotionLimits::default(),
             jerk: None,
             fan: None,
             auxiliary_fan: None,
@@ -222,6 +224,10 @@ impl Writer {
         }
     }
 
+    pub(crate) fn flavor(&self) -> Flavor {
+        self.flavor
+    }
+
     pub fn with_config(flavor: Flavor, c: &Config) -> Self {
         let mut w = Self::new();
         w.flavor = flavor;
@@ -239,10 +245,12 @@ impl Writer {
             );
         }
         let mut acceleration = f("machine_max_acceleration_extruding").round();
-        for key in ["machine_max_acceleration_x", "machine_max_acceleration_y"] {
-            let limit = f(key).round();
-            if limit > 0.0 {
-                acceleration = acceleration.min(limit);
+        if flavor != Flavor::BambuMarlin {
+            for key in ["machine_max_acceleration_x", "machine_max_acceleration_y"] {
+                let limit = f(key).round();
+                if limit > 0.0 {
+                    acceleration = acceleration.min(limit);
+                }
             }
         }
         let jerk = [
@@ -253,7 +261,7 @@ impl Writer {
         .filter(|v| *v > 0.0)
         .reduce(f64::min)
         .unwrap_or(0.0);
-        w.limits = KlipperLimits {
+        w.limits = MotionLimits {
             acceleration,
             jerk,
             accel_to_decel: c
@@ -335,6 +343,15 @@ impl Writer {
         } else {
             jerk
         };
+        if self.flavor == Flavor::BambuMarlin {
+            if accel > 0.0 && self.acceleration != Some(accel) {
+                self.acceleration = Some(accel);
+                let _ = writeln!(self.out, "M204 S{}", num(accel, 0));
+            }
+            // Studio only changes per-path XY jerk for third-party printers. BBL's
+            // jerk limits are set once in the M205 machine envelope.
+            return;
+        }
         let mut line = String::from("SET_VELOCITY_LIMIT");
         if accel > 0.0 && self.acceleration != Some(accel) {
             self.acceleration = Some(accel);
@@ -356,16 +373,22 @@ impl Writer {
     }
 
     pub fn set_pressure_advance(&mut self, pa: f64) {
-        if self.flavor == Flavor::Klipper && pa >= 0.0 {
+        if self.flavor != Flavor::PrusaBuddy && pa >= 0.0 {
             let decimals = if pa > 0.0 {
                 (3 - pa.log10().floor() as i32).max(0) as usize
             } else {
                 0
             };
-            self.raw(&format!(
-                "SET_PRESSURE_ADVANCE ADVANCE={}; Override pressure advance value",
-                decimal(pa, decimals)
-            ));
+            let value = decimal(pa, decimals);
+            if self.flavor == Flavor::BambuMarlin {
+                self.raw(&format!(
+                    "M400\n M900 K{value}; Override pressure advance value"
+                ));
+            } else {
+                self.raw(&format!(
+                    "SET_PRESSURE_ADVANCE ADVANCE={value}; Override pressure advance value"
+                ));
+            }
         }
     }
 
@@ -448,8 +471,20 @@ impl Writer {
     pub(crate) fn template_state(&self) -> ([f64; 3], f64, f64, f64) {
         (
             [
-                self.x.unwrap_or(0.0),
-                self.y.unwrap_or(0.0),
+                self.x.map_or(0., |x| {
+                    if self.flavor == Flavor::BambuMarlin {
+                        x - self.offset.0
+                    } else {
+                        x
+                    }
+                }),
+                self.y.map_or(0., |y| {
+                    if self.flavor == Flavor::BambuMarlin {
+                        y - self.offset.1
+                    } else {
+                        y
+                    }
+                }),
                 self.z + self.z_offset,
             ],
             self.retracted,
@@ -466,8 +501,13 @@ impl Writer {
         restart_extra: f64,
     ) {
         if let Some([x, y, z]) = position {
-            self.x = Some(x);
-            self.y = Some(y);
+            let offset = if self.flavor == Flavor::BambuMarlin {
+                self.offset
+            } else {
+                (0., 0.)
+            };
+            self.x = Some(x + offset.0);
+            self.y = Some(y + offset.1);
             self.z = z - self.z_offset;
             self.feedrate = None;
         }
@@ -526,7 +566,7 @@ impl Writer {
     }
 
     pub fn set_acceleration(&mut self, accel: f64) {
-        if self.flavor == Flavor::Klipper {
+        if self.flavor != Flavor::PrusaBuddy {
             self.set_accel_and_jerk(accel, 0.0);
             return;
         }
@@ -541,6 +581,10 @@ impl Writer {
     /// `GCodeWriter::set_travel_acceleration` (Marlin 2): `M204 T` when the value changes; 0 keeps
     /// the current one.
     pub fn set_travel_acceleration(&mut self, accel: f64) {
+        if self.flavor == Flavor::BambuMarlin {
+            self.set_accel_and_jerk(accel, 0.0);
+            return;
+        }
         let accel = (accel + 0.5).floor();
         let max = self.prusa_max_acceleration.1;
         let accel = if max > 0.0 { accel.min(max) } else { accel };
@@ -559,6 +603,14 @@ impl Writer {
 
     /// Fan speed in percent.
     pub fn set_fan(&mut self, percent: f64) {
+        if self.flavor == Flavor::BambuMarlin {
+            let percent = percent.clamp(0.0, 100.0).trunc();
+            if self.fan != Some(percent) {
+                self.fan = Some(percent);
+                let _ = writeln!(self.out, "M106 S{}", decimal_g6(255.0 * percent / 100.0));
+            }
+            return;
+        }
         if self.flavor == Flavor::Klipper {
             if self.fan != Some(percent) {
                 self.fan = Some(percent);
@@ -597,9 +649,21 @@ impl Writer {
     }
 
     pub(crate) fn begin_wipe(&mut self) {
-        self.raw(";WIPE_START");
+        self.raw(if self.flavor == Flavor::BambuMarlin {
+            "; WIPE_START"
+        } else {
+            ";WIPE_START"
+        });
         self.feedrate = None;
     }
+    pub(crate) fn end_wipe(&mut self) {
+        self.raw(if self.flavor == Flavor::BambuMarlin {
+            "; WIPE_END"
+        } else {
+            ";WIPE_END"
+        });
+    }
+
     pub(crate) fn wipe_to(&mut self, x: f64, y: f64, retract: f64, speed: f64) {
         self.extrude_to(x, y, -retract, speed);
         self.retracted += retract;
@@ -1470,6 +1534,39 @@ mod tests {
         let mut w = Writer::with_config(Flavor::Klipper, &c);
         w.set_acceleration(3000.0);
         assert_eq!(w.as_str(), "SET_VELOCITY_LIMIT ACCEL=3000\n");
+    }
+
+    #[test]
+    fn bambu_legacy_shared_acceleration_fan_and_nozzle_coordinates() {
+        let mut c = Config::defaults();
+        c.set_raw("machine_max_acceleration_extruding", "3000")
+            .unwrap();
+        c.set_raw("machine_max_acceleration_x", "1000").unwrap();
+        for (raw, offset, target) in [
+            ("0x2", (0., 2.), "G1 X110 Y108"),
+            ("1.5x-2.5", (1.5, -2.5), "G1 X108.5 Y112.5"),
+        ] {
+            c.set_raw("extruder_offset", raw).unwrap();
+            let mut w = Writer::with_config(Flavor::BambuMarlin, &c);
+            w.select_tool(0, &c);
+            w.set_accel_and_jerk(6000., 9.);
+            w.set_travel_acceleration(3000.);
+            w.set_travel_acceleration(1000.);
+            w.set_acceleration(3000.);
+            w.set_fan(50.);
+            w.set_fan(0.);
+            w.set_pressure_advance(0.02);
+            assert_eq!(
+                w.as_str(),
+                "M204 S3000\nM204 S1000\nM204 S3000\nM106 S127.5\nM106 S0\nM400\n M900 K0.02; Override pressure advance value\n"
+            );
+            w.extrude_to(110., 110., 1., 50.);
+            assert!(w.as_str().contains(target), "{}", w.as_str());
+            let (position, _, _, _) = w.template_state();
+            assert_eq!(position, [110. - offset.0, 110. - offset.1, 0.]);
+            w.apply_template_state(Some([90., 90., 0.]), 0., 0.);
+            assert_eq!(w.position(), Some((90. + offset.0, 90. + offset.1)));
+        }
     }
 
     #[test]

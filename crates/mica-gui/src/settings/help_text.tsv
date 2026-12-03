@@ -148,7 +148,7 @@ fuzzy_skin_thickness	How far the bumps move in and out. Keep it below the outer 
 gap_fill_enabled	Fills narrow gaps between walls, and between walls and infill, with extra lines. Turn off for faster prints with slightly weaker narrow areas.
 gap_fill_speed	Speed of gap fill. Gaps have uneven widths, so they print more reliably when slower.
 gcode_comments	Writes a comment explaining each G-code line. Mica keeps this value in profiles but does not apply it.
-gcode_flavor	The firmware the printer runs. It decides the form of commands such as limits, pressure advance and object labels. Mica writes Marlin 2 and Klipper.
+gcode_flavor	The firmware the printer runs. It decides the form of commands such as limits, pressure advance and object labels. The selected printer profile determines which G-code flavors are available.
 gcode_label_objects	Marks where each object starts and ends in the G-code, so the printer or its host can skip a failed object. Firmware-specific writes M486 on Marlin and EXCLUDE_OBJECT on Klipper; OctoPrint comments suit OctoPrint's Cancel Object plugin.		disabled=Off
 gcode_resolution	How far G-code paths may deviate from the exact outline when they are simplified. Smaller values give smoother curves but larger files that some printers can't process fast enough.
 gcode_substitutions	Find-and-replace rules applied to each line of the finished G-code. Mica keeps this value in profiles but does not apply it yet.

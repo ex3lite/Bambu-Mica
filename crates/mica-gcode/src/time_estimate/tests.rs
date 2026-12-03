@@ -93,6 +93,44 @@ fn waits_and_pressure_advance_match_upstream_scope() {
 }
 
 #[test]
+fn bambu_marlin_bed_levelling_dwells_and_arc_feed() {
+    let mut c = config();
+    c.set_raw("gcode_flavor", "marlin").unwrap();
+    std::sync::Arc::make_mut(&mut c.native).studio_bbl_machine = Some(true);
+    c.set(
+        "machine_prepare_compensation_time",
+        mica_core::config::ConfigValue::Scalar(mica_core::config::Value::Float(42.)),
+    );
+    let seconds = |g: &str| estimate(&mut Cursor::new(g), &c).unwrap().normal;
+    close(
+        seconds("G29\nM622 J0\nG29\nM623\nM622 J1\nG29\nM623\nG29\n"),
+        42.,
+    );
+    close(seconds("M400\nM400 P250\nG4 S2\nM400 S3 P500\n"), 5.25);
+    // The Studio arc inherits the preceding modal feed when F is omitted. An explicit
+    // F600 on the identical path must take the same time (600 mm/min = 10 mm/s).
+    let inherited = "G1 X10 F600\nG3 X0 Y10 I-10 J0\n";
+    let explicit = "G1 X10 F600\nG3 X0 Y10 I-10 J0 F600\n";
+    close(seconds(inherited), seconds(explicit));
+    assert!(time(explicit) > 10. * time(inherited));
+    close(time("M622 J1\nG29\nM623\nM400 S3\n"), 0.);
+
+    use mica_core::config::{ConfigValue, Value};
+    c.set(
+        "machine_load_filament_time",
+        ConfigValue::Scalar(Value::Float(29.)),
+    );
+    let loads = "T1000\nT0\nT0\nT255\n";
+    close(estimate(&mut Cursor::new(loads), &c).unwrap().normal, 29.);
+    c.set("default_ams_type", ConfigValue::Scalar(Value::Int(2)));
+    c.set(
+        "ams_filament_load_time_ams_lite",
+        ConfigValue::Scalar(Value::Float(11.)),
+    );
+    close(estimate(&mut Cursor::new(loads), &c).unwrap().normal, 11.);
+}
+
+#[test]
 fn silent_envelope_limits_dynamic_commands_and_ignore() {
     let mut c = config();
     c.set_raw("silent_mode", "1").unwrap();

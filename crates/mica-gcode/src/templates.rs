@@ -31,6 +31,9 @@ fn value_type(v: &Value) -> Option<ValueType> {
 /// Unknown extras remain strings; raw extras never shadow a validated typed value.
 pub fn config_context(config: &Config) -> Context {
     let mut ctx = Context::new();
+    if config.native.studio_bbl_machine == Some(true) {
+        ctx.enable_studio_float_vectors();
+    }
     for (key, value) in config.values() {
         let var = match value {
             ConfigValue::Scalar(CfgValue::FloatOrPercent { .. }) => {

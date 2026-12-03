@@ -3,6 +3,7 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/Brim.cpp :: top_level_outer_brim_area, make_brim, inner_brim_area, make_inner_brim
 // Source: prusaslicer@b028299c77 src/libslic3r/Print.cpp :: Print::_make_skirt
 // Source: orca@8500fcdcca src/libslic3r/Print.cpp :: Print::_make_skirt
+// Source: bambustudio@23a3375893 src/libslic3r/Print.cpp :: Print::has_skirt, Print::finalize_first_layer_convex_hull
 // Source: orca@8500fcdcca src/libslic3r/GCode.cpp :: Skirt::find_start_point
 // Changes: Clipper2 offsets; containment booleans instead of Z-tagged Clipper trees; deterministic nesting order.
 // Source: prusaslicer@b028299c77 src/libslic3r/ClipperUtils.cpp :: union_pt_chained_outside_in
@@ -290,8 +291,12 @@ pub(super) fn skirt(
         s.skirts
     };
     let enabled = count > 0 && (s.skirt_height > 0 || s.draft_shield == DraftShield::Enabled);
-    // Orca 2.4.1's zero-loop auto-brim footprint still includes skirt distance.
-    let zero_loop_footprint = s.orca && s.brim.kind != BrimType::None && !enabled;
+    // Orca includes the skirt distance even with zero loops and auto brim. Studio skips
+    // _make_skirt entirely when both skirt and draft shield are disabled.
+    let zero_loop_footprint = s.orca
+        && s.brim.kind != BrimType::None
+        && !enabled
+        && (!s.studio_bbl || s.draft_shield != DraftShield::Disabled);
     if !enabled && !zero_loop_footprint {
         return (Vec::new(), Vec::new());
     }

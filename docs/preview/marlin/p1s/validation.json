@@ -1,0 +1,26 @@
+{
+  "studio": {
+    "errors": 0,
+    "warnings": 1,
+    "diagnostics": [
+      {
+        "severity": "Warning",
+        "line": 11327,
+        "rule": "filament-total",
+        "message": "T0: simulated 1333.87 mm, header 1227.67 mm (macros/purge accounting can differ)"
+      }
+    ]
+  },
+  "mica": {
+    "errors": 0,
+    "warnings": 1,
+    "diagnostics": [
+      {
+        "severity": "Warning",
+        "line": 10368,
+        "rule": "filament-total",
+        "message": "T0: simulated 1344.10 mm, header 1237.90 mm (macros/purge accounting can differ)"
+      }
+    ]
+  }
+}

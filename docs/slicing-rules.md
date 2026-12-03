@@ -162,7 +162,7 @@ printers' profiles come from Orca, and Orca rules mean Orca's variable set.
 | `crates/mica-gcode/src/multi.rs:448`, `orca_toolchange.rs:181`, `calib.rs:124,287,308`, `writer.rs:275` | firmware | `SET_PRESSURE_ADVANCE` vs `M572` |
 | `crates/mica-gcode/src/writer.rs:397,415` | firmware | `SET_VELOCITY_LIMIT` vs `M204/M205` |
 | `crates/mica-gcode/src/smooth_path.rs:40` | firmware | Klipper's G2/G3 parser has no `R` |
-| `crates/mica-gcode/src/export.rs:199` (`machine_envelope`) | firmware | `M201`… only for Marlin 2 |
+| `crates/mica-gcode/src/export.rs:199` (`machine_envelope`) | firmware | Machine limits for Marlin 2 and Studio Bambu Marlin |
 | `crates/mica-gcode/src/time_estimate/mod.rs:206,778`, `planner.rs` | firmware | the estimator models the firmware (junction deviation, silent mode, M73 format) |
 | `crates/mica-gcode/src/validate.rs:139` | firmware | validator dialect |
 | `crates/mica-gui/src/preview/layer_gcode.rs:125` | firmware | Klipper has no M600: "Change filament" pause |
@@ -192,7 +192,7 @@ printers' profiles come from Orca, and Orca rules mean Orca's variable set.
     the steps); Orca's joint speed, flow ratio and angle/overhang thresholds stay hidden and
     neutral there. Orca rules run Orca's scarf with the PrusaSlicer values translated. All three
     wall orders work under both rules.
-  - Object labels: the firmware decides the form. Firmware-specific is M486 on Marlin and
+  - Object labels: the firmware decides the form. Bambu Marlin exports the Studio OBJECT_ID comments for Preview. Firmware-specific object skipping on Bambu remains pending. Firmware labels use M486 on Prusa Marlin 2 and
     EXCLUDE_OBJECT on Klipper (as PrusaSlicer's LabelObjects); OctoPrint comments are the same
     everywhere. Orca's Label objects + Exclude objects map onto it.
   - Files: PrusaSlicer INI/3MF get the counterparts written back (the Orca keys stay next to them;

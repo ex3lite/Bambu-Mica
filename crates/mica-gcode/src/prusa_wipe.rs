@@ -438,7 +438,7 @@ pub(crate) fn emit(w: &mut Writer, plan: &WipePlan, retract_speed: f64) {
                 ),
             }
         }
-        w.raw(";WIPE_END");
+        w.end_wipe();
     }
     w.retract_top_up(plan.after, retract_speed);
 }

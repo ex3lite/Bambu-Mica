@@ -326,6 +326,10 @@ pub fn map_config(raw: &RawConfig, dialect: Dialect) -> MappingResult {
         .unwrap_or(mica_core::rules::Rules::OrcaSlicer)
         .set(&mut result.config);
     super::gcode_config::remember(&mut result.config, raw, dialect);
+    if raw.contains_key("printer_model") {
+        std::sync::Arc::make_mut(&mut result.config.native).studio_bbl_machine =
+            Some(dialect == Dialect::StudioBbl);
+    }
     result
 }
 
@@ -391,8 +395,18 @@ fn map_into(raw: &RawConfig, dialect: Dialect, mut config: Config) -> MappingRes
         // Known-name collisions stay out of Config's extras on purpose (templates would read the raw
         // string instead of the typed value); the sidecar keeps their original text.
         if !option_defs().contains_key(key.as_str()) {
+            // The engine names ipRectilinear "rectilinear"; Studio writes "zig-zag".
+            // Keep Studio's original text in the native sidecar and in the mapping report.
+            let engine_text = if dialect == Dialect::StudioBbl
+                && text == "zig-zag"
+                && schema::FILL_PATTERN_KEYS.contains(&key.as_str())
+            {
+                "rectilinear"
+            } else {
+                &text
+            };
             config
-                .set_raw(key, &text)
+                .set_raw(key, engine_text)
                 .expect("unknown key is always accepted as an extra");
         }
         // Orca's exporter accepts zero as automatic small-perimeter speed despite the UI min=1.
@@ -411,6 +425,12 @@ fn map_into(raw: &RawConfig, dialect: Dialect, mut config: Config) -> MappingRes
             schema::option_text(value, ty).map(|_| value.clone())
         };
         let result = normalized.and_then(|v| {
+            // Studio uses the machine profile's silent_mode to enable the second M73 stream.
+            if dialect == Dialect::StudioBbl && key == "silent_mode" {
+                config.set_raw(key, &text).map_err(|e| e.to_string())?;
+                entry.canonical = Some(key.clone());
+                return Ok(Some(false));
+            }
             // Mica's own options mean the same in both dialects. Without this an Orca project's
             // object and part values (`mica_texture_paint_slots`, textures, brick layers) were
             // dropped as "no canonical equivalent" when it was opened, and texture paint lost
@@ -449,6 +469,12 @@ fn map_into(raw: &RawConfig, dialect: Dialect, mut config: Config) -> MappingRes
                 return Ok(Some(true));
             }
             entry.canonical = Some(target.into());
+            // Studio's coPercent also treats a bare number as a percentage of the nozzle.
+            let op = if key == "seam_gap" && dialect == Dialect::StudioBbl {
+                "percent"
+            } else {
+                op
+            };
             convert(&mut config, raw, dialect, key, target, op, &v, ty)
         });
         match result {
@@ -772,6 +798,19 @@ fn convert(
 #[cfg(test)]
 mod region_tests {
     use super::*;
+    #[test]
+    fn bambu_machine_provenance_survives_sparse_settings_and_replacing_a_machine_updates_it() {
+        let machine = BTreeMap::from([("printer_model".into(), Value::from("P1S"))]);
+        let mut selected = map_config(&machine, Dialect::StudioBbl).config;
+        let overrides = BTreeMap::from([("layer_height".into(), Value::from("0.15"))]);
+        selected.apply(&map_sparse(&overrides, Dialect::Orca242).config);
+        assert_eq!(selected.native.studio_bbl_machine, Some(true));
+        // The same printer name in an independently supplied Orca profile must not
+        // enable the Bambu firmware dialect.
+        selected.apply(&map_config(&machine, Dialect::Orca242).config);
+        assert_eq!(selected.native.studio_bbl_machine, Some(false));
+    }
+
     #[test]
     fn metadata_mapping_stays_sparse_and_preserves_alias_conversions() {
         let raw = BTreeMap::from([

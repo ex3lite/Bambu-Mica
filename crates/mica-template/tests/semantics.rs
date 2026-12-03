@@ -168,6 +168,26 @@ fn vectors_and_nil() {
 }
 
 #[test]
+fn studio_bare_float_vector_follows_the_filament_to_physical_tool_map() {
+    let mut c = ctx();
+    assert!(process("{nozzle_diameter}", &mut c).is_err());
+    c.enable_studio_float_vectors();
+    c.set("filament_map", Var::ints([1, 0]));
+    assert_eq!(process("{nozzle_diameter}", &mut c).unwrap(), "0.6");
+    assert_eq!(process("{nozzle_diameter[0]}", &mut c).unwrap(), "0.4");
+    c.set_current_extruder(1);
+    assert_eq!(process("{nozzle_diameter}", &mut c).unwrap(), "0.4");
+    c.set_current_extruder(99);
+    assert_eq!(process("{nozzle_diameter}", &mut c).unwrap(), "0.4");
+    assert!(process("{temperature}", &mut c).is_err());
+    c.set_current_extruder(0);
+    c.set("nozzle_diameter", Var::floats([0.2]));
+    assert_eq!(process("{nozzle_diameter}", &mut c).unwrap(), "0.2");
+    c.set("nozzle_diameter", Var::floats([]));
+    assert!(process("{nozzle_diameter}", &mut c).is_err());
+}
+
+#[test]
 fn legacy_expansion() {
     assert_eq!(p("[temperature]"), "215");
     assert_eq!(p("[temperature_2]"), "225");

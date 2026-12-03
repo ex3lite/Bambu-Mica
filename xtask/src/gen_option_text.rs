@@ -262,10 +262,9 @@ pub fn run(root: &Path, orca_dir: Option<&str>, prusa_dir: Option<&str>) -> Exit
             all.retain(|(v, _)| supported.iter().any(|s| s == v));
             all
         } else if key == "gcode_flavor" {
-            // The G-code writer implements Marlin 2 (Prusa Buddy) and Klipper only; the export
-            // refuses every other flavor, so don't offer them.
+            // The printer editor further filters these supported dialects by machine provenance.
             let mut all = enums;
-            all.retain(|(v, _)| v == "marlin2" || v == "klipper");
+            all.retain(|(v, _)| matches!(v.as_str(), "marlin" | "marlin2" | "klipper"));
             all
         } else {
             enums

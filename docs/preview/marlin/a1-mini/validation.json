@@ -1,0 +1,44 @@
+{
+  "studio": {
+    "errors": 0,
+    "warnings": 2,
+    "diagnostics": [
+      {
+        "severity": "Warning",
+        "line": 1190,
+        "rule": "service-travel",
+        "message": "selected printer profile travels to an off-plate station; physical station clearance is not verified"
+      },
+      {
+        "severity": "Warning",
+        "line": 9703,
+        "rule": "filament-total",
+        "message": "T0: simulated 1562.82 mm, header 1448.12 mm (macros/purge accounting can differ)"
+      }
+    ]
+  },
+  "mica": {
+    "errors": 0,
+    "warnings": 3,
+    "diagnostics": [
+      {
+        "severity": "Warning",
+        "line": 1117,
+        "rule": "service-travel",
+        "message": "selected printer profile travels to an off-plate station; physical station clearance is not verified"
+      },
+      {
+        "severity": "Warning",
+        "line": 1542,
+        "rule": "service-clearance",
+        "message": "parked nozzle moves below the pre-detection camera travel height before returning to the bed"
+      },
+      {
+        "severity": "Warning",
+        "line": 9729,
+        "rule": "filament-total",
+        "message": "T0: simulated 1561.44 mm, header 1446.74 mm (macros/purge accounting can differ)"
+      }
+    ]
+  }
+}

@@ -61,6 +61,8 @@ pub struct AdhesionSettings {
     pub skirt_speed: f64,
     pub skirt_start_angle: f64,
     pub orca: bool,
+    /// Studio calls its skirt generator only when a skirt or draft shield is enabled.
+    pub studio_bbl: bool,
     /// Orca 2.4.2 can select the elephant-foot-compensated brim outline.
     pub brim_efc: bool,
     /// Resolved first width → perimeter width → global width → automatic.
@@ -80,6 +82,7 @@ impl Default for AdhesionSettings {
             skirt_speed: 50.0,
             skirt_start_angle: -135.0,
             orca: false,
+            studio_bbl: false,
             brim_efc: false,
             extrusion_width: 0.5,
         }
@@ -174,6 +177,7 @@ impl AdhesionSettings {
             skirt_speed: number("skirt_speed", 50.0)?,
             skirt_start_angle: angle,
             orca,
+            studio_bbl: c.native.studio_bbl_machine == Some(true),
             brim_efc: c
                 .extra("brim_use_efc_outline")
                 .map(|v| v == "1")

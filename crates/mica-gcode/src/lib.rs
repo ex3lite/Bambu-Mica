@@ -7,6 +7,8 @@
 //! firmware, either as text or as Prusa binary G-code (`.bgcode`).
 
 pub mod avoid_crossing;
+mod bambu_metadata;
+mod bambu_timelapse;
 pub mod bgcode;
 mod boundary;
 pub mod brick_check;
@@ -49,6 +51,20 @@ pub enum Flavor {
     Klipper,
     /// Prusa Buddy firmware (Marlin-based), used by the Prusa XL and Core One.
     PrusaBuddy,
+    /// Bambu Studio BBL machine using legacy Marlin commands and Bambu's firmware protocol.
+    BambuMarlin,
+}
+
+impl Flavor {
+    /// Resolve a candidate firmware setting using the same machine provenance as the exporter.
+    pub fn from_config_value(config: &mica_core::config::Config, value: &str) -> Option<Self> {
+        match value {
+            "marlin2" => Some(Self::PrusaBuddy),
+            "klipper" => Some(Self::Klipper),
+            "marlin" if config.native.studio_bbl_machine == Some(true) => Some(Self::BambuMarlin),
+            _ => None,
+        }
+    }
 }
 
 /// Container format the G-code is written in.

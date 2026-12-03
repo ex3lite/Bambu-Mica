@@ -8,7 +8,8 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode.cpp :: GCodeGenerator::encode_full_config, GCodeGenerator::append_full_config, GCodeGenerator::_do_export
 // Source: snapmaker-orca@b1831e5dcb src/libslic3r/GCode.cpp :: GCode::append_full_config, serialize_gcode_config_option, GCode::_do_export
 // Changes: Rust config serialization; retain resolved Orca text until canonical edits replace it.
-// Changes: No BBL path. Flow variants are selected at profile composition; one plate per export.
+// Source: bambustudio@23a3375893 src/libslic3r/GCode.cpp :: GCode::append_full_config
+// Changes: The selected BBL dialect uses Studio's own FFF option types. Only resolved values and later edits are serialized; one plate per export.
 // Changes: Mica-only and foreign-schema options are not upstream configuration keys. Never export host credentials, including foreign host keys in Prusa configs.
 use mica_core::config::Config;
 use mica_core::threemf::{Flavour, translate};
@@ -29,15 +30,31 @@ fn banned(key: &str) -> bool {
     )
 }
 
-fn orca_types() -> BTreeMap<&'static str, (&'static str, bool)> {
-    include_str!("orca_gcode_options.tsv")
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .filter_map(|l| {
-            let mut f = l.split('\t');
-            Some((f.next()?, (f.next()?, f.next()? == "1")))
-        })
-        .collect()
+type OptionTypes = BTreeMap<&'static str, (&'static str, bool)>;
+
+fn option_types(studio: bool) -> &'static OptionTypes {
+    use std::sync::OnceLock;
+    static STUDIO: OnceLock<OptionTypes> = OnceLock::new();
+    static ORCA: OnceLock<OptionTypes> = OnceLock::new();
+    let (cache, data) = if studio {
+        (&STUDIO, include_str!("bambu_gcode_options.tsv"))
+    } else {
+        (&ORCA, include_str!("orca_gcode_options.tsv"))
+    };
+    cache.get_or_init(|| {
+        data.lines()
+            .filter(|l| !l.starts_with('#'))
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                Some((fields.next()?, (fields.next()?, fields.next()? == "1")))
+            })
+            .collect()
+    })
+}
+
+/// Studio's native type for options carried in profile and project metadata.
+pub fn studio_option_type(key: &str) -> Option<&'static str> {
+    option_types(true).get(key).map(|(ty, _)| *ty)
 }
 
 // Both upstreams leave an empty element unquoted in multi-string vectors.
@@ -143,10 +160,13 @@ fn same_value(key: &str, before: &str, after: &str) -> bool {
 
 /// Sorted upstream option pairs, shared by text output and the bgcode slicer metadata.
 pub fn entries(config: &Config) -> Vec<(String, String)> {
-    let orca = mica_core::rules::Rules::of(config).is_orca();
+    let studio =
+        crate::Flavor::from_config_value(config, config.string("gcode_flavor").unwrap_or(""))
+            == Some(crate::Flavor::BambuMarlin);
+    let orca = studio || mica_core::rules::Rules::of(config).is_orca();
+    let types = option_types(studio);
     let values = mica_core::config::native::current(config);
     let values = if orca {
-        let types = orca_types();
         let mut result = config.native.options.clone();
         // Translate changes only: untouched native percentages, enum vocabulary and
         // plate-specific temperatures must survive the canonical mapping losslessly.
@@ -161,6 +181,13 @@ pub fn entries(config: &Config) -> Vec<(String, String)> {
             })
             .map(|(k, v)| (k.clone(), v.clone()))
             .collect();
+        if studio {
+            for (key, value) in &edits {
+                if config.native.options.contains_key(key) && types.contains_key(key.as_str()) {
+                    result.insert(key.clone(), value.clone());
+                }
+            }
+        }
         let changed = translate(&edits, Flavour::Prusa, Flavour::Orca);
         // Scarf percentages and other merged values read neighbouring settings.
         // Supply their dependencies without letting stale native aliases mask an edit.
@@ -239,7 +266,6 @@ pub fn entries(config: &Config) -> Vec<(String, String)> {
             })
             .collect()
     };
-    let types = orca_types();
     values
         .into_iter()
         .filter(|(k, _)| !banned(k) && !k.starts_with("mica_"))
@@ -361,6 +387,32 @@ pub fn text(config: &Config, used_tools: &[usize]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn studio_options_preserve_edits_and_filter_foreign_or_host_settings() {
+        use std::{collections::BTreeMap, sync::Arc};
+        let mut c = Config::defaults();
+        c.set_raw("gcode_flavor", "marlin").unwrap();
+        c.set_raw("cooling_perimeter_transition_distance", "5")
+            .unwrap();
+        let baseline = mica_core::config::native::current(&c);
+        let native = Arc::make_mut(&mut c.native);
+        native.studio_bbl_machine = Some(true);
+        native.baseline = baseline;
+        for (key, value) in [
+            ("cooling_perimeter_transition_distance", "5"),
+            ("activate_air_filtration_on_completion", "1"),
+            ("printhost_apikey", "private"),
+        ] {
+            native.options.insert(key.into(), value.into());
+        }
+        c.set_raw("cooling_perimeter_transition_distance", "8")
+            .unwrap();
+        let written: BTreeMap<_, _> = entries(&c).into_iter().collect();
+        assert_eq!(written["cooling_perimeter_transition_distance"], "8");
+        assert!(!written.contains_key("activate_air_filtration_on_completion"));
+        assert!(!written.contains_key("printhost_apikey"));
+    }
+
     #[test]
     fn upstream_numeric_precision_and_point_spelling() {
         assert_eq!(

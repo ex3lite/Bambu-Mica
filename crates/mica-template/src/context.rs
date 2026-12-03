@@ -7,6 +7,9 @@
 // Changes: the output config and the global dictionary live together in one `Context`; the std::mt19937
 // Changes: generator is replaced by an injectable `RandomSource` (SplitMix64 by default).
 
+// Source: bambustudio@23a3375893 src/libslic3r/PlaceholderParser.cpp :: MyContext::get_extruder_id
+// Changes: Studio templates may read a float vector at the active physical extruder.
+
 //! Variables and the evaluation context.
 
 use std::collections::HashMap;
@@ -252,6 +255,7 @@ pub struct Context {
     outputs: HashMap<String, Var>,
     globals: HashMap<String, Var>,
     current_extruder_id: usize,
+    pub(crate) studio_float_vectors: bool,
     rng: Box<dyn RandomSource>,
     regex_cache: HashMap<String, Regex>,
 }
@@ -290,9 +294,30 @@ impl Context {
             outputs: HashMap::new(),
             globals: HashMap::new(),
             current_extruder_id: 0,
+            studio_float_vectors: false,
             rng: Box::new(SplitMix64(seed)),
             regex_cache: HashMap::new(),
         }
+    }
+
+    /// Bambu Studio permits a bare float vector in a scalar expression. The physical tool
+    /// comes from the current filament's slot in `filament_map`.
+    pub fn enable_studio_float_vectors(&mut self) {
+        self.studio_float_vectors = true;
+    }
+
+    pub(crate) fn studio_physical_extruder(&self) -> usize {
+        self.get("filament_map")
+            .and_then(Var::as_vector)
+            .and_then(|values| values.get(self.current_extruder_id))
+            .and_then(|v| {
+                if let Value::Int(id) = v {
+                    usize::try_from(*id).ok()
+                } else {
+                    None
+                }
+            })
+            .unwrap_or(0)
     }
 
     /// Sets a read-only (config) variable.

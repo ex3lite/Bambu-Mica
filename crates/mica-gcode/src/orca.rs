@@ -4,6 +4,7 @@
 // Source: orca@8500fcdcca src/libslic3r/Print.cpp :: Print::_make_skirt, Print::finalize_first_layer_convex_hull
 // Source: orca@8500fcdcca src/libslic3r/GCode/GCodeProcessor.cpp :: GCodeProcessor::run_post_process
 // Source: orca@8500fcdcca src/libslic3r/Extruder.cpp :: Extruder::used_filament
+// Source: bambustudio@23a3375893 src/libslic3r/GCode.cpp :: GCode::first_layer_projection
 // Changes: Runtime placeholders and labels for one object and T0; mesh projection supplies object hull.
 // Changes: Use the prepared first-layer hull, including actual support, skirt and brim geometry.
 // Source: snapmaker-orca@b1831e5dcb src/libslic3r/GCode.cpp :: GCode::_do_export
@@ -382,6 +383,24 @@ pub(crate) fn set_print_vars(
                         .is_empty(),
                     ),
                 );
+            }
+        }
+        if c.native.studio_bbl_machine == Some(true) {
+            // Studio probes the entire XY projection of every placed instance, even when
+            // an overhang extends beyond the first-layer adhesion geometry.
+            let mut include_mesh = |mesh: &TriangleMesh| {
+                let (lo, hi) = mesh.bounds();
+                min.0 = min.0.min(f64::from(lo[0]));
+                min.1 = min.1.min(f64::from(lo[1]));
+                max.0 = max.0.max(f64::from(hi[0]));
+                max.1 = max.1.max(f64::from(hi[1]));
+            };
+            if let Some(job) = obj.print_job() {
+                for instance in &job.objects {
+                    include_mesh(&instance.mesh);
+                }
+            } else if let Some(mesh) = mesh {
+                include_mesh(mesh);
             }
         }
         ctx.set("first_layer_print_min", Var::floats([min.0, min.1]));

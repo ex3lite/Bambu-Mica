@@ -89,6 +89,7 @@
 //! `temperature`, `retraction`, `volumetric`; `:TOOL` is one-based); `--calibrate-create` makes
 //! and slices its plate, `--calibrate-result` types the reading into the plate's card and
 //! `--calibrate-save` writes it to the filament profile (of the throwaway store).
+//! `--preview --export-gcode FILE` copies the text output of the same completed slice shown in Preview.
 //! `--save` writes the scene as a project after the passes (so scripted strokes are in it);
 //! `--save-as` opens the "Save project as" dialog and `--unsaved-prompt` the "Save changes?"
 //! prompt for a screenshot.
@@ -154,6 +155,7 @@ struct Args {
     output: Option<PathBuf>,
     files: Vec<PathBuf>,
     preview: bool,
+    export_gcode: Option<PathBuf>,
     printer: Option<String>,
     xl: bool,
     select: Option<usize>,
@@ -447,6 +449,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         match arg.as_str() {
             "--screenshot" => a.output = Some(PathBuf::from(value(&mut iter, "--screenshot")?)),
             "--preview" => a.preview = true,
+            "--export-gcode" => a.export_gcode = Some(value(&mut iter, "--export-gcode")?.into()),
             "--printer" => a.printer = Some(value(&mut iter, "--printer")?),
             "--xl" => a.xl = true,
             "--select" => {
@@ -1034,6 +1037,12 @@ fn parse(args: &[String]) -> Result<Args, String> {
     }
     if a.output.is_none() {
         return Err("Missing --screenshot path".into());
+    }
+    if a.export_gcode.is_some() && a.export_gcode == a.output {
+        return Err("Choose separate paths for the screenshot and the G-code".into());
+    }
+    if a.export_gcode.is_some() && !a.preview {
+        return Err("--export-gcode requires --preview".into());
     }
     Ok(a)
 }
@@ -2224,6 +2233,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .then_some(a.zoom.filter(|z| z.is_finite() && *z > 0.).unwrap_or(1.)),
     ))?;
     eprintln!("Rendered {}", output.display());
+    if let Some(path) = &a.export_gcode {
+        let finished = app
+            .plates
+            .current()
+            .finished
+            .as_ref()
+            .ok_or("No sliced plate to export")?;
+        std::fs::copy(finished.preview.job.path.join("print.gcode"), path)
+            .map_err(|error| format!("Could not export {}: {error}", path.display()))?;
+    }
     if let Some(path) = &a.save {
         // After the passes, so a scripted paint stroke is in the file too.
         let flavour = flavour.unwrap_or_else(|| app.default_flavour());
@@ -3143,6 +3162,35 @@ mod tests {
         assert_eq!(a.size, [800, 600]);
         assert_eq!(a.scale, 2.);
         assert!(parse(&["--bogus".to_string()]).is_err());
+        assert!(
+            parse(&["--screenshot", "p.png", "--export-gcode", "p.gcode"].map(String::from))
+                .is_err()
+        );
+        assert!(
+            parse(
+                &[
+                    "--screenshot",
+                    "p.png",
+                    "--preview",
+                    "--export-gcode",
+                    "p.png"
+                ]
+                .map(String::from)
+            )
+            .is_err()
+        );
+        let preview = parse(
+            &[
+                "--screenshot",
+                "p.png",
+                "--preview",
+                "--export-gcode",
+                "p.gcode",
+            ]
+            .map(String::from),
+        )
+        .unwrap();
+        assert_eq!(preview.export_gcode, Some("p.gcode".into()));
         assert!(parse(&["a.stl".to_string()]).is_err());
         let a = parse(
             &[

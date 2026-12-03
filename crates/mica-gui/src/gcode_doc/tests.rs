@@ -142,6 +142,63 @@ fn prusaslicer_binary_matches_its_text_twin() {
     assert_eq!(digest(&path), before);
 }
 
+#[test]
+fn studio_header_and_reserved_tags_open_as_a_two_layer_preview() {
+    // Same spelling, spacing and units as the Studio 2.9.2 P1S / A1 mini exports.
+    let gcode = "; HEADER_BLOCK_START
+; BambuStudio 02.09.02.62
+; model printing time: 40s; total estimated time: 1m 12s
+; total layer number: 2
+; total filament length [mm] : 3.00
+; total filament weight [g] : 0.01
+; filament: 1
+; HEADER_BLOCK_END
+; CONFIG_BLOCK_START
+; printer_model = Bambu Lab P1S
+; printer_settings_id = Bambu Lab P1S 0.4 nozzle
+; nozzle_diameter = 0.4
+; CONFIG_BLOCK_END
+; EXECUTABLE_BLOCK_START
+M73 P0 R1
+G90
+M83
+; CHANGE_LAYER
+; Z_HEIGHT: 0.2
+; LAYER_HEIGHT: 0.2
+; FEATURE: Outer wall
+; LINE_WIDTH: 0.5
+T1000
+G1 X10 Y10 Z0.2 F3000
+G1 X20 Y10 E1
+; CHANGE_LAYER
+; Z_HEIGHT: 0.4
+; LAYER_HEIGHT: 0.2
+; FEATURE: Top surface
+G1 Z0.4
+G1 X10 Y10 E1
+; EXECUTABLE_BLOCK_END
+";
+    let path = temp_file("studio.gcode", gcode.as_bytes());
+    let doc = open(&path).unwrap();
+    let preview = &doc.finished.preview;
+    assert_eq!(doc.scan.layer_tags, 2);
+    assert_eq!(
+        doc.origin.generator.as_deref(),
+        Some("BambuStudio 02.09.02.62")
+    );
+    assert_eq!(doc.origin.vendor, Some("Bambu Lab"));
+    assert_eq!(doc.scan.file_time_s(), Some(72.));
+    assert_eq!(doc.finished.summary.filament_mm, 3.);
+    assert_eq!(doc.finished.summary.tools[0].tool, 0);
+    assert_eq!(doc.finished.summary.tools[0].grams, 0.01);
+    assert_eq!(preview.layers.len(), 2);
+    assert!((preview.layers[1].z - 0.4).abs() < 1e-4);
+    let r = roles(&doc);
+    assert!(r.contains(&(Role::ExternalPerimeter as usize)));
+    assert!(r.contains(&(Role::TopSolidInfill as usize)));
+    assert_eq!(digest(&path), gcode.as_bytes());
+}
+
 /// Mica's own U1 output (Klipper, Orca feature names, Snapmaker's compatibility header) and a
 /// Snapmaker Orca configuration block.
 pub(super) const ORCA_U1: &str = "; HEADER_BLOCK_START

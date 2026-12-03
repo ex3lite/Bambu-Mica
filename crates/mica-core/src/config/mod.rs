@@ -575,8 +575,11 @@ impl Config {
     /// A layer that sets the PrusaSlicer counterpart of a merged Orca option without the Orca
     /// key replaces that Orca value (`crate::merged`).
     pub fn apply(&mut self, other: &Config) {
-        if !other.native.options.is_empty() {
+        if !other.native.options.is_empty() || other.native.studio_bbl_machine.is_some() {
             let native = std::sync::Arc::make_mut(&mut self.native);
+            if let Some(studio) = other.native.studio_bbl_machine {
+                native.studio_bbl_machine = Some(studio);
+            }
             native.options.extend(other.native.options.clone());
             native.baseline.extend(other.native.baseline.clone());
             native

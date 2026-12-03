@@ -3,6 +3,10 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/GCodeProcessor.cpp :: apply_config, process_G1, process_G2_G3, process_G28, process_G92, process_M201, process_M203, process_M204, process_M205, process_M220, process_M221, process_M566, process_T, post_process
 // Source: prusaslicer@b028299c77 src/libslic3r/Geometry/ArcWelder.hpp :: arc_discretization_steps, arc_center
 // Source: orca@8500fcdcca src/libslic3r/GCode/GCodeProcessor.cpp :: process_SET_VELOCITY_LIMIT, process_SET_PRESSURE_ADVANCE, process_G2_G3, process_filament_change, get_extruder_change_time
+// Source: bambustudio@23a3375893 src/libslic3r/GCode/GCodeProcessor.cpp :: process_G2_G3, process_G29, process_M622, process_M623, process_G4, process_M400
+// Source: bambustudio@23a3375893 src/libslic3r/MultiNozzleUtils.cpp :: resolve_ams_load_unload
+// Source: bambustudio@23a3375893 src/libslic3r/GCode/GCodeProcessor.cpp :: process_filament_change
+// Changes: Bambu legacy Marlin counts profile bed-levelling compensation in the firmware conditional, explicit dwells, and feeds arcs in mm/min.
 // Changes: Two timing modes, bounded planner and per-tool explicit filament totals for tower jobs; disk-backed timeline replaces the unbounded move cache.
 // Changes: The postprocess stage scans and rewinds text before rewriting, so totals are available to headers.
 // Changes: The analysis also runs on a stream read once (`Analysis::from_stream`), for text analyzed while it is written.
@@ -42,6 +46,8 @@ pub(crate) use filament::MARKER as FILAMENT_MARKER;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Estimate {
     pub normal: f64,
+    /// Motion under the initial Bambu Custom feature before printing the first object.
+    pub prepare: f64,
     pub silent: Option<f64>,
     pub first_layer_normal: f64,
     pub first_layer_silent: Option<f64>,
@@ -186,7 +192,11 @@ pub struct Estimator {
     g1: u64,
     envelope: bool,
     wiping: bool,
+    flushing: bool,
     klipper: bool,
+    bambu: bool,
+    measure_g29: bool,
+    prepare_compensation: f32,
     xl: bool,
     tool: usize,
     tool_selected: bool,
@@ -205,11 +215,28 @@ pub struct Estimator {
 
 impl Estimator {
     pub fn new(config: &Config) -> Self {
-        let klipper = config.string("gcode_flavor") == Some("klipper");
+        let flavor = config
+            .string("gcode_flavor")
+            .and_then(|v| crate::Flavor::from_config_value(config, v));
+        let klipper = flavor == Some(crate::Flavor::Klipper);
+        let bambu = flavor == Some(crate::Flavor::BambuMarlin);
         let vector = |key: &str| {
             (0..config.vector_len(key))
                 .map(|i| config.float_at(key, i).unwrap_or(0.0) as f32)
                 .collect()
+        };
+        let filament_time = |action: &str| {
+            if !bambu {
+                return vector(&format!("filament_{action}_time"));
+            }
+            let key = match config.int("default_ams_type").unwrap_or(-1) {
+                0 => return vec![0.], // external spool
+                1 => format!("ams_filament_{action}_time_ams"),
+                2 => format!("ams_filament_{action}_time_ams_lite"),
+                3 => format!("ams_filament_{action}_time_n3f_s"),
+                _ => format!("machine_{action}_filament_time"),
+            };
+            vec![config.float(&key).unwrap_or(0.) as f32]
         };
         Self {
             filament: filament::Filament::new(config),
@@ -228,7 +255,13 @@ impl Estimator {
             g1: 0,
             envelope: false,
             wiping: false,
+            flushing: false,
             klipper,
+            bambu,
+            measure_g29: false,
+            prepare_compensation: config
+                .float("machine_prepare_compensation_time")
+                .unwrap_or(260.) as f32,
             xl: config
                 .string("printer_notes")
                 .unwrap_or("")
@@ -236,8 +269,8 @@ impl Estimator {
             tool: 0,
             tool_selected: false,
             unloaded: true,
-            load: vector("filament_load_time"),
-            unload: vector("filament_unload_time"),
+            load: filament_time("load"),
+            unload: filament_time("unload"),
             toolchange_time: if klipper {
                 config
                     .float("machine_tool_change_time")
@@ -318,6 +351,12 @@ impl Estimator {
         self.g1 += 1;
         let delta = std::array::from_fn(|i| target[i] - self.position[i]);
         self.filament.motion(self.tool, delta[3]);
+        if !self.wiping
+            && delta[3] > 0.
+            && (delta[0] != 0. || delta[1] != 0. || self.flushing && delta[2] == 0.)
+        {
+            self.filament.bambu_extrude(self.tool, delta[3]);
+        }
         self.position = target;
         for machine in &mut self.machines {
             machine.push(delta, self.feed, self.g1, self.layer <= 1, self.wiping);
@@ -338,10 +377,20 @@ impl Estimator {
         if matches!(tag, ";LAYER_CHANGE" | "; CHANGE_LAYER") {
             self.layer += 1;
         }
-        if tag == ";WIPE_START" {
+        if let Some(role) = tag.strip_prefix("; FEATURE: ") {
+            for machine in &mut self.machines {
+                machine.preparing = role == "Custom" && self.g1 == 0;
+            }
+        }
+        if tag == "; FLUSH_START" {
+            self.flushing = true;
+        } else if tag == "; FLUSH_END" {
+            self.flushing = false;
+        }
+        if matches!(tag, ";WIPE_START" | "; WIPE_START") {
             self.wiping = true;
         }
-        if tag == ";WIPE_END" {
+        if matches!(tag, ";WIPE_END" | "; WIPE_END") {
             self.wiping = false;
         }
         if let Some(rest) = tag.strip_prefix(";COLOR_CHANGE") {
@@ -370,6 +419,21 @@ impl Estimator {
                 self.motion(self.target(&line), sink)?;
             }
             "G2" | "G3" => self.arc(&line, sink)?,
+            "M622" if self.bambu && line.get(b'J').is_some_and(|j| j.round() == 1.) => {
+                self.measure_g29 = true;
+            }
+            "M623" if self.bambu => self.measure_g29 = false,
+            "G29" if self.bambu && self.measure_g29 => {
+                self.flush(0, self.prepare_compensation, sink)?;
+            }
+            "G4" | "M400" if self.bambu => {
+                if let Some(seconds) = line
+                    .get(b'S')
+                    .or_else(|| line.get(b'P').map(|ms| ms * 0.001))
+                {
+                    self.flush(0, seconds as f32, sink)?;
+                }
+            }
             "G20" => self.units = 25.4,
             "G21" => self.units = 1.0,
             "G28" => {
@@ -526,7 +590,7 @@ impl Estimator {
                 if let Ok(tool) = cmd[1..].parse::<usize>()
                     && tool < self.areas.len()
                 {
-                    if tool == self.tool {
+                    if tool == self.tool && (!self.bambu || self.tool_selected) {
                         self.tool_selected = true;
                         return Ok(());
                     }
@@ -614,7 +678,8 @@ impl Estimator {
         if (angle * f64::from(radius)).hypot(end[2] - start[2]) < 0.001 {
             return Ok(());
         }
-        let arc_feed = line.get(b'F').map(|f| self.feed_factor * f as f32 / 60.0);
+        let arc_factor = if self.bambu { 1. } else { self.feed_factor };
+        let arc_feed = line.get(b'F').map(|f| arc_factor * f as f32 / 60.0);
         let segment_mm = (8.0 * radius * 0.02)
             .sqrt()
             .min(arc_feed.unwrap_or(self.feed) / 50.0)
@@ -625,9 +690,9 @@ impl Estimator {
             let step = 2.0 * (1.0 - 0.0125 / f64::from(radius)).clamp(-1.0, 1.0).acos();
             (angle.abs() / step).ceil().max(1.0) as usize
         };
-        // Preserve upstream's explicit-F arc path (it passes mm/s into process_G1's mm/min input).
+        // Only the Prusa reference passes mm/s into process_G1's mm/min argument.
         if let Some(f) = arc_feed {
-            self.feed = if self.klipper {
+            self.feed = if self.klipper || self.bambu {
                 f
             } else {
                 self.feed_factor * f / 60.0
@@ -666,6 +731,7 @@ impl Estimator {
         self.flush(0, 0.0, sink)?;
         Ok(Estimate {
             normal: self.machines[0].time,
+            prepare: self.machines[0].prepare,
             silent: self.machines[1].enabled.then_some(self.machines[1].time),
             first_layer_normal: f64::from(self.machines[0].first_layer),
             first_layer_silent: self.machines[1]
@@ -789,7 +855,13 @@ impl Analysis {
             mapping,
             start,
             config: config.clone(),
-            progress: if config.string("gcode_flavor") == Some("klipper") {
+            progress: if crate::Flavor::from_config_value(
+                config,
+                config.string("gcode_flavor").unwrap_or(""),
+            ) == Some(crate::Flavor::BambuMarlin)
+            {
+                true
+            } else if config.string("gcode_flavor") == Some("klipper") {
                 !config.bool("disable_m73").unwrap_or(false)
             } else {
                 config.bool("remaining_times").unwrap_or(false)
@@ -924,6 +996,16 @@ impl Analysis {
                 {
                     dst.write_all(line.as_bytes())?;
                 }
+            } else if trimmed.starts_with(crate::bambu_metadata::TIME) {
+                let total = self.estimate.normal;
+                let model = (total - self.estimate.prepare).max(0.);
+                writeln!(
+                    dst,
+                    "{}{}; total estimated time: {}",
+                    crate::bambu_metadata::TIME,
+                    crate::prusa_metadata::time_dhms(model),
+                    crate::prusa_metadata::time_dhms(total)
+                )?;
             } else if trimmed == TIME_PLACEHOLDER
                 || trimmed.starts_with("; estimated printing time (normal mode)")
             {

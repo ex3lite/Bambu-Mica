@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: adapted
+// Source: bambustudio@23a3375893 src/libslic3r/GCode/GCodeProcessor.cpp :: GCodeProcessor::process_G1, GCodeProcessor::run_post_process
+// Changes: Studio statistics track deposited filament and flushing. The volume uses the upstream header's historical units.
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/GCodeProcessor.cpp :: UsedFilaments::increase_caches
 // Source: orca@8500fcdcca src/libslic3r/GCode/GCodeProcessor.cpp :: GCodeProcessor::run_post_process
 // Changes: Independent-tool retraction debt and explicit G-code totals, integrated into the bounded timing pass. No MMU parking/loading correction; legacy single-tool statistics stay unchanged.
@@ -16,10 +18,12 @@ pub(crate) const MARKER: &str = "; filament statistics = explicit G-code, retrac
 pub(super) struct Filament {
     pub enabled: bool,
     orca: bool,
+    bambu: bool,
     tools: Vec<Tool>,
 }
 struct Tool {
     used: f64,
+    bambu_mm: f64,
     retracted: f64,
     area: f64,
     density: f64,
@@ -27,12 +31,16 @@ struct Tool {
 }
 impl Filament {
     pub fn new(c: &Config) -> Self {
+        let bambu = crate::Flavor::from_config_value(c, c.string("gcode_flavor").unwrap_or(""))
+            == Some(crate::Flavor::BambuMarlin);
         Self {
-            enabled: false,
+            enabled: bambu,
+            bambu,
             orca: mica_core::rules::Rules::of(c).is_orca(),
             tools: (0..c.vector_len("nozzle_diameter").max(1))
                 .map(|i| Tool {
                     used: 0.,
+                    bambu_mm: 0.,
                     retracted: 0.,
                     area: std::f64::consts::PI
                         * (c.float_at("filament_diameter", i).unwrap_or(1.75) / 2.).powi(2),
@@ -52,11 +60,42 @@ impl Filament {
         }
     }
     pub fn total_mm(&self) -> f64 {
-        self.tools.iter().map(|t| t.used).sum()
+        self.tools
+            .iter()
+            .map(|t| if self.bambu { t.bambu_mm } else { t.used })
+            .sum()
+    }
+    pub fn bambu_extrude(&mut self, tool: usize, delta: f64) {
+        if self.bambu
+            && let Some(t) = self.tools.get_mut(tool)
+        {
+            t.bambu_mm += delta;
+        }
     }
     pub fn replace(&self, line: &str) -> Option<String> {
         if !self.enabled {
             return None;
+        }
+        if self.bambu {
+            use crate::bambu_metadata::{LENGTH, VOLUME, WEIGHT};
+            // Studio 2.9.2 writes its cached volume in mm³ under a historical cm³ label.
+            let (label, index) = [(LENGTH, 0), (VOLUME, 1), (WEIGHT, 2)]
+                .into_iter()
+                .find(|(label, _)| line.starts_with(label))?;
+            let values = self
+                .tools
+                .iter()
+                .filter(|t| t.bambu_mm > 0.)
+                .map(|t| {
+                    let volume = t.bambu_mm * t.area;
+                    format!(
+                        "{:.2}",
+                        [t.bambu_mm, volume, volume * t.density * 0.001][index]
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(",");
+            return Some(format!("{label}{values}\n"));
         }
         if self.orca
             && let Some(replacement) = self.replace_orca(line)

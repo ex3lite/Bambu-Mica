@@ -302,10 +302,10 @@ pub fn hidden_everywhere(key: &str) -> bool {
 }
 
 /// Whether the choice `value` of `key` is one Mica implements with the configuration `c`.
-/// G-code flavors other than Marlin 2 and Klipper are refused by the writer.
+/// Firmware choices follow the same machine provenance rules as the G-code writer.
 pub fn choice_supported(key: &str, value: &str, c: &Config) -> bool {
     if key == "gcode_flavor" {
-        return matches!(value, "marlin2" | "klipper");
+        return mica_gcode::Flavor::from_config_value(c, value).is_some();
     }
     !CHOICES
         .iter()
@@ -525,5 +525,8 @@ mod tests {
         // Unsupported flavors.
         assert!(!choice_supported("gcode_flavor", "reprapfirmware", &orca));
         assert!(choice_supported("gcode_flavor", "marlin2", &orca));
+        assert!(!choice_supported("gcode_flavor", "marlin", &orca));
+        std::sync::Arc::make_mut(&mut orca.native).studio_bbl_machine = Some(true);
+        assert!(choice_supported("gcode_flavor", "marlin", &orca));
     }
 }

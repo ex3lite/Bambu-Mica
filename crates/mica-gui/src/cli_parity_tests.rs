@@ -148,7 +148,14 @@ fn gui(ctx: &egui::Context, printer: &Printer) -> Option<App> {
 /// [`gui`] with the Snapmaker presets of the Orca `resources/profiles` directory `orca` (as
 /// `--profiles-dir` gives the CLI) instead of the installed ones.
 fn gui_with(ctx: &egui::Context, printer: &Printer, orca: Option<&Path>) -> Option<App> {
-    if orca.is_none() && !mica_testkit::require_vendor(printer.vendor) {
+    if printer.vendor == mica_profiles::orca::discovery::STUDIO_BBL {
+        if !mica_testkit::require_fixture(
+            mica_testkit::upstream("bambustudio/resources/profiles/BBL.json"),
+            "official Bambu Studio profiles",
+        ) {
+            return None;
+        }
+    } else if orca.is_none() && !mica_testkit::require_vendor(printer.vendor) {
         return None;
     }
     let dir = std::env::temp_dir().join(format!(
@@ -177,12 +184,10 @@ fn gui_with(ctx: &egui::Context, printer: &Printer, orca: Option<&Path>) -> Opti
             .expect("an Orca vendor slot");
         slot.1 = crate::panels::profiles::Vendor::Orca(bundle);
     }
-    let (vi, _, name) = app
+    let (vi, name) = app
         .profiles
-        .all_printers()
-        .into_iter()
-        .find(|(_, _, n)| n == printer.printer)
-        .unwrap_or_else(|| panic!("{} is not among the loaded printers", printer.printer));
+        .resolve_printer(&format!("{}/{}", printer.vendor, printer.printer))
+        .unwrap();
     app.profiles.select_printer(vi, &name);
     app.profiles.process = printer.print.into();
     app.profiles.refresh();
@@ -296,6 +301,59 @@ fn stl_case(printer: &Printer, files: &[&str]) {
         &cli_gcode(&paths, &printer.args(true)),
         &what,
     );
+}
+
+/// Stock Bambu presets go through the same export that the interactive Preview requires.
+#[test]
+fn studio_bambu_cubes_export_through_the_preview_worker_and_cli() {
+    let paths = [models().join("cube20.stl")];
+    for (printer_name, process, filament, layers, level_area) in [
+        (
+            "Bambu Lab P1S 0.4 nozzle",
+            "0.20mm Standard @BBL X1C",
+            "Bambu PLA Basic @BBL P1S 0.4 nozzle",
+            100,
+            "G29 A X118 Y118 I20 J20",
+        ),
+        (
+            "Bambu Lab A1 mini 0.6 nozzle",
+            "0.30mm Standard @BBL A1M 0.6 nozzle",
+            "Bambu PLA Basic @BBL A1M",
+            67,
+            "G29 A1 X80 Y80 I20 J20",
+        ),
+    ] {
+        let printer = Printer {
+            vendor: mica_profiles::orca::discovery::STUDIO_BBL,
+            printer: printer_name,
+            print: process,
+            filament,
+            bed: Some("Textured PEI Plate"),
+        };
+        let ctx = egui::Context::default();
+        let Some(mut app) = gui(&ctx, &printer) else {
+            return;
+        };
+        open(&mut app, &paths);
+        let preview = gui_gcode(&app, 0);
+        same(
+            &preview,
+            &cli_gcode(&paths, &printer.args(true)),
+            printer_name,
+        );
+        let text = std::str::from_utf8(&preview).unwrap();
+        assert_eq!(
+            text.lines().filter(|l| *l == "; CHANGE_LAYER").count(),
+            layers
+        );
+        assert!(text.contains(&format!("; total layer number: {layers}\n")));
+        assert!(
+            text.lines()
+                .any(|l| l.split(';').next().unwrap().trim() == level_area)
+        );
+        assert!(text.contains("; OBJECT_ID: "));
+        assert!(!text.lines().any(|l| l.starts_with("M486 ")));
+    }
 }
 
 #[test]

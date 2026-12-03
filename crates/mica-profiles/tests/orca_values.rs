@@ -552,3 +552,278 @@ fn locked_zag_imports_as_real_settings() {
         FloatOrPercent::Percent(110.)
     );
 }
+
+#[test]
+fn studio_includes_overlay_only_nondefault_options_before_file_overrides() {
+    let t = Temp::new();
+    let files = [
+        (
+            "child",
+            json!({"name":"child", "instantiation":"true", "inherits":"base",
+            "INCLUDE":["first", "absent", 1, "broken", "last", "anonymous"],
+            "machine_end_gcode":"own end"}),
+        ),
+        (
+            "base",
+            json!({"name":"base", "instantiation":"false", "machine_start_gcode":"base start",
+            "machine_end_gcode":"base end", "printable_height":"180", "time_lapse_gcode":"base timelapse"}),
+        ),
+        (
+            "first",
+            json!({"name":"first", "instantiation":"false", "include":"nested",
+            "machine_start_gcode":"first start", "machine_end_gcode":"first end", "printable_height":"100.00"}),
+        ),
+        (
+            "nested",
+            json!({"name":"nested", "instantiation":"false", "layer_change_gcode":"nested layer"}),
+        ),
+        (
+            "last",
+            json!({"name":"last", "instantiation":"false", "machine_start_gcode":"last start",
+            "unknown_vendor_extension":"not a Studio option"}),
+        ),
+        (
+            "anonymous",
+            json!({"inherits":"base", "change_filament_gcode":"anonymous change"}),
+        ),
+        (
+            "broken",
+            json!({"name":"broken", "instantiation":"false", "inherits":"absent"}),
+        ),
+        (
+            "cyclic",
+            json!({"name":"cyclic","instantiation":"true", "include":"loop"}),
+        ),
+        (
+            "loop",
+            json!({"name":"loop","instantiation":"false","inherits":"cyclic"}),
+        ),
+    ];
+    let mut index = vec![];
+    for (name, value) in files {
+        let path = format!("machine/{name}.json");
+        t.write(&format!("BBL/{path}"), value);
+        index.push(json!({"name":name,"sub_path":path}));
+    }
+    t.write("BBL.json", json!({"machine_list":index}));
+    let b = Bundle::load_vendor(t.0.join("BBL.json"), Dialect::StudioBbl).unwrap();
+    let result = b.flatten(Kind::Machine, "child").unwrap();
+    assert_eq!(result["machine_start_gcode"], "last start");
+    assert_eq!(result["machine_end_gcode"], "own end");
+    assert_eq!(result["layer_change_gcode"], "nested layer");
+    assert_eq!(result["change_filament_gcode"], "anonymous change");
+    assert_eq!(result["time_lapse_gcode"], "base timelapse");
+    assert_eq!(result["printable_height"], "180");
+    assert!(!result.contains_key("include"));
+    assert!(!result.contains_key("unknown_vendor_extension"));
+    assert!(!b.preset_names(Kind::Machine).contains(&"anonymous"));
+    assert_eq!(b.flatten(Kind::Machine, "anonymous").unwrap().len(), 1);
+    assert!(
+        b.flatten(Kind::Machine, "broken")
+            .unwrap_err()
+            .0
+            .contains("unknown")
+    );
+    assert!(
+        b.flatten(Kind::Machine, "cyclic")
+            .unwrap_err()
+            .0
+            .contains("cycle")
+    );
+    assert_eq!(b.flatten(Kind::Machine, "child").unwrap(), result);
+
+    // Orca and imported user records retain unknown data and their existing inheritance rules.
+    let p = raw(json!({"include":["unknown user key"]}));
+    let mut orca = Bundle::new(Dialect::Orca242);
+    orca.add_user_preset(Kind::Machine, "user", "", &p).unwrap();
+    assert_eq!(
+        orca.flatten(Kind::Machine, "user").unwrap()["include"],
+        p["include"]
+    );
+}
+
+#[test]
+fn studio_official_p1s_and_a1_mini_compose_all_five_machine_templates() {
+    let root = mica_testkit::upstream("bambustudio/resources/profiles");
+    if !mica_testkit::require_fixture(root.join("BBL.json"), "official Bambu Studio profiles") {
+        return;
+    }
+    let b = Bundle::load_vendor(root.join("BBL.json"), Dialect::StudioBbl).unwrap();
+    for (machine, process, filament) in [
+        (
+            "Bambu Lab P1S 0.4 nozzle",
+            "0.20mm Standard @BBL X1C",
+            "Bambu PLA Basic @BBL P1S 0.4 nozzle",
+        ),
+        (
+            "Bambu Lab A1 mini 0.4 nozzle",
+            "0.20mm Standard @BBL A1M",
+            "Bambu PLA Basic @BBL A1M",
+        ),
+    ] {
+        let flat = b.flatten(Kind::Machine, machine).unwrap();
+        let full = b.full_config(machine, process, &[filament]).unwrap();
+        let mapped = b
+            .single_tool_config(machine, process, filament, None)
+            .unwrap();
+        for key in [
+            "machine_start_gcode",
+            "machine_end_gcode",
+            "layer_change_gcode",
+            "time_lapse_gcode",
+            "change_filament_gcode",
+        ] {
+            let path = root.join(format!("BBL/machine/{machine} template {key}.json"));
+            let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert_eq!(flat[key], source[key], "{machine} {key}");
+            assert_eq!(full[key], source[key], "{machine} {key}");
+        }
+        assert_eq!(
+            mapped.string("start_gcode"),
+            flat["machine_start_gcode"].as_str()
+        );
+        assert_eq!(
+            mapped.string("end_gcode"),
+            flat["machine_end_gcode"].as_str()
+        );
+        assert_eq!(
+            full["filament_extruder_variant"],
+            json!(["Direct Drive Standard"])
+        );
+        assert_eq!(full["filament_flow_ratio"], json!(["0.98"]));
+        assert!(!full.contains_key("include"));
+    }
+}
+
+#[test]
+fn studio_filament_variant_row_follows_installed_nozzle() {
+    let root = mica_testkit::upstream("bambustudio/resources/profiles");
+    if !mica_testkit::require_fixture(root.join("BBL.json"), "official Bambu Studio profiles") {
+        return;
+    }
+    let mut b = Bundle::load_vendor(root.join("BBL.json"), Dialect::StudioBbl).unwrap();
+    let machine = "Bambu Lab P1S 0.4 nozzle";
+    let print = "0.20mm Standard @BBL X1C";
+    let stock = "Bambu PLA Basic @BBL P1S 0.4 nozzle";
+    let custom = "Custom PLA";
+    b.add_user_preset(
+        Kind::Filament,
+        custom,
+        stock,
+        &raw(json!({
+            "filament_extruder_variant": ["Direct Drive High Flow", "Direct Drive Standard"],
+            "filament_flow_ratio": ["0.9", "0.96"],
+            "nozzle_temperature": ["215","220"],
+            "user_extra_array": ["first","second"]
+        })),
+    )
+    .unwrap();
+    let full = b.full_config(machine, print, &[custom]).unwrap();
+    assert_eq!(
+        full["filament_extruder_variant"],
+        json!(["Direct Drive Standard"])
+    );
+    assert_eq!(full["filament_flow_ratio"], json!(["0.96"]));
+    assert_eq!(full["nozzle_temperature"], json!(["220"]));
+    assert_eq!(full["user_extra_array"], json!(["first"]));
+
+    let high_flow = raw(json!({"nozzle_volume_type": ["High Flow"]}));
+    assert!(
+        b.full_config_with_project(machine, print, &[stock], &high_flow)
+            .unwrap_err()
+            .0
+            .contains("alternate printer/process extruder variant")
+    );
+}
+
+#[test]
+fn studio_cube_process_defaults_and_explicit_overrides() {
+    use mica_core::fill::Pattern;
+    use mica_core::settings::{FloatOrPercent, PrintSettings};
+
+    let root = mica_testkit::upstream("bambustudio/resources/profiles");
+    if !mica_testkit::require_fixture(root.join("BBL.json"), "official Bambu Studio profiles") {
+        return;
+    }
+    let mut b = Bundle::load_vendor(root.join("BBL.json"), Dialect::StudioBbl).unwrap();
+    // Values also present in CONFIG_BLOCK of both Studio 2.9.2 cube exports.
+    for (machine, process, filament) in [
+        (
+            "Bambu Lab P1S 0.4 nozzle",
+            "0.20mm Standard @BBL X1C",
+            "Bambu PLA Basic @BBL P1S 0.4 nozzle",
+        ),
+        (
+            "Bambu Lab A1 mini 0.6 nozzle",
+            "0.30mm Standard @BBL A1M 0.6 nozzle",
+            "Bambu PLA Basic @BBL A1M",
+        ),
+    ] {
+        let config = b
+            .single_tool_config(machine, process, filament, None)
+            .unwrap();
+        let effective = PrintSettings::from_config(&config).unwrap();
+        assert!(!config.native.options.contains_key("internal_bridge_speed"));
+        assert!(config.get("internal_bridge_speed").is_none());
+        assert_eq!(
+            effective.bridge_speed,
+            if machine.contains("P1S") { 50. } else { 30. }
+        );
+        assert!(!effective.precise_outer_wall);
+        assert_eq!(effective.seam.gap, FloatOrPercent::Percent(15.));
+        assert_eq!(effective.internal_solid_fill_pattern, Pattern::Rectilinear);
+        assert_eq!(
+            effective.top_bottom_infill_overlap,
+            Some(FloatOrPercent::Percent(15.))
+        );
+        for (key, expected) in [
+            ("precise_outer_wall", "0"),
+            ("seam_gap", "15%"),
+            ("internal_solid_infill_pattern", "zig-zag"),
+            ("ironing_pattern", "zig-zag"),
+            ("support_ironing_pattern", "zig-zag"),
+            ("travel_jerk", "9"),
+            ("seam_slope_conditional", "1"),
+            ("seam_slope_inner_walls", "1"),
+            ("detect_floating_vertical_shell", "1"),
+            ("vertical_shell_speed", "80%"),
+        ] {
+            assert_eq!(config.native.options[key], expected, "{machine}: {key}");
+        }
+        let custom = "User walls";
+        b.add_user_preset(Kind::Process, custom, process, &raw(json!({
+            "precise_outer_wall":"1","seam_gap":"12","internal_solid_infill_pattern":"monotonic",
+            "travel_jerk":"7","seam_slope_conditional":"0", "internal_bridge_speed":"75%",
+            "infill_wall_overlap":"32%"
+        }))).unwrap();
+        let config = b
+            .single_tool_config(machine, custom, filament, None)
+            .unwrap();
+        let custom_settings = PrintSettings::from_config(&config).unwrap();
+        assert_eq!(
+            config.abs_value("internal_bridge_speed", custom_settings.bridge_speed),
+            Some(0.75 * custom_settings.bridge_speed)
+        );
+        assert!(custom_settings.precise_outer_wall);
+        assert_eq!(
+            custom_settings.top_bottom_infill_overlap,
+            Some(FloatOrPercent::Percent(32.))
+        );
+        assert_eq!(custom_settings.seam.gap, FloatOrPercent::Percent(12.));
+        assert_eq!(
+            custom_settings.internal_solid_fill_pattern,
+            Pattern::Monotonic
+        );
+        assert_eq!(config.native.options["travel_jerk"], "7");
+        assert_eq!(config.native.options["seam_slope_conditional"], "0");
+    }
+    for dialect in [Dialect::Orca242, Dialect::Snapmaker240] {
+        let defaults = mica_profiles::orca::default_raw(dialect);
+        assert_eq!(defaults["precise_outer_wall"], "1");
+        assert_eq!(defaults["seam_gap"], "10%");
+        assert_eq!(
+            mica_profiles::orca::option_type("seam_gap", dialect),
+            Some("FloatOrPercent")
+        );
+    }
+}

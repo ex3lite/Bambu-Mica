@@ -1,0 +1,373 @@
+{
+  "studio": {
+    "sha256": "8d592d754a1c48ccc452292de0f9cf8c8e36234401cc17beee1f02196d661c67",
+    "bytes": 220780,
+    "declared_model_time": "8m 36s",
+    "declared_total_time": "14m 34s",
+    "declared_filament_mm": 1448.12,
+    "declared_filament_g": 4.39,
+    "command_count": 6701,
+    "marked_layers": 67,
+    "printed_z_count": 67,
+    "first_z_mm": 0.3,
+    "last_z_mm": 20.1,
+    "deposition_axes_minmax_mm": [
+      [
+        80.31,
+        99.69
+      ],
+      [
+        80.31,
+        99.69
+      ],
+      [
+        0.3,
+        20.1
+      ]
+    ],
+    "extrusion_moves": 1795,
+    "arc_extrusion_moves": 0,
+    "summed_deposition_e_mm": 1424.37679,
+    "first_deposition": {
+      "line": 1158,
+      "text": "G1 X80.866 Y99.134 E1.2407",
+      "value": {
+        "role": "wall.inner",
+        "start_xyz_mm": [
+          99.134,
+          99.134,
+          0.3
+        ],
+        "end_xyz_mm": [
+          80.866,
+          99.134,
+          0.3
+        ],
+        "e_mm": 1.2407,
+        "f_mm_min": 2100.0
+      }
+    },
+    "moves_by_role": {
+      "fill.bottom": 85,
+      "fill.bridge": 72,
+      "fill.floating_shell": 12,
+      "fill.solid": 255,
+      "fill.sparse": 793,
+      "fill.top": 46,
+      "wall.inner": 264,
+      "wall.outer": 268
+    }
+  },
+  "mica": {
+    "sha256": "fb9ef8255a23d0696f7714665f6eb01e84d9c211f8f0d06473e80047ba7c7f8b",
+    "bytes": 219957,
+    "declared_model_time": "9m 37s",
+    "declared_total_time": "15m 31s",
+    "declared_filament_mm": 1446.74,
+    "declared_filament_g": 4.38,
+    "command_count": 6783,
+    "marked_layers": 67,
+    "printed_z_count": 67,
+    "first_z_mm": 0.3,
+    "last_z_mm": 20.1,
+    "deposition_axes_minmax_mm": [
+      [
+        80.31,
+        99.69
+      ],
+      [
+        80.31,
+        99.69
+      ],
+      [
+        0.3,
+        20.1
+      ]
+    ],
+    "extrusion_moves": 1805,
+    "arc_extrusion_moves": 6,
+    "summed_deposition_e_mm": 1422.99771,
+    "first_deposition": {
+      "line": 1088,
+      "text": "G1 X80.866 Y99.134 E1.24065",
+      "value": {
+        "role": "wall.inner",
+        "start_xyz_mm": [
+          99.134,
+          99.134,
+          0.3
+        ],
+        "end_xyz_mm": [
+          80.866,
+          99.134,
+          0.3
+        ],
+        "e_mm": 1.24065,
+        "f_mm_min": 2100.0
+      }
+    },
+    "moves_by_role": {
+      "fill.bottom": 85,
+      "fill.bridge": 76,
+      "fill.solid": 273,
+      "fill.sparse": 793,
+      "fill.top": 46,
+      "wall.inner": 264,
+      "wall.outer": 268
+    }
+  },
+  "walls": {
+    "wall.inner": {
+      "studio_count": 264,
+      "mica_count": 264,
+      "same_ordered_geometry": 264,
+      "max_abs_e_diff_mm_on_matching_segments": 5e-05
+    },
+    "wall.outer": {
+      "studio_count": 268,
+      "mica_count": 268,
+      "same_ordered_geometry": 268,
+      "max_abs_e_diff_mm_on_matching_segments": 0.0
+    }
+  },
+  "sections": {
+    "literal_commands": {
+      "studio_count": 6701,
+      "mica_count": 6783,
+      "first_difference": {
+        "index": 1,
+        "studio": {
+          "line": 648,
+          "text": "M73 P0 R14",
+          "value": "M73 P0 R14"
+        },
+        "mica": {
+          "line": 577,
+          "text": "M73 P0 R15",
+          "value": "M73 P0 R15"
+        }
+      }
+    },
+    "executable_commands": {
+      "studio_count": 6701,
+      "mica_count": 6783,
+      "first_difference": {
+        "index": 1,
+        "studio": {
+          "line": 648,
+          "text": "M73 P0 R14",
+          "value": [
+            "M73",
+            "P0",
+            "R14"
+          ]
+        },
+        "mica": {
+          "line": 577,
+          "text": "M73 P0 R15",
+          "value": [
+            "M73",
+            "P0",
+            "R15"
+          ]
+        }
+      }
+    },
+    "commands_except_display_progress": {
+      "studio_count": 6559,
+      "mica_count": 6636,
+      "first_difference": {
+        "index": 384,
+        "studio": {
+          "line": 1148,
+          "text": "G1 X99.134 Y99.134 F42000",
+          "value": [
+            "G1",
+            "X99.134",
+            "Y99.134",
+            "F42000"
+          ]
+        },
+        "mica": {
+          "line": 1078,
+          "text": "M204 S6000",
+          "value": [
+            "M204",
+            "S6000"
+          ]
+        }
+      }
+    },
+    "reported_layer_numbers": {
+      "studio_count": 67,
+      "mica_count": 67,
+      "first_difference": null
+    },
+    "before_first_layer": {
+      "studio_count": 388,
+      "mica_count": 390,
+      "first_difference": {
+        "index": 1,
+        "studio": {
+          "line": 648,
+          "text": "M73 P0 R14",
+          "value": [
+            "M73",
+            "P0",
+            "R14"
+          ]
+        },
+        "mica": {
+          "line": 577,
+          "text": "M73 P0 R15",
+          "value": [
+            "M73",
+            "P0",
+            "R15"
+          ]
+        }
+      }
+    },
+    "after_last_model_move": {
+      "studio_count": 135,
+      "mica_count": 132,
+      "first_difference": {
+        "index": 2,
+        "studio": {
+          "line": 9543,
+          "text": "G1 F7559.13",
+          "value": [
+            "G1",
+            "F7559.13"
+          ]
+        },
+        "mica": {
+          "line": 9572,
+          "text": "G1 F7659.504",
+          "value": [
+            "G1",
+            "F7659.504"
+          ]
+        }
+      }
+    },
+    "printed_z": {
+      "studio_count": 67,
+      "mica_count": 67,
+      "first_difference": null
+    },
+    "model_moves": {
+      "studio_count": 1795,
+      "mica_count": 1805,
+      "first_difference": {
+        "index": 1,
+        "studio": {
+          "line": 1158,
+          "text": "G1 X80.866 Y99.134 E1.2407",
+          "value": {
+            "role": "wall.inner",
+            "start_xyz_mm": [
+              99.134,
+              99.134,
+              0.3
+            ],
+            "end_xyz_mm": [
+              80.866,
+              99.134,
+              0.3
+            ],
+            "e_mm": 1.2407,
+            "f_mm_min": 2100.0
+          }
+        },
+        "mica": {
+          "line": 1088,
+          "text": "G1 X80.866 Y99.134 E1.24065",
+          "value": {
+            "role": "wall.inner",
+            "start_xyz_mm": [
+              99.134,
+              99.134,
+              0.3
+            ],
+            "end_xyz_mm": [
+              80.866,
+              99.134,
+              0.3
+            ],
+            "e_mm": 1.24065,
+            "f_mm_min": 2100.0
+          }
+        }
+      }
+    },
+    "before_first_layer_heaters": {
+      "studio_count": 20,
+      "mica_count": 20,
+      "first_difference": null
+    },
+    "after_last_model_move_heaters": {
+      "studio_count": 2,
+      "mica_count": 2,
+      "first_difference": null
+    },
+    "tagged_machine_start": {
+      "studio_count": 377,
+      "mica_count": 379,
+      "first_difference": {
+        "index": 70,
+        "studio": {
+          "line": 743,
+          "text": "M400",
+          "value": [
+            "M400"
+          ]
+        },
+        "mica": {
+          "line": 672,
+          "text": "M73 P3 R15",
+          "value": [
+            "M73",
+            "P3",
+            "R15"
+          ]
+        }
+      }
+    },
+    "tagged_machine_end_through_trailer": {
+      "studio_count": 124,
+      "mica_count": 126,
+      "first_difference": {
+        "index": 80,
+        "studio": {
+          "line": 9647,
+          "text": "G1 X-13.0 F3000",
+          "value": [
+            "G1",
+            "X-13",
+            "F3000"
+          ]
+        },
+        "mica": {
+          "line": 9671,
+          "text": "M73 P98 R0",
+          "value": [
+            "M73",
+            "P98",
+            "R0"
+          ]
+        }
+      }
+    },
+    "tagged_machine_start_except_display_progress": {
+      "studio_count": 370,
+      "mica_count": 370,
+      "first_difference": null
+    },
+    "tagged_machine_end_through_trailer_except_display_progress": {
+      "studio_count": 123,
+      "mica_count": 123,
+      "first_difference": null
+    }
+  }
+}

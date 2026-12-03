@@ -4,6 +4,7 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/PlaceholderParser.cpp :: client::expr
 // Source: prusaslicer@b028299c77 src/libslic3r/PlaceholderParser.cpp :: client::MyContext
 // Source: prusaslicer@b028299c77 src/libslic3r/PlaceholderParser.cpp :: client::InterpolateTableContext
+// Source: bambustudio@23a3375893 src/libslic3r/PlaceholderParser.cpp :: MyContext::scalar_variable_reference
 // Changes: The Boost.Spirit grammar is hand-translated into a recursive descent parser that, like Spirit,
 // Changes: evaluates while it parses. Spirit's ">" expectation points become hard errors and ">>"/"|"
 // Changes: become backtracking, so PrusaSlicer's parse quirks are kept (see the crate docs). Inactive
@@ -803,11 +804,17 @@ impl<'s, 'c> Parser<'s, 'c> {
             }
             Var::Scalar(v) => value_to_ev(v),
             Var::Vector(ty, values) => {
-                let Some(index) = r.index else {
-                    return err(
-                        r.start,
-                        "Referencing a vector variable when scalar is expected",
-                    );
+                let index = match r.index {
+                    Some(index) => index,
+                    None if self.ctx.studio_float_vectors && *ty == ValueType::Float => {
+                        self.ctx.studio_physical_extruder() as i64
+                    }
+                    None => {
+                        return err(
+                            r.start,
+                            "Referencing a vector variable when scalar is expected",
+                        );
+                    }
                 };
                 if values.is_empty() {
                     return err(r.start, "Indexing an empty vector variable");

@@ -1,0 +1,88 @@
+# Runs inside the isolated display after Prepare has loaded.
+set -euo pipefail
+dialog() {
+  timeout 45 xdotool search --onlyvisible --sync --name "$1" | head -1
+}
+choose_path() {
+  xdotool key ctrl+l
+  sleep 0.3
+  xdotool key ctrl+a
+  xdotool type --clearmodifiers "$1"
+  xdotool key Return
+}
+finish_save() {
+  local pathname=$1
+  for i in {1..100}; do test -s "$pathname" && break; sleep 1; done
+  test -s "$pathname"
+  sleep 3
+  for i in {1..3}; do
+    if ! wmctrl -l | grep -Eiq 'Save.*as'; then break; fi
+    xdotool key Escape
+    sleep 1
+  done
+}
+client_frame() {
+  import -window root /tmp/frame.png
+  convert /tmp/frame.png -crop 1440x941+0+19 +repage "/out/$1.png"
+}
+trap 'import -window root /out/failed-state.png; wmctrl -l; tail /tmp/studio.log' ERR
+# Direct STL launch uses an unsaved project titled "* Untitled".
+xdotool mousemove 136 34 click 1
+dialog '[Ss]ave' >/dev/null
+choose_path /out/cube.3mf
+finish_save /out/cube.3mf
+# Set the view while still in Prepare, where these are camera shortcuts.
+xdotool mousemove 840 620 click 1 key ctrl+0
+sleep 2
+xdotool key ctrl+1
+sleep 2
+xdotool mousemove 1240 68 click 1 mousemove 1430 949
+echo 'Slice requested'
+for i in {1..120}; do
+  rendered=$(find /tmp/bamboo_model -type f -name '*.gcode' -size +30k -print -quit 2>/dev/null || true)
+  if test -n "$rendered" && grep -q '^; EXECUTABLE_BLOCK_END' "$rendered"; then break; fi
+  sleep 2
+done
+test -n "$rendered"
+grep -q '^; EXECUTABLE_BLOCK_END' "$rendered"
+cp "$rendered" /out/cube.gcode
+# Studio finishes the file before its Preview widget displays the trajectories.
+# Wait for the vertical full-range slider and the dark Line Type legend.
+ready=0
+for i in {1..120}; do
+  import -window root /tmp/scene.png
+  ready=$(convert /tmp/scene.png -format '%[fx:(p{1406,500}.g-p{1406,500}.r>0.45 && p{1290,123}.r<0.5)?1:0]' info:)
+  if test "$ready" = 1; then break; fi
+  sleep 1
+done
+test "$ready" = 1
+client_frame preview-fit
+xdotool key ctrl+g
+dialog '[Ee]xport|[Ss]ave' >/dev/null
+choose_path /out/cube.gcode.3mf
+finish_save /out/cube.gcode.3mf
+echo 'Plate exported'
+xdotool key Escape
+sleep 1
+xdotool key Escape
+geom=$(xwininfo -id "$wid" | awk '/Absolute upper-left X/{x=$NF}/Absolute upper-left Y/{y=$NF}/Width:/{w=$NF}/Height:/{h=$NF}END{printf("%dx%d+%d+%d",w,h,x,y)}')
+test "$geom" = '1440x941+0+19'
+# The export notification fades. Collapse the settings sidebar to free up space for the cube and legend.
+xdotool mousemove 525 106 click 1 mousemove 1428 948
+sleep 9
+# The different bed sizes need different wheel counts for comparable close-ups.
+case "$SAMPLE_PRINTER" in
+  p1s) steps=21 ;;
+  a1-mini) steps=18 ;;
+esac
+xdotool mousemove 610 620 click --repeat "$steps" --delay 220 4
+sleep 2
+xdotool mousemove 620 700 mousedown 3
+sleep 0.4
+for x in 615 600 580 555 530 505 480 455 430 405 380 355 330; do
+  xdotool mousemove "$x" 700
+  sleep 0.12
+done
+xdotool mouseup 3 mousemove 1428 948
+sleep 3
+client_frame preview

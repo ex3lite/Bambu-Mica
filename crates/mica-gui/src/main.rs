@@ -119,7 +119,7 @@ mod worker;
 const USAGE: &str = "Mica Slicer
   mica-gui [--welcome] [--whats-new] [model.stl|project.3mf …]
   mica-gui --list-printers   where the vendor profiles come from, and the printers loaded at start
-  mica-gui --screenshot out.png model.stl|project.3mf [--preview] [--xl] [--printer name] [--select N] [--plate N]
+  mica-gui --screenshot out.png model.stl|project.3mf [--preview [--export-gcode FILE]] [--xl] [--printer name] [--select N] [--plate N]
            [--gizmo move|rotate|scale] [--focus] [--view topfront|iso|top|bottom|below|front|rear|left|right] [--ortho] [--fit-bed-first]
            [--pointer X,Y] [--plates N] [--tab Quality] [--advanced] [--search text]
            [--calibrate TEST[:TOOL]] [--calibrate-create] [--calibrate-result V] [--calibrate-save]

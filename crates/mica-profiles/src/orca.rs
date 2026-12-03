@@ -4,6 +4,10 @@
 // Source: orca@8500fcdcca src/libslic3r/Preset.cpp :: PresetCollection::load_presets, Preset::normalize
 // Source: orca@8500fcdcca src/libslic3r/Preset.cpp :: is_compatible_with_printer, is_compatible_with_print
 // Source: snapmaker-orca@b1831e5dcb src/libslic3r/PresetBundle.cpp :: PresetBundle::full_fff_config
+// Source: bambustudio@23a3375893 src/libslic3r/PresetBundle.cpp :: load_vendor_configs_from_json
+// Source: bambustudio@23a3375893 src/libslic3r/Config.cpp :: ConfigBase::diff
+// Source: bambustudio@23a3375893 src/libslic3r/PrintConfig.cpp :: filament_options_with_variant, DynamicPrintConfig::get_index_for_extruder
+// Changes: Resolve Studio vendor includes lazily, in declaration order, within their vendor and kind.
 // Changes: Read-only importer, lazy name-based inheritance, explicit errors, retained unknown keys;
 // Changes: one filament per tool, no GUI/cloud state; Snapmaker flow variants reduce to each tool's selected segment.
 // Source: snapmaker-orca@b1831e5dcb src/libslic3r/PrintConfig.cpp :: get_config_idx, filament_flow_variant_options
@@ -65,6 +69,11 @@ impl fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
+
+enum ResolveError {
+    Missing(Kind, String),
+    Cycle(String),
+}
 
 /// A printer or process many presets are checked against: flattened once, mapped on first need.
 struct Target<'a> {
@@ -154,6 +163,189 @@ const FILAMENT_FLOW_VARIANT_OPTIONS: [&str; 19] = [
     "filament_minimal_purge_on_wipe_tower",
 ];
 
+/// Select the Studio filament row for the configured single extruder. Mica's machine
+/// and process mappers consume the first row, so an alternate machine/process row
+/// still requires full extruder mapping before that setup can be used.
+fn select_extruder_rows(
+    dialect: Dialect,
+    machine: &RawConfig,
+    print: &mut RawConfig,
+    project: &RawConfig,
+    filaments: &mut [RawConfig],
+    tools: usize,
+) -> Result<(), Error> {
+    let first = |cfg: &RawConfig, key: &str| {
+        cfg.get(key)?
+            .as_array()?
+            .first()?
+            .as_str()
+            .map(str::to_owned)
+    };
+    let multi_variant = |cfg: &RawConfig, key: &str| {
+        cfg.get(key)
+            .and_then(Value::as_array)
+            .is_some_and(|v| v.len() > 1)
+    };
+    let has_filament_rows = filaments
+        .iter()
+        .any(|f| multi_variant(f, "filament_extruder_variant"));
+    let has_process_rows =
+        dialect == Dialect::StudioBbl && multi_variant(print, "print_extruder_variant");
+    if !has_filament_rows && !has_process_rows {
+        return Ok(());
+    }
+    if dialect != Dialect::StudioBbl || tools != 1 {
+        if !has_filament_rows {
+            return Ok(());
+        }
+        return Err(Error("filament_extruder_variant: multiple extruder variants are not supported for this configuration".into()));
+    }
+    let drive = first(machine, "extruder_type").unwrap_or_else(|| "Direct Drive".into());
+    let volume = first(project, "nozzle_volume_type")
+        .or_else(|| first(machine, "default_nozzle_volume_type"))
+        .unwrap_or_else(|| "Standard".into());
+    let selected = format!("{drive} {volume}");
+    if [
+        first(machine, "printer_extruder_variant"),
+        first(print, "print_extruder_variant"),
+    ]
+    .into_iter()
+    .flatten()
+    .any(|first| first != selected)
+    {
+        return Err(Error(format!(
+            "selecting alternate printer/process extruder variant {selected:?} is not supported"
+        )));
+    }
+    if has_process_rows {
+        for &key in STUDIO_PRINT_VARIANT_OPTIONS {
+            if let Some(values) = print.get_mut(key).and_then(Value::as_array_mut) {
+                values.truncate(1);
+            }
+        }
+    }
+    for filament in filaments {
+        let Some(variants) = filament
+            .get("filament_extruder_variant")
+            .and_then(Value::as_array)
+            .filter(|v| v.len() > 1)
+        else {
+            continue;
+        };
+        let row = variants
+            .iter()
+            .position(|v| v.as_str() == Some(&selected))
+            .ok_or_else(|| {
+                Error(format!(
+                    "filament_extruder_variant has no row for {selected:?}"
+                ))
+            })?;
+        // Studio only indexes these filament options by the extruder variant. All
+        // other arrays have independent meanings (e.g. filament compatibility).
+        for key in STUDIO_FILAMENT_VARIANT_OPTIONS {
+            if let Some(value) = filament.get_mut(*key)
+                && let Some(values) = value.as_array()
+                && let Some(selected) = values.get(row).or_else(|| values.first())
+            {
+                *value = Value::Array(vec![selected.clone()]);
+            }
+        }
+    }
+    Ok(())
+}
+
+const STUDIO_PRINT_VARIANT_OPTIONS: &[&str] = &[
+    "initial_layer_speed",
+    "initial_layer_infill_speed",
+    "outer_wall_speed",
+    "inner_wall_speed",
+    "small_perimeter_speed",
+    "small_perimeter_threshold",
+    "sparse_infill_speed",
+    "internal_solid_infill_speed",
+    "vertical_shell_speed",
+    "top_surface_speed",
+    "enable_overhang_speed",
+    "overhang_1_4_speed",
+    "overhang_2_4_speed",
+    "overhang_3_4_speed",
+    "overhang_4_4_speed",
+    "overhang_totally_speed",
+    "enable_height_slowdown",
+    "slowdown_start_height",
+    "slowdown_start_speed",
+    "slowdown_start_acc",
+    "slowdown_end_height",
+    "slowdown_end_speed",
+    "slowdown_end_acc",
+    "bridge_speed",
+    "gap_infill_speed",
+    "support_speed",
+    "support_interface_speed",
+    "travel_speed",
+    "travel_speed_z",
+    "default_acceleration",
+    "travel_acceleration",
+    "travel_short_distance_acceleration",
+    "initial_layer_travel_acceleration",
+    "initial_layer_acceleration",
+    "outer_wall_acceleration",
+    "inner_wall_acceleration",
+    "sparse_infill_acceleration",
+    "top_surface_acceleration",
+    "print_extruder_id",
+    "print_extruder_variant",
+    "top_solid_infill_flow_ratio",
+];
+
+const STUDIO_FILAMENT_VARIANT_OPTIONS: &[&str] = &[
+    "filament_flow_ratio",
+    "filament_max_volumetric_speed",
+    "filament_ramming_volumetric_speed",
+    "filament_pre_cooling_temperature",
+    "filament_ramming_travel_time",
+    "filament_ramming_volumetric_speed_nc",
+    "filament_pre_cooling_temperature_nc",
+    "filament_ramming_travel_time_nc",
+    "filament_extruder_variant",
+    "filament_retraction_length",
+    "filament_retract_length_nc",
+    "filament_retract_length_toolchange",
+    "filament_retract_restart_extra_toolchange",
+    "filament_z_hop",
+    "filament_z_hop_types",
+    "filament_retract_restart_extra",
+    "filament_retraction_speed",
+    "filament_deretraction_speed",
+    "filament_retraction_minimum_travel",
+    "filament_retract_when_changing_layer",
+    "filament_wipe",
+    "filament_wipe_distance",
+    "filament_retract_before_wipe",
+    "filament_long_retractions_when_cut",
+    "filament_retraction_distances_when_cut",
+    "long_retractions_when_ec",
+    "retraction_distances_when_ec",
+    "nozzle_temperature_initial_layer",
+    "nozzle_temperature",
+    "filament_flush_volumetric_speed",
+    "filament_flush_temp",
+    "filament_flush_temp_fast",
+    "filament_enable_overhang_speed",
+    "filament_bridge_speed",
+    "filament_overhang_1_4_speed",
+    "filament_overhang_2_4_speed",
+    "filament_overhang_3_4_speed",
+    "filament_overhang_4_4_speed",
+    "filament_overhang_totally_speed",
+    "override_process_overhang_speed",
+    "volumetric_speed_coefficients",
+    "filament_adaptive_volumetric_speed",
+    "filament_preheat_temperature_delta",
+    "filament_cooling_before_tower",
+    "slow_down_min_speed",
+];
+
 /// A machine's `default_bed_type` as a plate name: Elegoo and WonderMaker profiles give
 /// Orca's `BedType` number ("4"), which `Preset::get_default_bed_type` reads with `atoi`.
 pub fn bed_type_name(value: &str) -> &str {
@@ -241,8 +433,9 @@ impl Bundle {
                     {
                         return Err(Error(format!("unsafe vendor sub_path: {subpath}")));
                     }
-                    let mut preset =
-                        Self::parse_preset(kind, &read_json(&dir.join(subpath))?, false)?;
+                    let json = read_json(&dir.join(subpath))?;
+                    let index_name = entry["name"].as_str();
+                    let mut preset = self.parse_preset(kind, &json, false, index_name)?;
                     preset.vendor = vendor.into();
                     if entry["name"].as_str() != Some(&preset.name) {
                         return Err(Error(format!("index/file name mismatch: {subpath}")));
@@ -305,7 +498,7 @@ impl Bundle {
             paths.sort();
             for path in paths {
                 if path.extension().is_some_and(|e| e == "json") {
-                    pending.push(Self::parse_preset(kind, &read_json(&path)?, true)?);
+                    pending.push(self.parse_preset(kind, &read_json(&path)?, true, None)?);
                 }
             }
         }
@@ -339,7 +532,7 @@ impl Bundle {
         if !inherits.is_empty() {
             json.insert("inherits".into(), Value::String(inherits.into()));
         }
-        let preset = Self::parse_preset(kind, &Value::Object(json), true)?;
+        let preset = self.parse_preset(kind, &Value::Object(json), true, None)?;
         let key = (kind, String::new(), name.to_string());
         if self
             .presets
@@ -383,14 +576,25 @@ impl Bundle {
         Ok(())
     }
 
-    fn parse_preset(kind: Kind, json: &Value, is_user: bool) -> Result<Preset, Error> {
+    fn parse_preset(
+        &self,
+        kind: Kind,
+        json: &Value,
+        is_user: bool,
+        index_name: Option<&str>,
+    ) -> Result<Preset, Error> {
         let obj = json
             .as_object()
             .ok_or_else(|| Error("preset must be a JSON object".into()))?;
-        let name = obj
+        let studio_vendor = self.dialect == Dialect::StudioBbl && !is_user;
+        let file_name = obj
             .get("name")
             .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
+            .filter(|s| !s.is_empty());
+        // Studio permits an unnamed, index-addressed fragment with no instantiation flag.
+        let fragment = studio_vendor && file_name.is_none_or(|s| s.contains("gcode"));
+        let name = file_name
+            .or(index_name.filter(|_| fragment))
             .ok_or_else(|| Error("preset missing name".into()))?
             .to_string();
         if let Some(ty) = obj.get("type")
@@ -402,6 +606,7 @@ impl Bundle {
             Some("true") => true,
             Some("false") => false,
             None if is_user => true,
+            None if fragment => false,
             _ => {
                 return Err(Error(format!(
                     "{name}: instantiation must be string true/false"
@@ -411,7 +616,7 @@ impl Bundle {
         let mut md = RawConfig::new();
         let mut values = RawConfig::new();
         for (k, v) in obj {
-            if metadata(k) {
+            if metadata(k) || studio_vendor && k.eq_ignore_ascii_case("include") {
                 md.insert(k.to_ascii_lowercase(), v.clone());
             } else {
                 values.insert(k.clone(), v.clone());
@@ -473,7 +678,16 @@ impl Bundle {
     }
 
     pub fn flatten(&self, kind: Kind, name: &str) -> Result<RawConfig, Error> {
-        self.flatten_inner(kind, name, None, &mut BTreeSet::new())
+        let preset = self
+            .preset(kind, name)
+            .ok_or_else(|| Error(format!("unknown {kind:?} preset {name}")))?;
+        self.flatten_inner(preset, &mut BTreeSet::new())
+            .map_err(|e| match e {
+                ResolveError::Missing(kind, name) => {
+                    Error(format!("unknown {kind:?} preset {name}"))
+                }
+                ResolveError::Cycle(name) => Error(format!("inheritance/include cycle at {name}")),
+            })
     }
 
     /// Explicit lists take precedence over conditions. Like Orca and Prusa, malformed conditions
@@ -582,26 +796,84 @@ impl Bundle {
             })
             .collect()
     }
-    fn flatten_inner(
-        &self,
-        kind: Kind,
-        name: &str,
-        vendor: Option<&str>,
-        visiting: &mut BTreeSet<String>,
-    ) -> Result<RawConfig, Error> {
-        let p = vendor
-            .and_then(|v| self.presets.get(&(kind, v.into(), name.into())))
-            .or_else(|| self.preset(kind, name))
-            .ok_or_else(|| Error(format!("unknown {kind:?} preset {name}")))?;
-        let marker = format!("{}::{name}", p.vendor);
-        if !visiting.insert(marker.clone()) {
-            return Err(Error(format!("inheritance cycle at {name}")));
+    fn flatten_inner<'a>(
+        &'a self,
+        p: &'a Preset,
+        visiting: &mut BTreeSet<(&'a str, &'a str)>,
+    ) -> Result<RawConfig, ResolveError> {
+        let marker = (p.vendor.as_str(), p.name.as_str());
+        if !visiting.insert(marker) {
+            return Err(ResolveError::Cycle(p.name.clone()));
         }
+        let resolved = self.resolve_preset(p, visiting);
+        visiting.remove(&marker);
+        resolved
+    }
+
+    fn resolve_preset<'a>(
+        &'a self,
+        p: &'a Preset,
+        visiting: &mut BTreeSet<(&'a str, &'a str)>,
+    ) -> Result<RawConfig, ResolveError> {
+        let kind = p.kind;
+        let studio_vendor = self.dialect == Dialect::StudioBbl && !p.is_user;
+        let local = |name: &str| self.presets.get(&(kind, p.vendor.clone(), name.into()));
+        // A pure fragment ultimately yields config_src alone, even if it mentions a
+        // parent. Still walk nonempty dependencies to report malformed cycles.
+        let pure_fragment = studio_vendor
+            && !p.instantiated
+            && (p.vendor != "Template" || !p.metadata.contains_key("instantiation"))
+            && (p
+                .metadata
+                .get("name")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty)
+                || p.name.contains("gcode"));
         let mut flat = match &p.inherits {
-            Some(parent) => self.flatten_inner(kind, parent, Some(&p.vendor), visiting)?,
+            Some(name) => {
+                let parent = local(name)
+                    .or_else(|| {
+                        if studio_vendor {
+                            None
+                        } else {
+                            self.preset(kind, name)
+                        }
+                    })
+                    .ok_or_else(|| ResolveError::Missing(kind, name.clone()))?;
+                self.flatten_inner(parent, visiting)?
+            }
+            None if pure_fragment => RawConfig::new(),
             None => schema::defaults(self.dialect, Some(kind.directory())),
         };
-        flat.extend(legacy::parsed(&p.values, self.dialect));
+        if let Some(include) = p.metadata.get("include") {
+            let names = include.as_str().into_iter().chain(
+                include
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str),
+            );
+            for name in names {
+                let Some(fragment) = local(name) else {
+                    continue;
+                };
+                match self.flatten_inner(fragment, visiting) {
+                    Ok(included) => flat.extend(
+                        included
+                            .into_iter()
+                            .filter(|(k, v)| schema::differs_from_studio_default(kind, k, v)),
+                    ),
+                    // Studio skips absent or unloadable includes. Cycles are diagnosed.
+                    Err(ResolveError::Missing(..)) => continue,
+                    Err(cycle) => return Err(cycle),
+                }
+            }
+        }
+        let own = legacy::parsed(&p.values, self.dialect);
+        if pure_fragment {
+            return Ok(own);
+        }
+        flat.extend(own);
         // Metadata is not inherited as option data. System inheritance is flattened by Orca;
         // user inheritance is retained for the cumulative project fields.
         flat.insert(
@@ -621,10 +893,9 @@ impl Bundle {
         }) {
             flat.insert("filament_id".into(), id.clone());
         }
-        if kind == Kind::Machine {
+        if kind == Kind::Machine && (!studio_vendor || p.instantiated) {
             self.normalize_machine(&mut flat);
         }
-        visiting.remove(&marker);
         Ok(flat)
     }
 
@@ -752,8 +1023,8 @@ impl Bundle {
             }
         }
         let machine = self.flatten(Kind::Machine, printer)?;
-        let print = self.flatten(Kind::Process, process)?;
-        let fs = filaments
+        let mut print = self.flatten(Kind::Process, process)?;
+        let mut fs = filaments
             .iter()
             .map(|n| self.flatten(Kind::Filament, n))
             .collect::<Result<Vec<_>, _>>()?;
@@ -766,19 +1037,7 @@ impl Bundle {
         if n > 1 && filaments.len() < n {
             return Err(Error(format!("{n} tools require {n} filament selections")));
         }
-        // Bambu-style extruder variants need the upstream extruder mapping UI; do not silently
-        // choose a segment. (OrcaSlicer's U1 presets declare a single variant.)
-        for f in &fs {
-            if f.get("filament_extruder_variant")
-                .and_then(Value::as_array)
-                .is_some_and(|a| a.len() > 1)
-            {
-                return Err(Error(
-                    "filament_extruder_variant: multiple extruder variants are not supported"
-                        .into(),
-                ));
-            }
-        }
+        select_extruder_rows(self.dialect, &machine, &mut print, project, &mut fs, n)?;
         // Snapmaker flow variants: each tool reads the segment of its project flow type
         // (`filament_volume_type`, "standard" unless the project says otherwise), falling back
         // to the filament's first variant (snapmaker-orca `get_config_idx`, Filament domain).

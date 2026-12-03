@@ -1,6 +1,6 @@
 # Bambu Mica
 
-Bambu Mica is an independent fork of [Mica Slicer](https://github.com/steenfeldt/mica-slicer) for the Bambu Lab printer family. Bambu Studio 2.9.2 is the reference for Prepare, build plates and AMS workflows. The active printer profile supplies plate geometry, artwork and settings. The first visual comparison uses P1S and also exercises the smaller A1 mini. Physical spool selection by remaining weight is planned. Stock P1S and A1 mini profiles reach tool scheduling on a 20 mm cube. Preview and G-code export currently stop at the Bambu `marlin` dialect. AMS device sync remains planned. [Prepare screenshots and measurements](docs/prepare/README.md) · [Research roadmap (RU)](docs/bambu-studio-research.md).
+Bambu Mica is an independent fork of [Mica Slicer](https://github.com/steenfeldt/mica-slicer) for the Bambu Lab printer family. Bambu Studio 2.9.2 is the reference for Prepare, build plates and AMS workflows. The active printer profile supplies plate geometry, artwork and settings. The first visual comparison uses P1S and also exercises the smaller A1 mini. Physical spool selection by remaining weight is planned. Stock P1S and A1 mini profiles export single-filament Bambu Marlin text G-code and open the result in Preview. [Cube exports, original Studio screenshots and measured differences](docs/preview/marlin/README.md). AMS device sync remains planned. [Prepare screenshots and measurements](docs/prepare/README.md) · [Research roadmap (RU)](docs/bambu-studio-research.md).
 
 ## Mica Slicer upstream
 
@@ -28,6 +28,7 @@ Tested printers, with output checked against the reference slicers:
 
 | Printer | Firmware | Sliced like |
 |---|---|---|
+| Bambu Lab P1S (0.4 mm), A1 mini (0.6 mm) | Bambu Marlin, one filament | [Bambu Studio 2.9.2 cube comparison](docs/preview/marlin/README.md) |
 | Prusa CORE One | Prusa (Marlin 2), binary G-code | PrusaSlicer 2.9.6 |
 | Prusa XL (5 tools) | Prusa (Marlin 2), binary G-code | PrusaSlicer 2.9.6 |
 | Prusa MK3.5 | Prusa (Marlin 2) | PrusaSlicer 2.9.6 |
@@ -46,7 +47,7 @@ Not supported yet:
 - **MMU** (single-extruder multi-material, e.g. the Prusa MMU3). Printers with one nozzle
   per tool (XL, U1) are supported.
 - **Post-processing scripts.** They are kept in the profile but not run; the slice says so.
-- G-code flavors other than Marlin 2 and Klipper.
+- G-code flavors beyond Marlin 2, Klipper and single-filament Bambu Marlin.
 
 Settings Mica does not apply yet are hidden in the app's settings editor, and a profile that
 uses one gets a notice instead of a silent difference.
@@ -83,7 +84,7 @@ mica slice model.stl --vendor Snapmaker --printer 'Snapmaker U1 (0.4 nozzle)'
 | Path | What |
 |---|---|
 | `crates/mica-core` | Engine: mesh loading and repair, slicing, regions, walls, infill, supports, seams, toolpaths, 3MF projects |
-| `crates/mica-gcode` | Output: text G-code (Prusa/Marlin 2 and Klipper), Prusa binary G-code, thumbnails, time estimates, G-code validation |
+| `crates/mica-gcode` | Output: text G-code (Prusa/Marlin 2, Klipper and Bambu Marlin), Prusa binary G-code, thumbnails, time estimates, G-code validation |
 | `crates/mica-profiles` | Profiles: PrusaSlicer INI bundles and OrcaSlicer JSON vendors, inheritance, user profiles |
 | `crates/mica-template` | The G-code template language of custom G-code (PrusaSlicer's placeholder syntax) |
 | `crates/mica-cli` | The `mica` command (slice, calibrate, validate, profiles, print, MCP server) |

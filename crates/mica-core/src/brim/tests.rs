@@ -83,6 +83,27 @@ fn upstream_height_zero_and_minimum_length() {
     }
 }
 #[test]
+fn studio_skips_inactive_skirt_in_the_probe_footprint() {
+    let square = rect(118., 118., 20., 20.);
+    let mut settings = AdhesionSettings {
+        orca: true,
+        skirt_distance: 2.,
+        ..Default::default()
+    };
+    settings.brim.kind = BrimType::Auto;
+    let bounds = |s: &AdhesionSettings| {
+        let p = plan(std::slice::from_ref(&square), s, 20.);
+        assert!(p.skirt.is_empty());
+        p.first_layer_bbox().unwrap()
+    };
+    assert_eq!(bounds(&settings).min, Point::from_mm(116., 116.));
+    settings.studio_bbl = true;
+    let bb = bounds(&settings);
+    assert_eq!(bb.min, Point::from_mm(118., 118.));
+    assert_eq!(bb.max, Point::from_mm(138., 138.));
+}
+
+#[test]
 fn upstream_skirt_smaller_than_brim() {
     let mut s = AdhesionSettings {
         skirts: 1,

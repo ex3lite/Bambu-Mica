@@ -121,7 +121,7 @@ pub(crate) fn emit(w: &mut Writer, flavor: Flavor, control: Option<Control>, too
         w.raw(&format!("; calibration sample={}", num(v, 6)));
     }
     if let Some(pa) = c.pressure_advance {
-        if flavor == Flavor::Klipper {
+        if flavor != Flavor::PrusaBuddy {
             w.set_pressure_advance(pa);
         } else {
             w.raw(&format!(
