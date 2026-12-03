@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/Camera.cpp :: Camera::set_default_orientation
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GLCanvas3D.cpp :: GLCanvas3D::zoom_to_bed
+// Changes: Orbit angles and planar Prepare framing in the Mica camera coordinates.
 
 use glam::{Mat4, Vec2, Vec3};
 
@@ -21,8 +24,8 @@ impl Default for Camera {
     fn default() -> Self {
         Self {
             target: Vec3::new(125., 110., 0.),
-            yaw: -1.05,
-            pitch: 0.75,
+            yaw: -std::f32::consts::FRAC_PI_2,
+            pitch: std::f32::consts::FRAC_PI_4,
             span: 330.,
             perspective: true,
             fov: 45f32.to_radians(),
@@ -126,11 +129,20 @@ impl Camera {
     }
     /// World ray through viewport coordinates `uv` in 0..1 (origin top-left).
     pub fn ray(&self, uv: Vec2, aspect: f32) -> (Vec3, Vec3) {
-        let inv = self.matrix(aspect).inverse();
-        let p = Vec3::new(2. * uv.x - 1., 1. - 2. * uv.y, 0.);
-        let a = inv.project_point3(p);
-        let b = inv.project_point3(p.with_z(1.));
-        (a, (b - a).normalize())
+        // Construct the direction in camera space. Unprojecting the far plane loses
+        // enough f32 precision to move a grabbed bed point during a perspective pan.
+        let (right, up) = self.basis();
+        let screen = right * ((2. * uv.x - 1.) * aspect) + up * (1. - 2. * uv.y);
+        let forward = -self.direction();
+        if self.perspective {
+            let ray = forward + screen * (0.5 * self.fov).tan();
+            (self.eye() + ray * (self.distance() * 0.02), ray.normalize())
+        } else {
+            (
+                self.eye() + screen * (0.5 * self.span) + forward * 0.1,
+                forward,
+            )
+        }
     }
     /// Projects a world point to viewport coordinates 0..1; `None` when behind the camera.
     pub fn project(&self, world: Vec3, aspect: f32) -> Option<Vec2> {
@@ -223,6 +235,15 @@ impl Camera {
     }
     /// Frames a world bounding box.
     pub fn fit(&mut self, min: Vec3, max: Vec3, aspect: f32) {
+        self.fit_with_margin(min, max, aspect, 1.15);
+    }
+
+    /// Prepare frames the XY footprint at bed level. The printable Z limit is independent of the sheet.
+    pub fn fit_bed(&mut self, min: Vec3, max: Vec3, aspect: f32) {
+        self.fit_with_margin(min.with_z(0.), max.with_z(0.), aspect, 2.0);
+    }
+
+    fn fit_with_margin(&mut self, min: Vec3, max: Vec3, aspect: f32, margin: f32) {
         let (right, up) = self.basis();
         let center = (min + max) * 0.5;
         let mut ext_r = 0f32;
@@ -236,11 +257,15 @@ impl Camera {
                 }
             }
         }
-        let span = (2. * ext_u).max(2. * ext_r / aspect.max(0.1)) * 1.15;
+        let span = (2. * ext_u).max(2. * ext_r / aspect.max(0.1)) * margin;
         self.target = center;
         self.span = span.clamp(5., 4000.);
         self.span_goal = self.span;
         self.anchor = None;
+    }
+    pub fn top_front(&mut self) {
+        self.yaw = -std::f32::consts::FRAC_PI_2;
+        self.pitch = std::f32::consts::FRAC_PI_4;
     }
     pub fn preset(&mut self, n: usize) {
         (self.yaw, self.pitch) = match n {
@@ -250,7 +275,10 @@ impl Camera {
             4 => (std::f32::consts::FRAC_PI_2, 0.),
             5 => (std::f32::consts::PI, 0.),
             6 => (0., 0.),
-            _ => (-1.05, 0.75),
+            _ => (
+                -3. * std::f32::consts::FRAC_PI_4,
+                std::f32::consts::FRAC_PI_4,
+            ),
         };
     }
     pub fn preset_name(n: usize) -> &'static str {

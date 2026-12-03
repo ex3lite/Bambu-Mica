@@ -52,6 +52,7 @@ impl Window {
             .expect("printer preset");
         app.profiles.select_printer(vendor, &name);
         app.settings_changed();
+        super::set_search_expanded(&ctx, true);
         let mut w = Self { ctx, app, time: 0. };
         w.frames(2);
         w
@@ -162,7 +163,7 @@ impl Window {
 #[test]
 fn the_rail_switches_topics_one_at_a_time() {
     let mut w = Window::new();
-    assert_eq!(w.probe().topic, "Essentials");
+    assert_eq!(w.probe().topic, "Quality");
     assert!(!w.probe().filtering);
     assert!(w.keys().contains(&"layer_height"));
     assert!(w.probe().rail.len() >= 7, "{:?}", w.probe().rail);

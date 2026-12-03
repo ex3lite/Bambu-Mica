@@ -23,6 +23,9 @@ fn over(top: vec4<f32>, bottom: vec4<f32>) -> vec4<f32> {
 }
 @fragment fn fs(o: Output) -> @location(0) vec4<f32> {
     let m = textureSample(tag_texture, tag_sampler, o.uv);
+    if u.params.x == 1u {
+        return vec4(m.rgb, m.a * u.color.a);
+    }
     var c = vec4(u.color.rgb, u.color.a * m.r);
     c = over(vec4(u.extra.rgb, u.extra.a * m.b), c);
     c = over(vec4(u.warning.rgb, u.warning.a * m.g), c);

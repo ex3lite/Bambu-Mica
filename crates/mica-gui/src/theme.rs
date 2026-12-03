@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GLCanvas3D.cpp :: GLCanvas3D::_render_background
+// Source: bambustudio@23a3375893 src/slic3r/GUI/MainFrame.cpp :: MainFrame
+// Changes: Apply Studio canvas colors and action green through the egui and wgpu palettes.
 
-//! One palette for the whole application: egui widgets and the 3D viewport share it. The
-//! colours, type sizes and radii follow the design mockups (dark surfaces `#121417` /
-//! `#1a1d21` / `#22262b`, violet accent `#8b7cf6`, IBM Plex Sans for text and IBM Plex Mono
-//! for numbers). Dark is the default; light is an explicit choice that is persisted.
+//! The application palette and the colors used by the 3D viewport.
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Stroke, TextStyle,
@@ -84,11 +84,11 @@ impl Choice {
     }
 }
 
-/// Violet accent family (mockup values) and the two status colours.
-pub const ACCENT: Color32 = Color32::from_rgb(0x8b, 0x7c, 0xf6);
-pub const ACCENT_BRIGHT: Color32 = Color32::from_rgb(0xa5, 0x97, 0xf8);
-pub const ACCENT_HI: Color32 = Color32::from_rgb(0xc4, 0xba, 0xfb);
-pub const ACCENT_DIM: Color32 = Color32::from_rgb(0x6a, 0x55, 0xe8);
+/// Action green, its interaction states and status colors.
+pub const ACCENT: Color32 = Color32::from_rgb(0x00, 0xae, 0x42);
+pub const ACCENT_BRIGHT: Color32 = Color32::from_rgb(0x38, 0xca, 0x71);
+pub const ACCENT_HI: Color32 = Color32::from_rgb(0x8d, 0xdf, 0xa9);
+pub const ACCENT_DIM: Color32 = Color32::from_rgb(0x00, 0x88, 0x38);
 pub const WARNING: Color32 = Color32::from_rgb(0xf2, 0xa6, 0x5a);
 pub const DANGER: Color32 = Color32::from_rgb(0xe5, 0x53, 0x4b);
 /// Gizmo axis colours from the rotation mockup: X red, Y green, Z blue (+ its light tint).
@@ -177,12 +177,12 @@ pub const DARK: Palette = Palette {
     accent: ACCENT,
     accent_bright: ACCENT_BRIGHT,
     accent_hi: ACCENT_HI,
-    accent_surface: rgb(0x2e2a45),
-    changed_row: rgb(0x221f30),
-    selected_row: rgb(0x27233a),
-    scope_border: rgb(0x3d3760),
-    scope_text: rgb(0xb0a8d8),
-    mark_bg: rgb(0x3a3366),
+    accent_surface: rgb(0x183f2c),
+    changed_row: rgb(0x193123),
+    selected_row: rgb(0x203d2c),
+    scope_border: rgb(0x395c47),
+    scope_text: rgb(0x8ed3a8),
+    mark_bg: rgb(0x23563a),
     mark_fg: rgb(0xe0dbff),
     search_bg: rgb(0x15181b),
     warn_surface: rgb(0x2a2418),
@@ -193,11 +193,11 @@ pub const DARK: Palette = Palette {
     warn_dim: rgb(0xbfa77a),
     toggle_off: rgb(0x3a3f46),
     toggle_knob: rgb(0xc9cdd2),
-    toggle_knob_on: rgb(0x110d1f),
+    toggle_knob_on: rgb(0x0b2315),
     dark_box: rgb(0x0d0f11),
     dark_box_text: rgb(0xc9cdd2),
     hover: rgb(0x2a2f35),
-    on_accent: rgb(0x110d1f),
+    on_accent: rgb(0x0b2315),
     success: rgb(0x6fd39b),
 };
 
@@ -215,16 +215,16 @@ pub const LIGHT: Palette = Palette {
     label: rgb(0x3a3f46),
     muted: rgb(0x6b727b),
     muted_alt: rgb(0x7a818a),
-    accent: ACCENT_DIM,
-    accent_bright: rgb(0x5b46d6),
-    accent_hi: rgb(0x4634b0),
-    accent_surface: rgb(0xebe7fd),
-    changed_row: rgb(0xf3f1fe),
-    selected_row: rgb(0xeeebfd),
-    scope_border: rgb(0xcfc7f5),
-    scope_text: rgb(0x5443a8),
-    mark_bg: rgb(0xe2dcfc),
-    mark_fg: rgb(0x4634b0),
+    accent: ACCENT,
+    accent_bright: rgb(0x008337),
+    accent_hi: rgb(0x006e31),
+    accent_surface: rgb(0xe2f3e8),
+    changed_row: rgb(0xf0f8f2),
+    selected_row: rgb(0xe7f4eb),
+    scope_border: rgb(0xacd7bb),
+    scope_text: rgb(0x197444),
+    mark_bg: rgb(0xc8edd5),
+    mark_fg: rgb(0x006e31),
     search_bg: rgb(0xffffff),
     warn_surface: rgb(0xfff4dc),
     warn_border: rgb(0xead3a3),
@@ -289,20 +289,29 @@ fn c3(c: Color32) -> [f32; 3] {
         c.b() as f32 / 255.,
     ]
 }
-pub fn viewport_colors(dark: bool) -> ViewportColors {
+pub fn viewport_colors(dark: bool, studio_canvas: bool) -> ViewportColors {
+    let (accent, bright, dim) = if studio_canvas {
+        (ACCENT, ACCENT_BRIGHT, ACCENT_DIM)
+    } else {
+        (rgb(0x8b7cf6), rgb(0xa597f8), rgb(0x6a55e8))
+    };
     if dark {
         ViewportColors {
-            background: c3(DARK.bg),
+            background: c3(if studio_canvas {
+                rgb(0x54545a)
+            } else {
+                DARK.bg
+            }),
             bed: c3(rgb(0x25292e)),
             bed_inactive: c3(rgb(0x1e2226)),
             grid_minor: c3(rgb(0x2c3137)),
             grid_major: c3(rgb(0x343a41)),
             bed_outline: c3(rgb(0x3a4048)),
-            bed_outline_current: c3(ACCENT),
+            bed_outline_current: c3(accent),
             volume_outline: [0.5, 0.52, 0.56, 0.18],
             exclusion: [0.75, 0.3, 0.25, 0.35],
-            selection: c3(ACCENT),
-            hover: c3(ACCENT_BRIGHT),
+            selection: c3(accent),
+            hover: c3(bright),
             warning: c3(WARNING),
             bed_model: [0.2, 0.21, 0.225],
             texture_back_dark: [0.165, 0.18, 0.2],
@@ -312,17 +321,21 @@ pub fn viewport_colors(dark: bool) -> ViewportColors {
         }
     } else {
         ViewportColors {
-            background: c3(LIGHT.bg),
+            background: c3(if studio_canvas {
+                rgb(0xe7e7e7)
+            } else {
+                LIGHT.bg
+            }),
             bed: c3(rgb(0xd9dce1)),
             bed_inactive: c3(rgb(0xe2e5e9)),
             grid_minor: c3(rgb(0xcfd3d9)),
             grid_major: c3(rgb(0xc0c5cc)),
             bed_outline: c3(rgb(0xa9afb7)),
-            bed_outline_current: c3(ACCENT_DIM),
+            bed_outline_current: c3(dim),
             volume_outline: [0.3, 0.32, 0.36, 0.3],
             exclusion: [0.85, 0.35, 0.3, 0.3],
-            selection: c3(ACCENT_DIM),
-            hover: c3(ACCENT),
+            selection: c3(dim),
+            hover: c3(accent),
             warning: c3(WARNING),
             bed_model: [0.62, 0.64, 0.67],
             texture_back_dark: [0.6, 0.62, 0.65],
@@ -578,14 +591,15 @@ mod tests {
         assert_eq!(Mode::from_name(Mode::Light.name()), Mode::Light);
     }
     #[test]
-    fn palettes_match_the_mockups() {
+    fn studio_canvas_and_action_colors() {
         assert_eq!(DARK.bg, Color32::from_rgb(0x12, 0x14, 0x17));
         assert_eq!(DARK.panel, Color32::from_rgb(0x1a, 0x1d, 0x21));
         assert_eq!(DARK.field, Color32::from_rgb(0x26, 0x2a, 0x30));
-        assert_eq!(DARK.accent, Color32::from_rgb(0x8b, 0x7c, 0xf6));
-        assert_ne!(viewport_colors(true), viewport_colors(false));
-        assert!(viewport_colors(true).background[0] < 0.2);
-        assert!(viewport_colors(false).background[0] > 0.8);
+        assert_eq!(DARK.accent, Color32::from_rgb(0x00, 0xae, 0x42));
+        assert_eq!(viewport_colors(true, true).background, c3(rgb(0x54545a)));
+        assert_eq!(viewport_colors(false, true).background, c3(rgb(0xe7e7e7)));
+        assert_eq!(viewport_colors(true, false).background, c3(DARK.bg));
+        assert_eq!(viewport_colors(false, false).background, c3(LIGHT.bg));
     }
     #[test]
     fn plex_fonts_lead_every_family() {

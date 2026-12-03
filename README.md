@@ -1,6 +1,6 @@
 # Bambu Mica
 
-Bambu Mica is an independent fork of [Mica Slicer](https://github.com/steenfeldt/mica-slicer). We use Bambu Studio 2.9.2 as the reference for the P1S workflow with AMS. Work starts with the Prepare screen and its build plate. Physical spool selection by remaining weight is the first planned inventory improvement. [Research roadmap and verified reference files (RU)](docs/bambu-studio-research.md). P1S printing and AMS changes have yet to be validated on hardware.
+Bambu Mica is an independent fork of [Mica Slicer](https://github.com/steenfeldt/mica-slicer) for the Bambu Lab printer family. Bambu Studio 2.9.2 is the reference for Prepare, build plates and AMS workflows. The active printer profile supplies plate geometry, artwork and settings. The first visual comparison uses P1S and also exercises the smaller A1 mini. Physical spool selection by remaining weight is planned. Stock P1S and A1 mini profiles reach tool scheduling on a 20 mm cube. Preview and G-code export currently stop at the Bambu `marlin` dialect. AMS device sync remains planned. [Prepare screenshots and measurements](docs/prepare/README.md) · [Research roadmap (RU)](docs/bambu-studio-research.md).
 
 ## Mica Slicer upstream
 

@@ -9,6 +9,9 @@
 //! icons; in front of it the plate's name has a line of its own, with a rename pencil. This
 //! module lays them out (ground rectangles, texture masks, colours, which are readable) and
 //! hit-tests them; `render::tags` draws them.
+#[path = "studio_plate.rs"]
+mod studio;
+
 use super::icons::{self, Icon};
 use crate::render::{TagDraw, TagImage};
 use crate::scene::{bed::Bed, bed_assets::Overhang, plates::Plate};
@@ -109,6 +112,7 @@ impl PlateTool {
 pub enum TagKind {
     /// The strip's background (a click on it shows the plate).
     Strip,
+    DeletePlate,
     Number,
     Locked,
     Tool(PlateTool),
@@ -233,6 +237,7 @@ enum Content {
     },
     /// A rounded square (shown on hover) with an icon.
     Icon(Icon),
+    StudioIcon(studio::Artwork),
 }
 impl Hash for Content {
     fn hash<H: Hasher>(&self, h: &mut H) {
@@ -250,6 +255,7 @@ impl Hash for Content {
                 }
             }
             Content::Icon(i) => (1u8, i).hash(h),
+            Content::StudioIcon(art) => (2u8, art).hash(h),
         }
     }
 }
@@ -458,12 +464,25 @@ impl TagCache {
                         max_width,
                     } => rasterize(ctx, text, *em, *pad, *min_width, *max_width),
                     Content::Icon(icon) => rasterize_icon(*icon),
+                    Content::StudioIcon(art) => {
+                        let texture =
+                            crate::scene::bed_assets::rasterize_svg_data(art.bytes(), 128)
+                                .expect("bundled Bambu Studio plate SVG");
+                        return Arc::new(TagImage {
+                            key,
+                            width: texture.width,
+                            height: texture.height,
+                            texels: texture.rgba,
+                            full_color: true,
+                        });
+                    }
                 };
                 Arc::new(TagImage {
                     key,
                     width,
                     height: TEXELS as u32,
                     texels,
+                    full_color: false,
                 })
             })
             .clone()
@@ -546,7 +565,7 @@ fn colors(
             };
             (none, text, none)
         }
-        TagKind::Tool(_) | TagKind::Rename => {
+        TagKind::DeletePlate | TagKind::Tool(_) | TagKind::Rename => {
             let glyph = if kind == TagKind::Tool(PlateTool::Lock) && plate.locked {
                 accent_text
             } else {
@@ -580,7 +599,7 @@ pub struct Options {
     pub editable: bool,
 }
 
-/// Lays out every plate's strip and name line for this frame (none for a single plate).
+/// Projects each plate's controls. Bambu uses Studio quads even in a single-plate project.
 /// `project` maps world to screen points; `pointer` with `occluded` (whether an object lies
 /// in front of the ground under the pointer) decides which tag is hovered.
 #[allow(clippy::too_many_arguments)]
@@ -595,6 +614,11 @@ pub fn layout(
     pointer: Option<Pos2>,
     occluded: impl FnOnce() -> bool,
 ) -> Vec<PlateTag> {
+    if bed.is_bambu() {
+        return studio::layout(
+            ctx, cache, bed, plates, options, view, project, pointer, occluded,
+        );
+    }
     let mut tags = vec![];
     if plates.len() < 2 {
         // A single plate needs no tag; the plate bar names it.
@@ -958,6 +982,83 @@ mod tests {
         let mut output = ctx.run_ui(Default::default(), |_| {});
         output.textures_delta.clear();
         ctx
+    }
+
+    #[test]
+    fn studio_plate_controls_use_profile_coordinates_and_projected_hit_targets() {
+        let ctx = ctx();
+        let mut bed = Bed::default();
+        bed.profile_vendor = "BBL".into();
+        bed.min = Vec3::new(-8., -3., 0.);
+        bed.max = Vec3::new(172., 177., 180.);
+        let mut first = plate(0);
+        first.current = true;
+        let mut second = plate(1);
+        second.origin = Vec2::new(240., 0.);
+        second.locked = true;
+        second.name = Some("Lid".into());
+        bed.right_icon_offset_mm = [10., -5.];
+        // A rotated, oblique projection: world-axis bounding boxes would miss the target.
+        let project = |p: Vec3| Some(Pos2::new(100. + p.x + 0.4 * p.y, 800. + 0.5 * p.x - p.y));
+        let render = |plates: &[Plate], hide: bool| {
+            layout(
+                &ctx,
+                &mut TagCache::default(),
+                &bed,
+                plates,
+                &Options {
+                    dark: false,
+                    hovered_plate: None,
+                    tools: true,
+                    editable: true,
+                },
+                egui::Rect::EVERYTHING,
+                project,
+                project(Vec3::new(190., 166., 0.05)),
+                || hide,
+            )
+        };
+        let single = render(std::slice::from_ref(&first), false);
+        let delete = single
+            .iter()
+            .find(|t| t.kind == TagKind::DeletePlate)
+            .unwrap();
+        assert_eq!(delete.draw.rect, [182., 158., 198., 174.]);
+        assert!(delete.hovered && !delete.enabled);
+        assert!(
+            single
+                .iter()
+                .any(|t| t.kind == TagKind::Number && t.draw.rect == [183., -2., 197., 12.])
+        );
+        assert!(
+            single
+                .iter()
+                .any(|t| t.kind == TagKind::Rename && t.draw.rect == [-4., 187., 8., 199.])
+        );
+        assert!(single.iter().all(|t| t.kind != TagKind::Name));
+        let both = [first, second];
+        let multi = render(&both, false);
+        assert!(
+            multi
+                .iter()
+                .any(|t| t.plate == 0 && t.kind == TagKind::DeletePlate && t.enabled && t.hovered)
+        );
+        assert!(
+            multi
+                .iter()
+                .any(|t| t.plate == 1 && t.kind == TagKind::DeletePlate && t.draw.rect[0] == 417.)
+        );
+        assert!(
+            multi
+                .iter()
+                .any(|t| t.plate == 1 && t.kind == TagKind::Tool(PlateTool::Arrange) && !t.enabled)
+        );
+        assert!(
+            multi
+                .iter()
+                .any(|t| t.plate == 1 && t.kind == TagKind::Name)
+        );
+        assert!(render(&both, true).iter().all(|t| !t.hovered));
     }
 
     #[test]

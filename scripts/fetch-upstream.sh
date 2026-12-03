@@ -25,6 +25,7 @@ fi
 # the bundled profiles (cargo xtask bundle-profiles, the container image).
 sparse_paths() {
   case "$1" in
+    bambustudio) echo "/resources/profiles/BBL/ /resources/profiles/BBL.json /LICENSE" ;;
     orca) echo "/resources/profiles/ /LICENSE.txt" ;;
     snapmaker-orca) echo "/resources/profiles/ /resources/handy_models/3DBenchy.3mf" ;;
     *) echo "" ;;

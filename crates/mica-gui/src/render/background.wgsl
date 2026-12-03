@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: original
-// Full-screen background: one flat colour (color), with a barely visible lift towards the
-// centre so the plate does not float on a dead surface.
+// The Bambu Prepare canvas is flat. The Preview and generic canvases brighten at the centre.
 struct Output { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> }
 @vertex fn vs(@builtin(vertex_index) i: u32) -> Output {
     let p = array<vec2<f32>, 3>(vec2(-1.0, -1.0), vec2(3.0, -1.0), vec2(-1.0, 3.0));
@@ -11,6 +10,7 @@ struct Output { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> }
     return o;
 }
 @fragment fn fs(o: Output) -> @location(0) vec4<f32> {
+    if u.params.x != 0u { return vec4(u.color.rgb, 1.0); }
     let r = length(o.uv - vec2(0.5, 0.5));
     let c = u.color.rgb + vec3(0.012 * (1.0 - smoothstep(0.1, 0.9, r)));
     return vec4(c, 1.0);

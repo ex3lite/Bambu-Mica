@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/MainFrame.cpp :: MainFrame::update_side_button_style
+// Changes: Leading dropdown and rounded split-button faces for the workflow actions.
 
 //! The control vocabulary of the mockups: one fixed-width control column (132 × 26, radius 5,
 //! mono numbers with the unit in a muted colour), toggle switches (34 × 20), dropdowns with
@@ -1451,7 +1453,7 @@ pub fn styled_button(
 }
 
 /// A split button: the main part does the usual thing (Slice the current plate), the narrow
-/// chevron part on its right opens a menu of alternatives (Slice all plates). Returns the
+/// chevron part on its left opens a menu of alternatives (Slice all plates). Returns the
 /// main part's response and the chevron's (open a `Popup::menu` on it). The menu can be open
 /// while the main part is disabled (Export all plates before the current plate is sliced).
 pub fn split_button(
@@ -1472,10 +1474,10 @@ pub fn split_button(
         .painter()
         .layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
     const CHEVRON: f32 = 24.;
-    let size = Vec2::new(galley.size().x + 24. + CHEVRON, 30.);
+    let size = Vec2::new(galley.size().x + 32. + CHEVRON, 26.);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let main_rect = Rect::from_min_max(rect.min, Pos2::new(rect.right() - CHEVRON, rect.bottom()));
-    let menu_rect = Rect::from_min_max(Pos2::new(rect.right() - CHEVRON, rect.top()), rect.max);
+    let menu_rect = Rect::from_min_max(rect.min, Pos2::new(rect.left() + CHEVRON, rect.bottom()));
+    let main_rect = Rect::from_min_max(Pos2::new(menu_rect.right(), rect.top()), rect.max);
     let sense = |on: bool| if on { Sense::click() } else { Sense::hover() };
     let id = ui.make_persistent_id(("split button", text));
     let main = ui.interact(main_rect, id.with("main"), sense(enabled));
@@ -1486,68 +1488,57 @@ pub fn split_button(
     } else {
         (p.raised, p.hover, p.border_raised, p.text)
     };
-    let alpha = if enabled { 1. } else { 0.45 };
-    let menu_alpha = if menu_enabled { 1. } else { 0.45 };
     let painter = ui.painter();
-    painter.rect_filled(rect, 6., fill.gamma_multiply(alpha));
-    for (part, hot) in [
-        (main_rect, enabled && main.hovered()),
-        (menu_rect, menu_enabled && (menu.hovered() || open)),
+    let disabled_fill = p.border_soft;
+    for (part, available, hot) in [
+        (main_rect, enabled, main.hovered()),
+        (menu_rect, menu_enabled, menu.hovered() || open),
     ] {
-        if hot {
-            let corner = if part == main_rect {
-                egui::CornerRadius {
-                    nw: 6,
-                    sw: 6,
-                    ne: 0,
-                    se: 0,
-                }
-            } else {
-                egui::CornerRadius {
-                    nw: 0,
-                    sw: 0,
-                    ne: 6,
-                    se: 6,
-                }
-            };
-            painter.rect_filled(part, corner, hover_fill);
+        let corner = if part == menu_rect {
+            egui::CornerRadius {
+                nw: 12,
+                sw: 12,
+                ne: 0,
+                se: 0,
+            }
+        } else {
+            egui::CornerRadius {
+                nw: 0,
+                sw: 0,
+                ne: 12,
+                se: 12,
+            }
+        };
+        let face = if !available {
+            disabled_fill
+        } else if hot {
+            hover_fill
+        } else {
+            fill
+        };
+        painter.rect_filled(part.shrink2(Vec2::new(0.5, 0.)), corner, face);
+        if !primary {
+            painter.rect_stroke(
+                part,
+                corner,
+                Stroke::new(1., stroke),
+                egui::StrokeKind::Inside,
+            );
         }
     }
-    painter.rect_stroke(
-        rect,
-        6.,
-        Stroke::new(1., stroke.gamma_multiply(alpha)),
-        egui::StrokeKind::Inside,
-    );
-    // The divider between the two parts.
-    painter.line_segment(
-        [
-            Pos2::new(menu_rect.left(), rect.top() + 6.),
-            Pos2::new(menu_rect.left(), rect.bottom() - 6.),
-        ],
-        Stroke::new(
-            1.,
-            if primary {
-                p.on_accent
-            } else {
-                p.border_raised
-            }
-            .gamma_multiply(alpha * 0.35),
-        ),
-    );
     painter.galley(
         Pos2::new(
             main_rect.center().x - galley.size().x / 2.,
             main_rect.center().y - galley.size().y / 2.,
         ),
         galley,
-        color.gamma_multiply(alpha),
+        if enabled { color } else { p.muted },
     );
     chevron(
         painter,
         menu_rect.center(),
         true,
-        color.gamma_multiply(menu_alpha),
+        if menu_enabled { color } else { p.muted },
     );
     if (enabled && main.hovered()) || (menu_enabled && menu.hovered()) {
         ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);

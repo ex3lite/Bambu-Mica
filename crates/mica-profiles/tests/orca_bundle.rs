@@ -6,6 +6,7 @@ use mica_profiles::orca::{Bundle, Dialect, RawConfig, map_config};
 const PRINTER: &str = "Snapmaker U1 (0.4 nozzle)";
 fn upstream(dialect: Dialect) -> Option<Bundle> {
     let (root, available) = match dialect {
+        Dialect::StudioBbl => unreachable!("Snapmaker fixture"),
         Dialect::Orca242 => (
             mica_testkit::orca_profiles(),
             mica_testkit::require_orca_profiles(),
@@ -28,6 +29,7 @@ fn upstream(dialect: Dialect) -> Option<Bundle> {
 fn composed(dialect: Dialect) -> Option<RawConfig> {
     let b = upstream(dialect)?;
     let (process, filament) = match dialect {
+        Dialect::StudioBbl => unreachable!("Snapmaker fixture"),
         Dialect::Orca242 => (
             "0.20 Standard @Snapmaker U1 (0.4 nozzle)",
             "Generic PLA @System",

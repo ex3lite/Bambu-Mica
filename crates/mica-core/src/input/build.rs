@@ -5,6 +5,9 @@
 // Changes: Only the independent support layer height is normalized here; the tower itself is decided by the print job.
 // Source: prusaslicer@b028299c77 src/libslic3r/Print.cpp :: Print::validate
 // Source: orca@8500fcdcca src/libslic3r/Print.cpp :: Print::validate
+// Source: bambustudio@23a3375893 src/libslic3r/Print.hpp :: PrintObject::has_support_material
+// Source: bambustudio@23a3375893 src/libslic3r/PrintObject.cpp :: PrintObject::_generate_support_material
+// Changes: Refuse Studio Auto wall loops only when the effective object enables tree support generation.
 // Changes: Spiral vase checks (supports, several objects, several regions or filaments) through mica_core::spiral_vase, before and after the preparation.
 
 //! The one way the CLI and the GUI turn a plate's objects and its configuration into a print:
@@ -130,6 +133,18 @@ pub fn prepare_plate<'o>(
     // The placement preflight: an object outside the build volume (scaled past the bed, too
     // tall, off the plate) is refused before any geometry work.
     for o in &objects {
+        let c = &o.config;
+        if c.int("tree_support_wall_count") == Some(-1)
+            && matches!(c.string("support_material_style"), Some("tree" | "organic"))
+            && (c.bool("support_material") == Some(true)
+                || c.int("support_material_enforce_layers").unwrap_or(0) > 0
+                || c.int("raft_layers").unwrap_or(0) > 0)
+        {
+            return Err(format!(
+                "{}: Bambu Studio tree_support_wall_count=-1 (Auto) requires automatic tree support walls, which Mica does not implement",
+                o.name
+            ));
+        }
         let found =
             crate::safety::placement(&o.mesh, &o.config).map_err(|e| format!("{}: {e}", o.name))?;
         for warning in found {

@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/Plater.cpp :: Sidebar::Sidebar
+// Source: bambustudio@23a3375893 src/slic3r/GUI/Plater.cpp :: Plater::priv::init_collapse_toolbar
+// Changes: Prepare preset bands, scope tabs and sidebar toggle work with Mica's profiles, selection and menu actions.
 
-//! The left sidebar (360 px): Printer, Filament and Process cards. The Process card holds the
-//! scope line ("Settings for All objects ▾" or the object-scope card) and, for all objects,
-//! the topic rail with one topic at a time (`topics.rs`): a curated Essentials (ten rows plus
-//! "Show N more settings"), then Quality, Strength, Speed, Support, Cooling & temperatures,
-//! Multimaterial (multi-tool printers only) and Advanced. A fixed footer holds the "Show all
-//! settings" switch.
+//! Prepare's printer, filament and process controls, plus the viewport control that collapses
+//! and restores them. The Process tab switches between the project profile and its object tree.
 
 use super::{
     editor::{self, FieldContext},
     import::{MenuPick, preset_row},
     profiles::PresetKind,
     swatch,
-    widgets::{self, Glyph, MARGIN, ROW_H},
+    widgets::{self, Glyph, MARGIN},
 };
 use crate::app::{App, SaveAs};
 use crate::overlays::Target;
@@ -48,15 +47,15 @@ pub(super) struct TopicDef {
     pub(super) more: Vec<GroupDef>,
 }
 
-/// A card: 14 / 16 / 12 px padding and a 1 px bottom border, no fill.
+/// A sidebar section with a separator below its content.
 pub(super) fn card<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let p = theme::of(ui);
     let r = egui::Frame::new()
         .inner_margin(egui::Margin {
-            left: 16,
-            right: 16,
-            top: 14,
-            bottom: 12,
+            left: 9,
+            right: 9,
+            top: 3,
+            bottom: 6,
         })
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -75,26 +74,196 @@ pub(super) fn card<R>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> R) 
 
 pub use mica_profiles::project::split_printer_name;
 
-/// Height of the sidebar's fixed footer (rule + "Show all settings" row).
-const FOOTER_H: f32 = ROW_H + 11.;
+/// A printer or plate picker. The picture and the name are one click target.
+fn preset_tile(
+    ui: &mut egui::Ui,
+    width: f32,
+    text: &str,
+    image: Option<&egui::TextureHandle>,
+    picture_size: f32,
+) -> egui::Response {
+    let p = theme::of(ui);
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 98.), Sense::click());
+    ui.painter().rect_filled(rect, 6., p.panel);
+    ui.painter().rect_stroke(
+        rect,
+        6.,
+        Stroke::new(
+            1.,
+            if response.hovered() {
+                p.accent
+            } else {
+                p.border
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let image_box = Rect::from_min_max(rect.min + Vec2::new(4., 8.), rect.max - Vec2::new(4., 30.));
+    if let Some(texture) = image {
+        let size = texture.size_vec2();
+        let scale = (picture_size.min(image_box.width()) / size.x)
+            .min(picture_size.min(image_box.height()) / size.y);
+        ui.painter().image(
+            texture.id(),
+            Rect::from_center_size(image_box.center(), size * scale),
+            Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
+            egui::Color32::WHITE,
+        );
+    } else {
+        widgets::glyph(
+            ui.painter(),
+            Rect::from_center_size(image_box.center(), Vec2::splat(35.)),
+            Glyph::Printer,
+            p.label,
+        );
+    }
+    let text_area = Rect::from_min_max(
+        Pos2::new(rect.left() + 5., rect.bottom() - 24.),
+        rect.max - Vec2::new(17., 0.),
+    );
+    let galley = ui.painter().layout_job(widgets::elided_job(
+        text,
+        theme::sans(14.),
+        p.text,
+        text_area.width(),
+    ));
+    ui.painter()
+        .galley(text_area.center() - galley.size() * 0.5, galley, p.text);
+    widgets::chevron(
+        ui.painter(),
+        Pos2::new(rect.right() - 10., text_area.center().y),
+        true,
+        p.muted_alt,
+    );
+    response.on_hover_text(text)
+}
+
+fn bed_picture(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
+    let bytes = match name {
+        "Textured PEI Plate" => include_bytes!("../../assets/studio-ui/bed_texture.png").as_slice(),
+        "High Temp Plate" => include_bytes!("../../assets/studio-ui/bed_high_templ.png").as_slice(),
+        "Cool Plate" => include_bytes!("../../assets/studio-ui/bed_cool.png").as_slice(),
+        "Engineering Plate" => {
+            include_bytes!("../../assets/studio-ui/bed_engineering.png").as_slice()
+        }
+        _ => return None,
+    };
+    let id = egui::Id::unique(("studio bed picture", name));
+    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
+        return Some(texture);
+    }
+    let img = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let texture = ctx.load_texture(
+        name,
+        egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()),
+        egui::TextureOptions::LINEAR,
+    );
+    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
+    Some(texture)
+}
+
+/// Section title and actions in the Prepare sidebar.
+fn section_title(
+    ui: &mut egui::Ui,
+    title: &str,
+    glyph: Glyph,
+    actions: impl FnOnce(&mut egui::Ui),
+) {
+    let p = theme::of(ui);
+    let pos = ui.cursor().min;
+    let band = Rect::from_min_size(pos, Vec2::new(ui.available_width(), 32.));
+    ui.painter().rect_filled(
+        band.expand2(Vec2::new(9., 0.)),
+        0.,
+        if ui.visuals().dark_mode {
+            p.header
+        } else {
+            egui::Color32::from_gray(232)
+        },
+    );
+    ui.horizontal(|ui| {
+        ui.set_min_height(32.);
+        ui.spacing_mut().item_spacing.x = 6.;
+        let (icon, _) = ui.allocate_exact_size(Vec2::splat(18.), Sense::hover());
+        widgets::glyph(ui.painter(), icon, glyph, p.label);
+        ui.label(
+            egui::RichText::new(title)
+                .font(theme::semibold(14.))
+                .color(p.text),
+        );
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 3.;
+            actions(ui);
+        });
+    });
+}
 
 impl App {
+    pub(crate) fn prepare_sidebar_toggle(&mut self, ctx: &egui::Context) {
+        let right = self.prefs.sidebar_right;
+        let hidden = self.keys.sidebar_hidden;
+        let rect = self.viewport_rect;
+        let (position, pivot) = if right {
+            (rect.right_top(), Align2::RIGHT_TOP)
+        } else {
+            (rect.left_top(), Align2::LEFT_TOP)
+        };
+        let response = egui::Area::new(egui::Id::unique("Prepare sidebar toggle"))
+            .fixed_pos(position)
+            .pivot(pivot)
+            .order(egui::Order::Middle)
+            .show(ctx, |ui| {
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                let p = theme::of(ui);
+                ui.painter().rect_filled(
+                    rect,
+                    0.,
+                    if response.hovered() { p.hover } else { p.panel },
+                );
+                let (name, svg) = if hidden != right {
+                    (
+                        "sidebar_expand",
+                        include_bytes!("../../assets/studio-ui/sidebar_expand.svg").as_slice(),
+                    )
+                } else {
+                    (
+                        "sidebar_collapse",
+                        include_bytes!("../../assets/studio-ui/sidebar_collapse.svg").as_slice(),
+                    )
+                };
+                crate::viewport::icons::studio_icon(
+                    ui.painter(),
+                    rect,
+                    name,
+                    svg,
+                    Some(p.text),
+                    true,
+                );
+                response.on_hover_text(if hidden {
+                    "Show sidebar"
+                } else {
+                    "Collapse sidebar"
+                })
+            })
+            .inner;
+        if response.clicked() {
+            self.run_menu(
+                crate::menu::Action::Act(crate::keymap::Act::CollapseSidebar),
+                ctx,
+            );
+        }
+    }
+
     pub(crate) fn sidebar(&mut self, ui: &mut egui::Ui) {
         let busy = self.loading.is_some();
         ui.add_enabled_ui(!busy, |ui| {
-            // The object tree on top (its own scrolling, resizable list), then the scrolling
-            // cards above a fixed footer with the "Show all settings" switch.
             ui.spacing_mut().item_spacing.y = 0.;
-            self.object_tree(ui);
-            let spacing = ui.spacing().item_spacing.y;
-            let scroll_h = (ui.available_height() - FOOTER_H - 2. * spacing - 6.).max(0.);
             egui::ScrollArea::vertical()
                 .id_salt("sidebar-scroll")
                 .auto_shrink([false, false])
-                .max_height(scroll_h)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = Vec2::new(8., 0.);
-                    self.project_card(ui);
                     if let Some(none) = self.no_printer() {
                         // No printer, no filament or print profiles: the user chooses one.
                         let card = ui.scope(|ui| self.no_printer_card(ui, &none));
@@ -122,13 +291,19 @@ impl App {
                             crate::tour::Anchor::PrinterFilament,
                             cards.response.rect,
                         );
+                        self.project_card(ui);
                         self.process_card(ui);
                     }
-                    if !self.notices.is_empty() {
+                    let profile_issue = self.profile_inspection_issue();
+                    let notice_count = self.notices.len() + usize::from(profile_issue.is_some());
+                    if notice_count > 0 {
                         ui.add_space(8.);
                         ui.horizontal(|ui| {
                             ui.add_space(16.);
-                            ui.collapsing(format!("Notices ({})", self.notices.len()), |ui| {
+                            ui.collapsing(format!("Notices ({notice_count})"), |ui| {
+                                if let Some(issue) = profile_issue {
+                                    ui.small(issue);
+                                }
                                 for n in &self.notices {
                                     ui.small(n);
                                 }
@@ -137,39 +312,7 @@ impl App {
                     }
                     ui.add_space(12.);
                 });
-            self.show_all_footer(ui);
         });
-    }
-
-    /// The sidebar's fixed footer: a rule and the "Show all settings" switch, always visible.
-    fn show_all_footer(&mut self, ui: &mut egui::Ui) {
-        let p = theme::of(ui);
-        let (rule, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.), Sense::hover());
-        ui.painter().line_segment(
-            [rule.left_top(), rule.right_top()],
-            Stroke::new(1., p.border),
-        );
-        let (row, _) = ui.allocate_exact_size(
-            Vec2::new(ui.available_width(), FOOTER_H - 1.),
-            Sense::hover(),
-        );
-        ui.painter().rect_filled(row, 0., p.panel);
-        ui.painter().text(
-            Pos2::new(row.left() + 16., row.center().y),
-            Align2::LEFT_CENTER,
-            "Show all settings",
-            theme::sans(13.),
-            p.label,
-        );
-        let id = ui.make_persistent_id("show-all");
-        let switch = Rect::from_min_size(
-            Pos2::new(row.right() - MARGIN - 34., row.center().y - 10.),
-            Vec2::new(34., 20.),
-        );
-        if let Some(v) = widgets::toggle_at(ui, id, switch, self.prefs.advanced, true) {
-            self.prefs.advanced = v;
-            self.prefs_dirty = true;
-        }
     }
 
     /// The opened project's own settings: offered (`Use project settings` / `Keep mine`) or,
@@ -370,7 +513,7 @@ impl App {
         let mut choice: Option<(usize, String)> = None;
         let mut open_gallery = false;
         card(ui, |ui| {
-            widgets::card_header(ui, "Printer", |_| {});
+            section_title(ui, "Printer", Glyph::Printer, |_| {});
             ui.spacing_mut().item_spacing.y = 6.;
             match none {
                 crate::app::NoPrinter::Unchosen => {
@@ -392,9 +535,7 @@ impl App {
                     );
                     ui.add_space(4.);
                     if widgets::primary_button(ui, "Add printer…", true)
-                        .on_hover_text(
-                            "Pick it from the printer gallery. Tested printers come first.",
-                        )
+                        .on_hover_text("Pick a printer model and nozzle from the gallery.")
                         .clicked()
                     {
                         open_gallery = true;
@@ -473,53 +614,132 @@ impl App {
         let mut bed_choice = None;
         let printer_changed = !self.overlays.printer.is_empty();
         let rules = self
-            .effective_config()
+            .inspector_config()
             .map(mica_core::rules::Rules::of)
             .unwrap_or_else(|| self.profiles.profile_rules());
         let mut rules_clicked = false;
         let mut fold = false;
+        self.add_printer.images.begin_frame();
+        let (printer_photo, _) = self.profile_look(ui.ctx(), vendor, &current);
+        let bbl = self.profiles.is_bambu();
         card(ui, |ui| {
-            widgets::card_header(ui, "Printer", |ui| {
+            section_title(ui, "Printer", Glyph::Printer, |ui| {
                 fold = Self::fold_button(ui);
-                let badge = widgets::badge(
-                    ui,
-                    crate::settings::rules_badge(rules),
-                    rules != self.profiles.profile_rules(),
-                )
-                .on_hover_text(format!(
-                    "G-code follows {}'s behavior for walls, seams, travel, cooling and tool \
-                     changes. Change it in Printer settings → Basic information.",
+                let rules_tip = format!(
+                    "G-code follows {}'s behavior for walls, seams, travel, cooling and tool changes. Change it in Printer settings → Basic information.",
                     rules.label()
-                ));
-                rules_clicked = badge.clicked();
-                if widgets::icon_button(
-                    ui,
-                    Glyph::Pencil,
-                    if printer_changed {
-                        "Printer settings (changed)"
-                    } else {
-                        "Printer settings: bed, G-code, speeds, extruders"
-                    },
-                    true,
-                )
-                .clicked()
-                {
+                );
+                if !bbl {
+                    rules_clicked = widgets::badge(
+                        ui,
+                        crate::settings::rules_badge(rules),
+                        rules != self.profiles.profile_rules(),
+                    )
+                    .on_hover_text(&rules_tip)
+                    .clicked();
+                }
+                let settings = if printer_changed {
+                    "Printer settings (changed)"
+                } else {
+                    "Printer settings: bed, G-code, speeds, extruders"
+                };
+                let settings = if bbl {
+                    format!("{settings}\n{rules_tip}")
+                } else {
+                    settings.into()
+                };
+                if widgets::icon_button(ui, Glyph::Pencil, &settings, true).clicked() {
                     edit = true;
                 }
             });
+            ui.add_space(if bbl { 7. } else { 5. });
             let (model, variant) = split_printer_name(&current);
             let id = ui.make_persistent_id("printer-combo");
-            let response = widgets::combo_button(
-                ui,
-                id,
-                |ui| {
-                    let (r, _) = ui.allocate_exact_size(Vec2::splat(18.), Sense::hover());
-                    widgets::glyph(ui.painter(), r, Glyph::Printer, p.muted_alt);
-                },
-                &model,
-                &variant,
-                None,
-            );
+            let response = if bbl {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.;
+                    let area = ui.available_width();
+                    let side = (area * 0.2).clamp(57., 96.);
+                    let select = preset_tile(
+                        ui,
+                        area - 2. * side - 8.,
+                        &model,
+                        printer_photo.as_ref(),
+                        42.,
+                    );
+                    let bed = &self.profiles.bed;
+                    let photo = bed_picture(ui.ctx(), bed);
+                    let choose_bed = preset_tile(ui, side, bed, photo.as_ref(), 48.);
+                    egui::Popup::menu(&choose_bed).show(|ui| {
+                        for bed in super::profiles::SNAPMAKER_BEDS {
+                            if ui.selectable_label(bed == self.profiles.bed, bed).clicked() {
+                                bed_choice = Some(bed.to_string());
+                                ui.close();
+                            }
+                        }
+                    });
+                    let (tile, sync) = ui.allocate_exact_size(Vec2::new(side, 98.), Sense::click());
+                    ui.painter().rect_stroke(
+                        tile,
+                        6.,
+                        Stroke::new(1., p.accent),
+                        egui::StrokeKind::Inside,
+                    );
+                    widgets::glyph(
+                        ui.painter(),
+                        Rect::from_center_size(
+                            tile.center() - Vec2::new(0., 13.),
+                            Vec2::splat(27.),
+                        ),
+                        Glyph::Sync,
+                        p.accent,
+                    );
+                    ui.painter().text(
+                        tile.center() + Vec2::new(0., 16.),
+                        Align2::CENTER_CENTER,
+                        "Sync info",
+                        theme::sans(14.),
+                        p.text,
+                    );
+                    if sync
+                        .on_hover_text("Sync loaded filament from the linked printer")
+                        .clicked()
+                    {
+                        if self.linked_printer().is_some() {
+                            self.sync_filaments_from_printer(ui.ctx());
+                        } else {
+                            open_mine = true;
+                        }
+                    }
+                    select
+                })
+                .inner
+            } else {
+                widgets::combo_button(
+                    ui,
+                    id,
+                    |ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::splat(25.), Sense::hover());
+                        if let Some(photo) = &printer_photo {
+                            let size = photo.size_vec2();
+                            ui.painter().image(
+                                photo.id(),
+                                Rect::from_center_size(
+                                    r.center(),
+                                    size * (25. / size.x.max(size.y)),
+                                ),
+                                Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
+                                egui::Color32::WHITE,
+                            );
+                        } else {
+                            widgets::glyph(ui.painter(), r, Glyph::Printer, p.muted_alt);
+                        }
+                    },
+                    &model,
+                    &variant,
+                    None,
+                )
+            };
             egui::Popup::menu(&response)
                 .id(id.with("menu"))
                 .width(response.rect.width())
@@ -579,11 +799,77 @@ impl App {
                         ui.close();
                     }
                 });
-            ui.add_space(8.);
+            if bbl {
+                ui.add_space(11.);
+                egui::Frame::new()
+                    .stroke(Stroke::new(1., p.border))
+                    .inner_margin(egui::Margin::symmetric(5, 6))
+                    .show(ui, |ui| {
+                        ui.set_width(ui.available_width());
+                        ui.set_min_height(65.);
+                        ui.label(
+                            egui::RichText::new("Nozzle")
+                                .font(theme::sans(12.))
+                                .color(p.muted),
+                        );
+                        ui.add_space(12.);
+                        ui.horizontal(|ui| {
+                            let field_width = ((ui.available_width() - 112.) * 0.5).max(56.);
+                            ui.label(
+                                egui::RichText::new("Diameter")
+                                    .font(theme::sans(14.))
+                                    .color(p.text),
+                            );
+                            let nozzle = if variant.is_empty() {
+                                current.clone()
+                            } else {
+                                format!("{variant} mm")
+                            };
+                            let nozzle = ui.add_sized(
+                                Vec2::new(field_width, 26.),
+                                egui::Button::new(nozzle).corner_radius(0.),
+                            );
+                            egui::Popup::menu(&nozzle).show(|ui| {
+                                for candidate in &self.profiles.printers {
+                                    let (other_model, diameter) = split_printer_name(candidate);
+                                    if other_model == model
+                                        && !diameter.is_empty()
+                                        && ui
+                                            .selectable_label(
+                                                candidate == &current,
+                                                format!("{diameter} mm"),
+                                            )
+                                            .clicked()
+                                    {
+                                        choice = Some((vendor, candidate.clone()));
+                                        ui.close();
+                                    }
+                                }
+                            });
+                            if let Some(flow) = self.profiles.nozzle_flow_label() {
+                                ui.label(egui::RichText::new("Flow").font(theme::sans(14.)));
+                                egui::Frame::new()
+                                    .stroke(Stroke::new(1., p.border))
+                                    .inner_margin(egui::Margin::symmetric(8, 3))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width((ui.available_width() - 3.).max(40.));
+                                        ui.label(flow);
+                                    })
+                                    .response
+                                    .on_hover_text(
+                                        "Nozzle flow specified by the selected printer preset",
+                                    );
+                            }
+                        });
+                    });
+                ui.add_space(3.);
+                return;
+            }
+            ui.add_space(4.);
             // Second line: size on the left, the plate type (Snapmaker) or tools on the right.
             let (line, _) =
                 ui.allocate_exact_size(Vec2::new(ui.available_width(), 16.), Sense::hover());
-            let size_text = if let Some(c) = self.effective_config() {
+            let size_text = if let Some(c) = self.inspector_config() {
                 let bed = self.bed.max - self.bed.min;
                 format!(
                     "{:.0} × {:.0} × {:.0} mm",
@@ -639,7 +925,7 @@ impl App {
                         }
                     }
                 });
-            } else if let Some(c) = self.effective_config() {
+            } else if let Some(c) = self.inspector_config() {
                 let n = c.vector_len("nozzle_diameter").max(1);
                 let text = if n > 1 {
                     format!("{n} tools")
@@ -764,19 +1050,8 @@ impl App {
         };
         let mut fold = false;
         card(ui, |ui| {
-            widgets::card_header(ui, if tools > 1 { "Filaments" } else { "Filament" }, |ui| {
+            section_title(ui, "Project Filaments", Glyph::Brush, |ui| {
                 fold = Self::fold_button(ui);
-                if tools == 1
-                    && widgets::icon_button(
-                        ui,
-                        Glyph::Pencil,
-                        "Filament settings: temperatures, cooling, flow",
-                        true,
-                    )
-                    .clicked()
-                {
-                    edit = Some(0);
-                }
                 if let Some(name) = &linked
                     && widgets::icon_button(
                         ui,
@@ -788,6 +1063,34 @@ impl App {
                 {
                     sync = true;
                 }
+            });
+            ui.add_space(6.);
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new("Filament")
+                        .font(theme::sans(12.))
+                        .color(p.muted),
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let last = tools.saturating_sub(1);
+                    if widgets::icon_button_sized(
+                        ui,
+                        Glyph::Minus,
+                        "Remove last unused filament",
+                        removable.get(last).copied().unwrap_or(false),
+                        23.,
+                    )
+                    .clicked()
+                    {
+                        remove = Some(last);
+                    }
+                    if widgets::icon_button_sized(ui, Glyph::Plus, "Add filament", true, 23.)
+                        .clicked()
+                    {
+                        add = true;
+                    }
+                    ui.separator();
+                });
             });
             // One quiet line when anything differs: colors as information, types as a
             // warning; the rows carry the details.
@@ -866,7 +1169,7 @@ impl App {
                             (m.as_str(), other)
                         }),
                 );
-                let head = label.name.clone();
+                let head = label.name.strip_prefix("Bambu ").unwrap_or(&label.name);
                 let mut tail = label.suffix.clone();
                 if changed {
                     tail = if tail.is_empty() {
@@ -892,17 +1195,26 @@ impl App {
                 let mut printer_square: Option<egui::Response> = None;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
-                    // Pencil and ⋯ (and the tool chip with more filaments than tools).
-                    let combo_w = if tools > 1 {
-                        let chip = if beyond {
-                            crate::loading_plan::CHIP_W + 4.
-                        } else {
-                            0.
-                        };
-                        ui.available_width() - 2. * widgets::ICON_BUTTON - 10. - chip
+                    let (slot, slot_response) =
+                        ui.allocate_exact_size(Vec2::splat(22.), Sense::hover());
+                    ui.painter().rect_filled(slot, 3., p.accent);
+                    ui.painter().text(
+                        slot.center(),
+                        egui::Align2::CENTER_CENTER,
+                        tool + 1,
+                        theme::semibold(13.),
+                        p.on_accent,
+                    );
+                    slot_response.on_hover_text(&labels[tool]);
+                    let chip = if beyond {
+                        crate::loading_plan::CHIP_W + 4.
                     } else {
-                        ui.available_width()
+                        0.
                     };
+                    let actions = if tools > 1 { 2. } else { 1. };
+                    let combo_w =
+                        (ui.available_width() - actions * (widgets::ICON_BUTTON + 4.) - chip)
+                            .clamp(72., 200.);
                     let response = ui
                         .allocate_ui_with_layout(
                             Vec2::new(combo_w, widgets::COMBO_H),
@@ -912,15 +1224,6 @@ impl App {
                                     ui,
                                     id,
                                     |ui| {
-                                        if tools > 1 {
-                                            // The filament's number; the tool is the chip
-                                            // after the combo.
-                                            ui.label(
-                                                egui::RichText::new(labels[tool].clone())
-                                                    .font(theme::mono(12.))
-                                                    .color(p.muted),
-                                            );
-                                        }
                                         square = Some(
                                             super::colour::swatch_button(
                                                 ui,
@@ -941,7 +1244,7 @@ impl App {
                                             ));
                                         }
                                     },
-                                    &head,
+                                    head,
                                     &tail,
                                     None,
                                 )
@@ -973,10 +1276,12 @@ impl App {
                     {
                         row_act = Some(a);
                     }
-                    if tools > 1
-                        && widgets::icon_button(ui, Glyph::Pencil, "Filament settings", true)
-                            .clicked()
-                    {
+                    let edit_glyph = if tools > 1 {
+                        Glyph::Pencil
+                    } else {
+                        Glyph::More
+                    };
+                    if widgets::icon_button(ui, edit_glyph, "Filament settings", true).clicked() {
                         edit = Some(tool);
                     }
                     if tools > 1
@@ -1179,19 +1484,7 @@ impl App {
                     switch_act = Some(a);
                 }
             }
-            // More colors than the printer has tools: each plate prints the ones it uses.
-            if physical > 1 {
-                ui.add_space(6.);
-                if widgets::link(ui, "Add filament")
-                    .on_hover_text(
-                        "Another color for this project. Each plate prints the filaments it \
-                         uses on the printer's tools",
-                    )
-                    .clicked()
-                {
-                    add = true;
-                }
-            }
+            ui.add_space(10.);
             // Which filament goes on which tool, and where the print pauses (UX C4).
             self.loading_plan_box(ui);
             // ColorMix can be switched off in Settings › Features.
@@ -1304,6 +1597,11 @@ impl App {
         let tower = self.editor.tower_mode && self.tower().is_some();
         // With a selection the scope bar (Profile | object | part) replaces the scope line;
         // every scope shows the topic rail with its own search.
+        let mut objects = self.editor.tree.objects_tab
+            || self.editor.object_mode
+            || self.editor.plate_mode
+            || tower
+            || self.editor.open_add_menu;
         let bar = !tower && self.selected.is_some();
         let global = !tower && (bar || !self.editor.plate_mode);
         // Where the scope line starts: the quick tour's settings step shows from there down.
@@ -1311,59 +1609,63 @@ impl App {
         // Header + combo + scope + search: the card's own padding; the list runs edge to edge.
         egui::Frame::new()
             .inner_margin(egui::Margin {
-                left: 16,
-                right: 16,
-                top: 14,
+                left: 9,
+                right: 9,
+                top: 3,
                 bottom: 0,
             })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                widgets::card_header(ui, "Process", |ui| {
-                    let more = widgets::icon_button(
+                section_title(ui, "Process", Glyph::Tower, |ui| {
+                    let (switch, _) = ui.allocate_exact_size(Vec2::new(28., 17.), Sense::hover());
+                    if let Some(value) = widgets::toggle_at(
                         ui,
-                        Glyph::More,
-                        "Save as, discard, show all settings",
+                        ui.make_persistent_id("advanced"),
+                        switch,
+                        self.prefs.advanced,
                         true,
-                    );
-                    egui::Popup::menu(&more).show(|ui| {
-                        ui.set_min_width(220.);
-                        if ui.button("Save as new profile…").clicked() {
-                            save_as = true;
-                            ui.close();
+                    ) {
+                        self.prefs.advanced = value;
+                        self.prefs_dirty = true;
+                    }
+                    ui.label(egui::RichText::new("Advanced").font(theme::sans(12.)));
+                    ui.add_space((ui.available_width() - 130.).max(0.));
+                    let mut tabs = Vec::new();
+                    for (tab, is_objects) in [("Objects", true), ("Global", false)] {
+                        let active = objects == is_objects;
+                        let response = ui.add(
+                            egui::Button::new(
+                                egui::RichText::new(tab)
+                                    .font(theme::sans(12.))
+                                    .color(if active { p.on_accent } else { p.label }),
+                            )
+                            .fill(if active { p.accent } else { p.border_soft })
+                            .corner_radius(10.)
+                            .stroke(Stroke::NONE),
+                        );
+                        tabs.push((
+                            if is_objects {
+                                super::scope::Segment::Object
+                            } else {
+                                super::scope::Segment::Profile
+                            },
+                            response.rect,
+                        ));
+                        if response.clicked() {
+                            objects = is_objects;
+                            self.editor.plate_mode = false;
+                            self.editor.tower_mode = false;
+                            self.set_scope(if is_objects && self.selected.is_some() {
+                                super::scope::Segment::Object
+                            } else {
+                                super::scope::Segment::Profile
+                            });
+                            self.editor.tree.objects_tab = is_objects;
                         }
-                        if ui
-                            .add_enabled(modified, egui::Button::new("Discard changes"))
-                            .clicked()
-                        {
-                            discard = true;
-                            ui.close();
-                        }
-                        ui.separator();
-                        let mut all = show_all;
-                        if ui.checkbox(&mut all, "Show all settings").changed() {
-                            self.prefs.advanced = all;
-                            self.prefs_dirty = true;
-                            ui.close();
-                        }
-                    });
-                    // On a system preset the save icon saves as a profile of your own (UX C3).
-                    if widgets::icon_button(
-                        ui,
-                        Glyph::Save,
-                        if is_user {
-                            "Save changes into this profile"
-                        } else {
-                            "Save as a profile of your own (system presets are read-only)"
-                        },
-                        modified,
-                    )
-                    .clicked()
-                    {
-                        if is_user {
-                            save = true;
-                        } else {
-                            save_as = true;
-                        }
+                    }
+                    if !objects && self.selected.is_some() {
+                        tabs.reverse();
+                        self.editor.scope_probe = tabs;
                     }
                 });
                 let label = preset_names::label_in(
@@ -1373,15 +1675,101 @@ impl App {
                         (o.as_str(), other)
                     }),
                 );
-                let head = label.text();
+                let head = if self.profiles.is_bambu() {
+                    current.clone()
+                } else {
+                    label.text()
+                };
                 let trailing = match changes {
                     0 => String::new(),
                     1 => "● 1 change".to_string(),
                     n => format!("● {n} changes"),
                 };
                 let id = ui.make_persistent_id("process-combo");
-                let response =
-                    widgets::combo_button(ui, id, |_| {}, &head, &trailing, Some(p.accent_bright));
+                ui.add_space(10.);
+                let response = ui
+                    .horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 2.;
+                        ui.add_space(24.);
+                        let width =
+                            (ui.available_width() - 3. * widgets::ICON_BUTTON - 8.).max(60.);
+                        let response = ui
+                            .allocate_ui_with_layout(
+                                Vec2::new(width, widgets::COMBO_H),
+                                egui::Layout::top_down(egui::Align::Min),
+                                |ui| {
+                                    ui.set_width(width);
+                                    widgets::combo_button(
+                                        ui,
+                                        id,
+                                        |_| {},
+                                        &head,
+                                        &trailing,
+                                        Some(p.accent_bright),
+                                    )
+                                },
+                            )
+                            .inner;
+                        if widgets::icon_button(ui, Glyph::Search, "Search settings", true)
+                            .clicked()
+                        {
+                            let open = !super::topics::search_expanded(ui.ctx());
+                            super::topics::set_search_expanded(ui.ctx(), open);
+                            self.keys.focus_settings_search = open;
+                            if !open {
+                                self.editor.search.clear();
+                                self.editor.changed_only = false;
+                            }
+                        }
+                        let more = widgets::icon_button(
+                            ui,
+                            Glyph::More,
+                            "Save as, discard, show all settings",
+                            true,
+                        );
+                        egui::Popup::menu(&more).show(|ui| {
+                            ui.set_min_width(220.);
+                            if ui.button("Save as new profile…").clicked() {
+                                save_as = true;
+                                ui.close();
+                            }
+                            if ui
+                                .add_enabled(modified, egui::Button::new("Discard changes"))
+                                .clicked()
+                            {
+                                discard = true;
+                                ui.close();
+                            }
+                            ui.separator();
+                            let mut all = show_all;
+                            if ui.checkbox(&mut all, "Show all settings").changed() {
+                                self.prefs.advanced = all;
+                                self.prefs_dirty = true;
+                                ui.close();
+                            }
+                        });
+                        // On a system preset the save icon saves as a profile of your own (UX C3).
+                        if widgets::icon_button(
+                            ui,
+                            Glyph::Save,
+                            if is_user {
+                                "Save changes into this profile"
+                            } else {
+                                "Save as a profile of your own (system presets are read-only)"
+                            },
+                            modified,
+                        )
+                        .clicked()
+                        {
+                            if is_user {
+                                save = true;
+                            } else {
+                                save_as = true;
+                            }
+                        }
+                        response
+                    })
+                    .inner;
                 let response = match preset_names::tooltip(&current, &label) {
                     Some(full) => response.on_hover_text(full),
                     None => response,
@@ -1422,12 +1810,19 @@ impl App {
                 {
                     switch_act = crate::preset_switch::card(ui, pending);
                 }
-                ui.add_space(10.);
+                ui.add_space(4.);
                 scope_top = Some(ui.cursor().top());
-                if bar {
-                    self.scope_bar(ui);
-                } else {
-                    self.scope_line(ui);
+                if objects {
+                    let previous = self.selected;
+                    self.object_tree(ui);
+                    if previous != self.selected && self.selected.is_some() && self.sub.is_none() {
+                        self.set_scope(super::scope::Segment::Object);
+                    }
+                    if bar {
+                        self.scope_bar(ui);
+                    } else if tower || self.editor.plate_mode {
+                        self.scope_line(ui);
+                    }
                 }
                 if global {
                     // The topic list has its own search field and Changed filter.
@@ -1454,11 +1849,13 @@ impl App {
                     &annotation,
                 );
             });
-        ui.add_space(10.);
+        ui.add_space(3.);
         if tower {
             self.tower_settings(ui);
         } else if !bar && self.editor.plate_mode {
             self.plate_overrides(ui);
+        } else if objects && self.selected.is_none() {
+            ui.weak("Select an object to edit its settings.");
         } else {
             self.settings_list(ui);
         }
@@ -1685,7 +2082,7 @@ impl App {
 
     /// How many rows the search would show (for the "N results" annotation).
     fn search_result_count(&self) -> usize {
-        let Some(config) = self.effective_config() else {
+        let Some(config) = self.inspector_config() else {
             return 0;
         };
         let sections = self.sections();

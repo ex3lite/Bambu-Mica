@@ -162,6 +162,18 @@ contributors and the printer vendors. Several bed textures carry the vendor's na
 shipped as part of the vendors' own AGPL profile assets, shown only on their own printers' beds as
 OrcaSlicer shows them, and imply no affiliation.
 
+## Bambu Studio profiles and build surfaces
+
+Release packages include the BBL index and vendor directory, with printer, process and filament presets and illustrations, from the pinned Bambu Studio revision. The bundle under `profiles/bambu-studio` carries a copy of the upstream license and a notice identifying the commit. The profile source is named `Studio:BBL` in saved printer selections. [Original catalog](https://github.com/bambulab/BambuStudio/tree/23a33758933e712c6041e1f8f135f7d6b50004aa/resources/profiles/BBL).
+
+The renderer uses unchanged meshes and SVG artwork from Bambu Studio v02.09.02.62, commit
+`23a33758933e712c6041e1f8f135f7d6b50004aa`. The shipped directory contains all six sheet meshes declared by the 16 entries in
+Studio's BBL machine model index and the 33 plate-type decal SVGs. Models that declare the same
+mesh may select different decal positions and files. JSON placement data records each model's
+settings and the stock layouts used by Studio. Packages carry the upstream AGPLv3 license and source notice beside
+the graphics in `profiles/studio-bed/`. [Source](https://github.com/bambulab/BambuStudio/tree/23a33758933e712c6041e1f8f135f7d6b50004aa/resources).
+[Resource notice](crates/mica-gui/assets/studio-bed/NOTICE.txt).
+
 ## Prusa vendor profiles (downloaded from Prusa, not distributed)
 
 The PrusaResearch bundle states no license (PROVENANCE.md), so Mica never ships it: on first use it

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/ParamsPanel.cpp :: ParamsPanel
+// Changes: Prepare horizontal process categories using Mica setting rows and overrides; the Preview rail is kept.
 
 //! The process card's settings for all objects: a topic rail on the left (Essentials, Quality,
 //! Strength, Speed, Support, Cooling & temperatures, Multimaterial, Advanced: one button each,
@@ -26,6 +28,16 @@ use crate::theme;
 use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, Vec2};
 use mica_core::config::Config;
 use std::collections::{BTreeMap, HashSet};
+
+pub(super) fn search_expanded(ctx: &egui::Context) -> bool {
+    ctx.data(|d| {
+        d.get_temp::<bool>(egui::Id::unique("Prepare settings search"))
+            .unwrap_or(false)
+    })
+}
+pub(super) fn set_search_expanded(ctx: &egui::Context, open: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique("Prepare settings search"), open));
+}
 
 /// Width of the topic rail with labels.
 pub const RAIL_W: f32 = 64.;
@@ -225,7 +237,13 @@ impl<'a> Env<'a> {
             .rows
             .iter()
             .filter(|r| {
-                let force = force || settings::is_topic_key(topic, r.key);
+                let force = force
+                    || settings::is_topic_key(topic, r.key)
+                    || (topic == "Quality"
+                        && matches!(
+                            r.key,
+                            "top_one_perimeter_type" | "only_one_perimeter_first_layer"
+                        ));
                 let c = self.ctx(topic, r.target, force);
                 self.allowed(r.target, r.key)
                     && Self::keep(&c, r.key, mode)
@@ -234,7 +252,13 @@ impl<'a> Env<'a> {
             .collect();
         let group_keys: Vec<&str> = kept.iter().map(|r| r.key).collect();
         for r in &group.rows {
-            let force = force || settings::is_topic_key(topic, r.key);
+            let force = force
+                || settings::is_topic_key(topic, r.key)
+                || (topic == "Quality"
+                    && matches!(
+                        r.key,
+                        "top_one_perimeter_type" | "only_one_perimeter_first_layer"
+                    ));
             let c = self.ctx(topic, r.target, force);
             let mut own = group_keys.contains(&r.key);
             if let Some(seen) = seen.as_deref_mut()
@@ -305,6 +329,41 @@ impl<'a> Env<'a> {
             .iter()
             .map(|g| self.plan_group(topic.name, g, essentials, mode, false, None))
             .collect();
+        if topic.name == "Quality"
+            && matches!(mode, Mode::Topic { show_more: false })
+            && self.app.profiles.is_bambu()
+        {
+            // The simple Quality page in Studio has layer height, seam position and
+            // single-wall controls. Keep changed rows visible, including advanced ones.
+            let simple = [
+                "layer_height",
+                "first_layer_height",
+                "seam_position",
+                "top_one_perimeter_type",
+                "only_one_perimeter_first_layer",
+            ];
+            for section in &mut out {
+                section.rows.retain(|row| {
+                    simple.contains(&row.def.key)
+                        || self
+                            .ctx("Quality", row.def.target, true)
+                            .modified(row.def.key)
+                        || row
+                            .deps
+                            .iter()
+                            .any(|key| self.ctx("Quality", row.def.target, true).modified(key))
+                });
+                for row in &mut section.rows {
+                    row.deps
+                        .retain(|key| self.ctx("Quality", row.def.target, true).modified(key));
+                }
+                if section.group.name == "Walls and surfaces" {
+                    section
+                        .rows
+                        .sort_by_key(|row| row.def.key != "top_one_perimeter_type");
+                }
+            }
+        }
         if essentials {
             let only_changed = matches!(mode, Mode::Topic { show_more: false });
             out.extend(
@@ -387,6 +446,16 @@ pub fn display_name(topic: &str) -> &str {
     }
 }
 
+/// Prepare gives the main process categories their Studio tab labels; the extra
+/// profile pages have icon tabs with their full names in the tooltips.
+fn prepare_tab(topic: &str) -> Option<&str> {
+    match topic {
+        "Quality" | "Strength" | "Speed" | "Support" => Some(topic),
+        "Advanced" => Some("Others"),
+        _ => None,
+    }
+}
+
 /// The short rail label of a topic.
 pub fn short_name(topic: &str) -> &str {
     match topic {
@@ -413,6 +482,11 @@ impl App {
         let p = theme::of(ui);
         // An object or part scope (the scope bar): its own overrides over what it inherits.
         let scope = self.scope_env();
+        if self.editor.object_mode && self.selected.is_some() && scope.is_none() {
+            ui.label("The selected object's settings could not be resolved.");
+            self.editor.sidebar_probe = Probe::default();
+            return;
+        }
         if let Some(s) = &scope
             && s.level.is_none()
             && s.overrides.is_empty()
@@ -432,7 +506,7 @@ impl App {
         let Some(config) = scope
             .as_ref()
             .map(|s| s.config.clone())
-            .or_else(|| self.effective_config().cloned())
+            .or_else(|| self.inspector_config().cloned())
         else {
             if let Err(e) = &self.config {
                 ui.horizontal(|ui| {
@@ -484,6 +558,20 @@ impl App {
         // In Preview the rail has the "Preview" page on top (`preview_side.rs`) and its own
         // topic (`None`: the Preview page); Prepare keeps its topic in the preferences.
         let preview_rail = self.preview_side.in_rail;
+        if !preview_rail {
+            topics.sort_by_key(|topic| match topic.name {
+                "Quality" => 0,
+                "Strength" => 1,
+                "Speed" => 2,
+                "Support" => 3,
+                "Advanced" => 4,
+                _ => 5,
+            });
+        }
+        if topics.is_empty() {
+            self.editor.sidebar_probe = Probe::default();
+            return;
+        }
         if preview_rail {
             if let Some(t) = &self.preview_side.topic
                 && !topics.iter().any(|d| d.name == t)
@@ -491,7 +579,7 @@ impl App {
                 self.preview_side.topic = None;
             }
         } else if scope.is_none() && !topics.iter().any(|t| t.name == self.prefs.settings_topic) {
-            self.prefs.settings_topic = "Essentials".into();
+            self.prefs.settings_topic = topics[0].name.into();
         }
         let on_page = preview_rail && self.preview_side.topic.is_none();
         let current_topic = if preview_rail {
@@ -509,14 +597,28 @@ impl App {
         let mut search = self.editor.search.clone();
         let mut changed_only = self.editor.changed_only;
         let mut fold_cards = false;
+        if focus_search && !preview_rail {
+            set_search_expanded(ui.ctx(), true);
+        }
+        let show_search =
+            preview_rail || search_expanded(ui.ctx()) || !search.is_empty() || changed_only;
 
         let full = ui.available_rect_before_wrap();
         let compact = full.width() < COMPACT_BELOW;
-        let rail_w = if compact { RAIL_W_COMPACT } else { RAIL_W };
+        let rail_w = if !preview_rail {
+            0.
+        } else if compact {
+            RAIL_W_COMPACT
+        } else {
+            RAIL_W
+        };
         let top = ui.cursor().top();
         let visible_top = ui.clip_rect().top();
         let content_rect = Rect::from_min_max(
-            Pos2::new(full.left() + rail_w, top),
+            Pos2::new(
+                full.left() + rail_w,
+                if preview_rail { top } else { top + 31. },
+            ),
             Pos2::new(full.right(), full.bottom().max(top + 1.)),
         );
         let mut probe = Probe {
@@ -555,12 +657,10 @@ impl App {
                 }
                 // Header: title and count, then search and the Changed chip. Drawn before
                 // the plan so this frame's typing shapes the list below it.
-                ui.add_space(12.);
-                let (title_row, _) =
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 24.), Sense::hover());
-                ui.add_space(8.);
-                let (search_row, _) = ui
-                    .allocate_exact_size(Vec2::new(ui.available_width(), SEARCH_H), Sense::hover());
+                let (title_row, _) = ui.allocate_exact_size(
+                    Vec2::new(ui.available_width(), if preview_rail {24.} else {0.}), Sense::hover());
+                let chip_ui = show_search.then(|| {
+                let (search_row, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), SEARCH_H), Sense::hover());
                 let chip_font = theme::sans(12.5);
                 let chip_text_w = ui
                     .painter()
@@ -601,7 +701,10 @@ impl App {
                 let chip_response = chip_response
                     .on_hover_text("Only settings that differ from the preset, in every topic");
                 probe.changed_chip = Some(chip);
-                ui.add_space(12.);
+                (chip, chip_response.hovered(), chip_font)
+
+                });
+                ui.add_space(2.);
                 let (rule, _) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 1.), Sense::hover());
                 ui.painter().line_segment(
@@ -667,7 +770,7 @@ impl App {
 
                 // The chip: "Changed N", accent while on.
                 let painter = ui.painter();
-                let hot = chip_response.hovered();
+                if let Some((chip, hot, chip_font)) = chip_ui {
                 painter.rect_filled(
                     chip,
                     6.,
@@ -708,6 +811,7 @@ impl App {
                     ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
                 }
 
+                }
                 let mut drawn = DrawState {
                     visible_top,
                     sticky: None,
@@ -842,6 +946,7 @@ impl App {
                     drawn.probe.sticky = Some((section, rect));
                 }
                 // Title row, painted now that the counts are known.
+                if preview_rail {
                 let painter = ui.painter();
                 let galley = painter.layout_no_wrap(title.clone(), theme::semibold(18.), p.text);
                 let count_galley = painter.layout_no_wrap(count, theme::sans(12.), p.scope_text);
@@ -867,6 +972,7 @@ impl App {
                         galley,
                         p.text,
                     );
+                }
                 per_topic
             },
         );
@@ -884,98 +990,250 @@ impl App {
             .collect();
         let offset = usize::from(preview_rail);
         let buttons_h = step * rail_names.len() as f32;
-        let mut bottom = content.response.rect.bottom();
-        if bottom < top + buttons_h + 16. {
-            ui.add_space(top + buttons_h + 16. - bottom);
-            bottom = top + buttons_h + 16.;
-        }
-        let rail = Rect::from_min_max(
-            Pos2::new(full.left(), top),
-            Pos2::new(full.left() + rail_w, bottom),
-        );
-        ui.painter().line_segment(
-            [rail.right_top(), rail.right_bottom()],
-            Stroke::new(1., p.border),
-        );
-        let y0 = (visible_top + 8.)
-            .max(rail.top() + 8.)
-            .min(rail.bottom() - buttons_h - 4.);
-        for (k, &name) in rail_names.iter().enumerate() {
-            let is_page = preview_rail && k == 0;
-            // The topic's index (meaningless for the Preview page).
-            let i = k.wrapping_sub(offset);
-            let h = step - RAIL_GAP;
-            let r = Rect::from_min_size(
-                Pos2::new(rail.left() + 4., y0 + k as f32 * step),
-                Vec2::new(rail_w - 8., h),
-            );
-            let id = ui.make_persistent_id(("rail", name));
-            let response = ui.interact(r, id, Sense::click());
-            let active = if is_page {
-                on_page
-            } else {
-                !on_page && !probe.filtering && name == probe.topic
-            };
-            let matches = topic_marks
-                .iter()
-                .find(|(t, _)| *t == i)
-                .map_or(1, |&(_, n)| n);
-            let dim = !is_page && probe.filtering && matches == 0;
-            let painter = ui.painter();
-            if active {
-                painter.rect_filled(r, 8., p.accent_surface);
-            } else if response.hovered() {
-                painter.rect_filled(r, 8., p.hover);
+        let bbl_simple = !preview_rail && !self.prefs.advanced && self.profiles.is_bambu();
+        if bbl_simple {
+            let mut x = full.left() + 5.;
+            let mut other = Vec::new();
+            for topic in &topics {
+                let name = topic.name;
+                if !matches!(name, "Quality" | "Strength" | "Support" | "Advanced") {
+                    other.push(name);
+                    continue;
+                }
+                let text = prepare_tab(name).unwrap_or(name);
+                let active = !probe.filtering && name == current_topic;
+                let width = if compact { 56. } else { 85. };
+                let rect = Rect::from_min_size(Pos2::new(x, top), Vec2::new(width, 29.));
+                x += width;
+                let response =
+                    ui.interact(rect, ui.make_persistent_id(("rail", name)), Sense::click());
+                if active {
+                    ui.painter().line_segment(
+                        [
+                            rect.left_bottom() + Vec2::new(8., 0.),
+                            rect.right_bottom() - Vec2::new(8., 0.),
+                        ],
+                        Stroke::new(2., p.accent),
+                    );
+                }
+                ui.painter().text(
+                    rect.center(),
+                    Align2::CENTER_CENTER,
+                    text,
+                    if active {
+                        theme::semibold(13.)
+                    } else {
+                        theme::sans(13.)
+                    },
+                    p.text,
+                );
+                if response
+                    .on_hover_text(section_summary(name, &config))
+                    .clicked()
+                {
+                    actions.pick = Some(name);
+                }
+                probe.rail.push((name.to_owned(), rect));
             }
-            let color = if active {
-                p.mark_fg
-            } else if dim {
-                p.muted.gamma_multiply(0.6)
-            } else if response.hovered() {
-                p.text
-            } else {
-                p.muted_alt
-            };
-            let icon_center = if compact {
-                r.center()
-            } else {
-                Pos2::new(r.center().x, r.top() + 17.)
-            };
-            settings_icons::topic(
-                painter,
-                Rect::from_center_size(icon_center, Vec2::splat(18.)),
-                name,
-                color,
+            if !other.is_empty() {
+                let r = Rect::from_min_size(
+                    Pos2::new(x, top),
+                    Vec2::new((full.right() - x).clamp(23., 110.), 29.),
+                );
+                let response = ui.interact(
+                    r,
+                    ui.make_persistent_id("other-process-topics"),
+                    Sense::click(),
+                );
+                ui.painter().text(
+                    r.center(),
+                    Align2::CENTER_CENTER,
+                    if other.contains(&current_topic.as_str()) {
+                        short_name(&current_topic)
+                    } else {
+                        "…"
+                    },
+                    theme::sans(13.),
+                    p.label,
+                );
+                egui::Popup::menu(&response).show(|ui| {
+                    for name in other {
+                        let tab = ui.selectable_label(current_topic == name, display_name(name));
+                        probe.rail.push((name.to_owned(), tab.rect));
+                        if tab.clicked() {
+                            actions.pick = Some(name);
+                            ui.close();
+                        }
+                    }
+                });
+            }
+        } else if !preview_rail {
+            let extra = topics
+                .iter()
+                .filter(|t| prepare_tab(t.name).is_none())
+                .count();
+            let major = topics.len() - extra;
+            let small_width = if compact { 22. } else { 25. };
+            let text_width = (full.width() - 6. - extra as f32 * small_width) / major.max(1) as f32;
+            let mut x = full.left() + 3.;
+            let painter = ui.painter();
+            for (i, topic) in topics.iter().enumerate() {
+                let label = prepare_tab(topic.name);
+                let width = if label.is_some() {
+                    text_width
+                } else {
+                    small_width
+                };
+                let r = Rect::from_min_size(Pos2::new(x, top), Vec2::new(width, 29.));
+                x += width;
+                let response = ui.interact(
+                    r,
+                    ui.make_persistent_id(("rail", topic.name)),
+                    Sense::click(),
+                );
+                let active = !probe.filtering && topic.name == current_topic;
+                let color = if active { p.accent_bright } else { p.text };
+                if response.hovered() {
+                    painter.rect_filled(r, 2., p.hover);
+                }
+                if let Some(text) = label {
+                    painter.text(
+                        r.center(),
+                        Align2::CENTER_CENTER,
+                        text,
+                        theme::medium(if compact { 11. } else { 12. }),
+                        color,
+                    );
+                } else {
+                    settings_icons::topic(
+                        painter,
+                        Rect::from_center_size(r.center(), Vec2::splat(15.)),
+                        topic.name,
+                        color,
+                    );
+                }
+                if active {
+                    painter.line_segment(
+                        [r.left_bottom(), r.right_bottom()],
+                        Stroke::new(2., p.accent),
+                    );
+                }
+                if per_topic.get(i).copied().unwrap_or(0) > 0 {
+                    painter.circle_filled(Pos2::new(r.right() - 4., r.top() + 6.), 2., p.accent);
+                }
+                if response
+                    .on_hover_text(format!(
+                        "{} — {}",
+                        topic.name,
+                        section_summary(topic.name, &config)
+                    ))
+                    .clicked()
+                {
+                    actions.pick = Some(topic.name);
+                }
+                probe.rail.push((topic.name.to_owned(), r));
+            }
+        } else {
+            let mut bottom = content.response.rect.bottom();
+            if bottom < top + buttons_h + 16. {
+                ui.add_space(top + buttons_h + 16. - bottom);
+                bottom = top + buttons_h + 16.;
+            }
+            let rail = Rect::from_min_max(
+                Pos2::new(full.left(), top),
+                Pos2::new(full.left() + rail_w, bottom),
             );
-            if !compact {
-                let label =
-                    painter.layout_no_wrap(short_name(name).to_string(), theme::sans(10.5), color);
-                painter.with_clip_rect(r).galley(
-                    Pos2::new(r.center().x - label.size().x / 2., r.top() + 31.),
-                    label,
+            ui.painter().line_segment(
+                [rail.right_top(), rail.right_bottom()],
+                Stroke::new(1., p.border),
+            );
+            let y0 = (visible_top + 8.)
+                .max(rail.top() + 8.)
+                .min(rail.bottom() - buttons_h - 4.);
+            for (k, &name) in rail_names.iter().enumerate() {
+                let is_page = preview_rail && k == 0;
+                // The topic's index (meaningless for the Preview page).
+                let i = k.wrapping_sub(offset);
+                let h = step - RAIL_GAP;
+                let r = Rect::from_min_size(
+                    Pos2::new(rail.left() + 4., y0 + k as f32 * step),
+                    Vec2::new(rail_w - 8., h),
+                );
+                let id = ui.make_persistent_id(("rail", name));
+                let response = ui.interact(r, id, Sense::click());
+                let active = if is_page {
+                    on_page
+                } else {
+                    !on_page && !probe.filtering && name == probe.topic
+                };
+                let matches = topic_marks
+                    .iter()
+                    .find(|(t, _)| *t == i)
+                    .map_or(1, |&(_, n)| n);
+                let dim = !is_page && probe.filtering && matches == 0;
+                let painter = ui.painter();
+                if active {
+                    painter.rect_filled(r, 8., p.accent_surface);
+                } else if response.hovered() {
+                    painter.rect_filled(r, 8., p.hover);
+                }
+                let color = if active {
+                    p.mark_fg
+                } else if dim {
+                    p.muted.gamma_multiply(0.6)
+                } else if response.hovered() {
+                    p.text
+                } else {
+                    p.muted_alt
+                };
+                let icon_center = if compact {
+                    r.center()
+                } else {
+                    Pos2::new(r.center().x, r.top() + 17.)
+                };
+                settings_icons::topic(
+                    painter,
+                    Rect::from_center_size(icon_center, Vec2::splat(18.)),
+                    name,
                     color,
                 );
+                if !compact {
+                    let label = painter.layout_no_wrap(
+                        short_name(name).to_string(),
+                        theme::sans(10.5),
+                        color,
+                    );
+                    painter.with_clip_rect(r).galley(
+                        Pos2::new(r.center().x - label.size().x / 2., r.top() + 31.),
+                        label,
+                        color,
+                    );
+                }
+                // A dot for topics with changed settings.
+                if per_topic.get(i).copied().unwrap_or(0) > 0 {
+                    painter.circle_filled(
+                        Pos2::new(r.right() - 9., r.top() + 9.),
+                        3.,
+                        p.accent_bright,
+                    );
+                }
+                if response.hovered() {
+                    ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
+                }
+                let tip = if is_page {
+                    "Color by, totals and the layer the slider shows".to_string()
+                } else {
+                    section_summary(name, &config)
+                };
+                let response = response.on_hover_ui(|ui| {
+                    ui.label(egui::RichText::new(name).font(theme::semibold(13.)));
+                    ui.weak(tip);
+                });
+                if response.clicked() {
+                    actions.pick = Some(name);
+                }
+                probe.rail.push((name.to_string(), r));
             }
-            // A dot for topics with changed settings.
-            if per_topic.get(i).copied().unwrap_or(0) > 0 {
-                painter.circle_filled(Pos2::new(r.right() - 9., r.top() + 9.), 3., p.accent_bright);
-            }
-            if response.hovered() {
-                ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
-            }
-            let tip = if is_page {
-                "Color by, totals and the layer the slider shows".to_string()
-            } else {
-                section_summary(name, &config)
-            };
-            let response = response.on_hover_ui(|ui| {
-                ui.label(egui::RichText::new(name).font(theme::semibold(13.)));
-                ui.weak(tip);
-            });
-            if response.clicked() {
-                actions.pick = Some(name);
-            }
-            probe.rail.push((name.to_string(), r));
         }
 
         // Apply what the frame asked for.
@@ -1063,7 +1321,11 @@ fn draw_topic(ui: &mut egui::Ui, env: &Env<'_>, plan: &[PlanSection<'_>], st: &m
         let collapsed = folded(env.app, &id);
         let header = section_header(
             ui,
-            &section.group.name,
+            if section.topic == "Quality" && section.group.name == "Walls and surfaces" {
+                "Advanced"
+            } else {
+                &section.group.name
+            },
             Some(collapsed),
             if collapsed { section.changed } else { 0 },
         );
@@ -1080,6 +1342,39 @@ fn draw_topic(ui: &mut egui::Ui, env: &Env<'_>, plan: &[PlanSection<'_>], st: &m
             continue;
         }
         draw_rows(ui, env, section, st);
+        if section.topic == "Quality"
+            && section.group.name == "Layer height"
+            && env.scope.is_none()
+            && !env.app.preview_side.in_rail
+            && env.app.profiles.is_bambu()
+        {
+            // Bambu Studio PrintConfig::enable_mixed_color_sublayer defaults to false.
+            // Mica preserves imported raw settings but does not implement this slicing pass.
+            let setting = env.config.extra("enable_mixed_color_sublayer");
+            let value = match setting {
+                Some("1" | "true") => Some(true),
+                None | Some("0" | "false") => Some(false),
+                _ => None,
+            };
+            if let Some(mut checked) = value {
+                let (r, response) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.), Sense::hover());
+                ui.painter().text(
+                    Pos2::new(r.left() + r.width() * 0.07, r.center().y),
+                    Align2::LEFT_CENTER,
+                    "Mixed color sublayer",
+                    theme::sans(13.),
+                    theme::of(ui).muted,
+                );
+                let mut field =
+                    ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(
+                        Pos2::new(r.left() + r.width() * 0.585 + 8., r.center().y),
+                        Vec2::splat(18.),
+                    )));
+                field.add_enabled(false, egui::Checkbox::without_text(&mut checked));
+                response.on_hover_text("This Studio setting is read-only. Bambu Mica does not yet support mixed-color sublayer splitting.");
+            }
+        }
         ui.add_space(6.);
         stick(ui, st, header.rect, id, &section.group.name);
     }
@@ -1167,6 +1462,11 @@ fn stick(ui: &egui::Ui, st: &mut DrawState<'_>, header: Rect, id: String, icon: 
 }
 
 fn draw_rows(ui: &mut egui::Ui, env: &Env<'_>, section: &PlanSection<'_>, st: &mut DrawState<'_>) {
+    let row_editor = if env.app.preview_side.in_rail {
+        editor::row_indented
+    } else {
+        editor::prepare_row
+    };
     for row in &section.rows {
         let r = row.def;
         let mut e = Vec::new();
@@ -1175,7 +1475,12 @@ fn draw_rows(ui: &mut egui::Ui, env: &Env<'_>, section: &PlanSection<'_>, st: &m
             if settings::is_long_text(r.key) {
                 editor::long_text(ui, r.key, &ctx, &mut e);
             } else {
-                editor::row(ui, r.key, Some(&r.label), &ctx, &mut e);
+                let label = if r.key == "first_layer_height" && env.app.profiles.is_orca() {
+                    "Initial layer height"
+                } else {
+                    &r.label
+                };
+                row_editor(ui, r.key, Some(label), &ctx, &mut e, 0.);
             }
             // Found by its help text only: the phrase that matched (UX C9).
             if env.searching()
@@ -1193,9 +1498,9 @@ fn draw_rows(ui: &mut egui::Ui, env: &Env<'_>, section: &PlanSection<'_>, st: &m
             let dctx = env.dep_ctx(section.topic, r.target);
             for &key in &row.deps {
                 if row.own {
-                    editor::row_indented(ui, key, None, &dctx, &mut e, editor::DEPENDENT_INDENT);
+                    row_editor(ui, key, None, &dctx, &mut e, editor::DEPENDENT_INDENT);
                 } else {
-                    editor::row(ui, key, None, &dctx, &mut e);
+                    row_editor(ui, key, None, &dctx, &mut e, 0.);
                 }
                 st.probe.rows.push(ProbeRow {
                     topic: section.topic,

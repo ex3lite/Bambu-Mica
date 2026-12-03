@@ -384,6 +384,7 @@ pub const BINDINGS: &[Binding] = &[
     b(Key::Num4, M::CMD, S::View, A::Camera(4), G::Camera, "Rear view"),
     b(Key::Num5, M::CMD, S::View, A::Camera(5), G::Camera, "Left view"),
     b(Key::Num6, M::CMD, S::View, A::Camera(6), G::Camera, "Right view"),
+    b(Key::Num7, M::CMD, S::View, A::Camera(7), G::Camera, "Isometric view"),
     b(Key::Num0, M::NONE, S::View, A::Digit(0), G::Camera, "Default view (also 1–6 for the views below when nothing is selected)"),
     b(Key::Z, M::NONE, S::View, A::ZoomFit { all: false }, G::Camera, "Zoom to the selection (nothing selected: the plate)"),
     b(Key::Z, M::SHIFT, S::View, A::ZoomFit { all: true }, G::Camera, "Zoom to all plates"),

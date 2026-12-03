@@ -1,0 +1,8 @@
+Bambu Studio plate artwork and meshes
+Copyright Bambu Lab and Bambu Studio contributors.
+Source: https://github.com/bambulab/BambuStudio/tree/23a33758933e712c6041e1f8f135f7d6b50004aa/resources
+Release: v02.09.02.62, GNU Affero General Public License v3 (see LICENSE).
+The six bbl-3dp-*.stl meshes are unchanged from profiles/BBL. The bbl_bed_* markings are unchanged from images.
+Model marking fields are transcribed from resources/profiles/BBL/machine model presets.
+The JSON placement data follows PartPlateList::init_bed_type_info in src/slic3r/GUI/PartPlate.cpp.
+Bambu Lab names and logos identify the printer and its build surface.

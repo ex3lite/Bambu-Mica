@@ -322,9 +322,9 @@ pub fn entries(brick_layers: bool) -> Vec<Entry> {
             "Bambu Lab and contributors",
             "AGPL-3.0",
             "https://github.com/bambulab/BambuStudio",
-            "OrcaSlicer grew from Bambu Studio, so much of the OrcaSlicer code Mica ports \
-             began there.",
-            None,
+            "Prepare workflow, navigation, build plate meshes, decals and interface artwork. \
+             Bambu Studio also contributed slicing code through OrcaSlicer.",
+            Some("bambustudio"),
         ),
         entry(
             Engines,

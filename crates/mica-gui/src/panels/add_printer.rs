@@ -583,7 +583,7 @@ impl App {
         self.add_printer.gallery_first = false;
     }
 
-    /// Opens the Add printer window on its model gallery (tested printers first), not the
+    /// Opens the Add printer window on its model gallery rather than the
     /// network search: Welcome's and the sidebar's "Add printer…".
     pub(crate) fn open_printer_gallery(&mut self) {
         self.open_add_printer();
@@ -602,9 +602,12 @@ impl App {
 
     /// Starts reading every brand's printers (once per run; cached on disk).
     pub(crate) fn start_gallery_index(&mut self, repaint: impl FnOnce() + Send + 'static) {
-        let root = self.profiles.orca_root.clone();
+        let roots = catalog::ProfileRoots {
+            orca: self.profiles.orca_root.clone(),
+            studio: mica_profiles::orca::discovery::studio_profiles(),
+        };
         let cache = self.add_printer.index_cache.clone();
-        self.add_printer.index.start(root, cache, repaint);
+        self.add_printer.index.start(roots, cache, repaint);
     }
 
     /// Reads every brand's printers now (headless screenshots, tests, the monkey test).
@@ -1643,7 +1646,7 @@ impl App {
         line(
             ui,
             Pos2::new(inner.left(), y),
-            &m.name,
+            &m.gallery_name(),
             theme::semibold(15.),
             p.text,
             inner.width() - size_w - 8.,
@@ -1795,13 +1798,13 @@ impl App {
         line(
             ui,
             Pos2::new(inner.left(), y),
-            &m.name,
+            &m.gallery_name(),
             theme::semibold(17.),
             p.text,
             inner.width(),
         );
         y += 24.;
-        let mut facts = vec![];
+        let mut facts: Vec<_> = m.gallery_source().map(str::to_string).into_iter().collect();
         if let Some([a, b, c]) = variant.volume {
             facts.push(format!("{a:.0} × {b:.0} × {c:.0} mm"));
         }

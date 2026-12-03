@@ -1,0 +1,24 @@
+{
+  "reference_size": [
+    180,
+    180
+  ],
+  "left": [
+    10,
+    35,
+    5.9013281,
+    135.0
+  ],
+  "bottom": [
+    52.03125,
+    -7.03125,
+    104.0625,
+    8.4375
+  ],
+  "models": {
+    "Bambu Lab A1 mini": {
+      "not_support_bed_type": "Cool Plate;Engineering Plate;3D Effect Plate",
+      "extruders": "1"
+    }
+  }
+}

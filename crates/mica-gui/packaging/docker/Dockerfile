@@ -19,7 +19,7 @@ ENV CARGO_HOME=/opt/cargo RUSTUP_HOME=/opt/rustup PATH=/opt/cargo/bin:$PATH
 RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain stable
 WORKDIR /src
 COPY . .
-RUN scripts/fetch-upstream.sh --profiles orca
+RUN scripts/fetch-upstream.sh --profiles orca bambustudio
 # Packaged: never fall back to the checkout's upstream/ at runtime.
 ENV MICA_PACKAGED=1
 RUN --mount=type=cache,target=/opt/cargo/registry --mount=type=cache,target=/src/target \
@@ -27,7 +27,8 @@ RUN --mount=type=cache,target=/opt/cargo/registry --mount=type=cache,target=/src
     && mkdir -p /out/usr/bin /out/usr/share/mica-slicer/profiles \
     && cp target/release/mica-gui target/release/mica-web /out/usr/bin/ \
     && strip /out/usr/bin/mica-gui /out/usr/bin/mica-web \
-    && cargo xtask bundle-profiles /out/usr/share/mica-slicer/profiles
+    && cargo xtask bundle-profiles /out/usr/share/mica-slicer/profiles \
+    && cp -R crates/mica-gui/assets/studio-bed /out/usr/share/mica-slicer/profiles/
 
 FROM lscr.io/linuxserver/baseimage-selkies:ubuntunoble
 ENV TITLE="Mica Slicer"

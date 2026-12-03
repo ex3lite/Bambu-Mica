@@ -3,8 +3,7 @@
 
 //! The menu bar, described once. [`menus`] lists every menu and item; each item names an
 //! [`Action`] (most are a keymap [`Act`], whose first binding is the item's shortcut). The same
-//! description is drawn by egui in the header ([`App::menu_bar`], Windows and Linux, and the
-//! Mac when the native menu could not be set up) and built into the macOS system menu bar
+//! description is drawn by egui in the header ([`App::menu_bar`]) and built into the macOS system menu bar
 //! (`native.rs`, through `muda`). [`App::menu_state`] says what is enabled, checked and what an
 //! item reads; [`App::run_menu`] carries an item out. Both menus call the same two functions,
 //! so they cannot drift.
@@ -777,16 +776,43 @@ impl App {
     pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
         let mut chosen = None;
-        for menu in egui_menus() {
-            ui.menu_button(menu.title, |ui| {
-                ui.set_min_width(menu.width);
-                for entry in &menu.entries {
-                    if let Some(a) = self.menu_entry(ui, entry) {
-                        chosen = Some(a);
-                    }
-                }
-            });
+        let response = ui.add_sized(egui::vec2(80., 24.), egui::Button::new("File").frame(false));
+        let rect = response.rect;
+        let color = ui.visuals().strong_text_color();
+        for offset in [-4., 0., 4.] {
+            let y = rect.center().y + offset;
+            ui.painter().line_segment(
+                [
+                    egui::pos2(rect.left() + 5., y),
+                    egui::pos2(rect.left() + 17., y),
+                ],
+                egui::Stroke::new(1.5, color),
+            );
         }
+        crate::panels::widgets::chevron(
+            ui.painter(),
+            egui::pos2(rect.right() - 9., rect.center().y),
+            true,
+            color,
+        );
+        egui::Popup::menu(&response).show(|ui| {
+            for menu in egui_menus() {
+                let mut entries = |ui: &mut egui::Ui| {
+                    ui.set_min_width(menu.width);
+                    for entry in &menu.entries {
+                        if let Some(action) = self.menu_entry(ui, entry) {
+                            chosen = Some(action);
+                        }
+                    }
+                };
+                if menu.title == "File" {
+                    entries(ui);
+                    ui.separator();
+                } else {
+                    ui.menu_button(menu.title, entries);
+                }
+            }
+        });
         if let Some(action) = chosen {
             self.run_menu(action, &ctx);
         }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/MainFrame.cpp :: MainFrame::create_side_tools
+// Changes: Prepare navigation, project tools and split slice/print actions bound to Mica operations.
 
 //! The 48 px header: wordmark, File / Edit / View menus (`menu.rs`; in the macOS menu bar
 //! instead when it could be set up), the centred Prepare | Preview
@@ -16,7 +18,7 @@ use eframe::egui::{self, Align2, Pos2, Rect, Sense, Stroke, Vec2};
 /// Width of the slicing progress read-out in the header, independent of the stage name.
 const PROGRESS_WIDTH: f32 = 260.;
 
-pub const HEADER_H: f32 = 48.;
+pub const HEADER_H: f32 = 70.;
 
 impl App {
     pub(crate) fn topbar(&mut self, ui: &mut egui::Ui) {
@@ -33,74 +35,109 @@ impl App {
                     [rect.left_bottom(), rect.right_bottom()],
                     Stroke::new(1., p.border),
                 );
-                // Left: wordmark and menus.
-                let left = Rect::from_min_max(
-                    Pos2::new(rect.left() + 16., rect.top()),
-                    Pos2::new(rect.center().x - 150., rect.bottom()),
-                );
-                ui.scope_builder(
+                let title_height = 27.;
+                let title = Rect::from_min_size(rect.min, Vec2::new(rect.width(), title_height));
+                ui.painter()
+                    .rect_filled(title, 0., egui::Color32::from_rgb(37, 45, 47));
+                let mut title_ui = ui.new_child(
                     egui::UiBuilder::new()
-                        .max_rect(left)
+                        .max_rect(title.shrink2(Vec2::new(8., 0.)))
                         .layout(egui::Layout::left_to_right(egui::Align::Center)),
-                    |ui| {
-                        ui.spacing_mut().item_spacing.x = 2.;
-                        ui.label(
-                            egui::RichText::new("mica")
-                                .font(theme::semibold(15.))
-                                .color(p.text),
-                        );
-                        ui.add_space(8.);
-                        // On the Mac the menus are in the system menu bar.
-                        if !self.has_native_menu() {
-                            flat_menu_style(ui);
-                            self.menu_bar(ui);
-                        }
-                        self.document_label(ui);
-                    },
                 );
-                // Centre: Prepare | Preview.
-                self.mode_switch(ui, Pos2::new(rect.center().x, rect.center().y));
-                // Right: read-out, Export, Print….
+                *title_ui.visuals_mut() = egui::Visuals::dark();
+                title_ui.spacing_mut().item_spacing.x = 4.;
+                flat_menu_style(&mut title_ui);
+                self.menu_bar(&mut title_ui);
+                title_ui.separator();
+                for (action, glyph, hint) in [
+                    (Act::Save, widgets::Glyph::Save, "Save project"),
+                    (Act::Undo, widgets::Glyph::RotateCcw, "Undo"),
+                    (Act::Redo, widgets::Glyph::RotateCw, "Redo"),
+                ] {
+                    let action = crate::menu::Action::Act(action);
+                    let state = self.menu_state(action, false);
+                    if widgets::icon_button_sized(
+                        &mut title_ui,
+                        glyph,
+                        state.label.as_deref().unwrap_or(hint),
+                        state.enabled,
+                        24.,
+                    )
+                    .clicked()
+                    {
+                        self.run_menu(action, &ctx);
+                    }
+                }
+                let mut title_center = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(Rect::from_min_max(
+                            Pos2::new(title.center().x - 95., title.top()),
+                            title.right_bottom(),
+                        ))
+                        .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                );
+                *title_center.visuals_mut() = egui::Visuals::dark();
+                self.document_label(&mut title_center);
+
+                let nav = Rect::from_min_max(Pos2::new(rect.left(), title.bottom()), rect.max);
+                ui.painter()
+                    .rect_filled(nav, 0., egui::Color32::from_rgb(59, 67, 69));
+                ui.painter().line_segment(
+                    [nav.left_bottom(), nav.right_bottom()],
+                    Stroke::new(1., p.border),
+                );
+                let nav_end = self.mode_switch(ui, nav);
                 let right = Rect::from_min_max(
-                    Pos2::new(rect.center().x + 150., rect.top()),
-                    Pos2::new(rect.right() - 12., rect.bottom()),
+                    Pos2::new(nav_end, nav.top()),
+                    Pos2::new(nav.right() - 8., nav.bottom()),
                 );
                 let cluster = ui.scope_builder(
                     egui::UiBuilder::new()
                         .max_rect(right)
                         .layout(egui::Layout::right_to_left(egui::Align::Center)),
                     |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.;
-                        let busy = self.busy();
-                        let sliced = self.finished().is_some();
-                        let doc = self.viewing_gcode();
-                        // Why Export and Print are off: a failed slice (a toolpath outside the
-                        // printable area, as PrusaSlicer and Orca block export) says so.
-                        let blocked = self.blocked_reason(busy);
-                        if widgets::primary_button(ui, "Print…", sliced && !busy)
-                            .on_hover_text(if doc {
-                                "Send the opened G-code file to a printer, unchanged"
+                        ui.spacing_mut().item_spacing.x = 7.;
+                        let can_print = self.finished().is_some() && !self.busy();
+                        let all = self.can_export_all();
+                        let (print, options) =
+                            widgets::split_button(ui, "Print plate", can_print, true, true);
+                        if print
+                            .on_hover_text(if can_print {
+                                "Send the sliced plate to a printer".into()
                             } else {
-                                "Send the sliced plate to a printer (PrusaLink, Klipper, Snapmaker U1)"
+                                self.blocked_reason(self.busy())
                             })
-                            .on_disabled_hover_text(&blocked)
                             .clicked()
+                            && can_print
                         {
                             self.open_print_dialog();
                         }
-                        if !doc && self.plates.len() > 1 {
-                            self.export_button(ui, &ctx, sliced && !busy);
-                        } else if widgets::button(ui, if doc { "Save copy…" } else { "Export" }, sliced && !busy)
-                            .on_hover_text(if doc {
-                                "Save the opened file's bytes, unchanged, under another name (⌘G)"
-                            } else {
-                                "Save the sliced plate as G-code (⌘G)"
-                            })
-                            .on_disabled_hover_text(&blocked)
-                            .clicked()
-                        {
-                            self.export(&ctx);
-                        }
+                        probe(ui, "export menu", options.rect);
+                        open_requested(ui, "export menu", &options);
+                        egui::Popup::menu(&options).show(|ui| {
+                            if menu_item(ui, "Print plate…", None, can_print) {
+                                self.open_print_dialog();
+                            }
+                            let doc = self.viewing_gcode();
+                            if menu_item(
+                                ui,
+                                if doc {
+                                    "Save copy…"
+                                } else {
+                                    "Export plate…"
+                                },
+                                Some(Act::ExportGcode),
+                                can_print,
+                            ) {
+                                self.export(&ctx);
+                            }
+                            if !doc
+                                && self.plates.len() > 1
+                                && menu_item(ui, "Export all plates…", None, all)
+                            {
+                                self.export_all_dialog(&ctx);
+                            }
+                        });
                         self.readout(ui, &ctx);
                     },
                 );
@@ -117,64 +154,33 @@ impl App {
         if let Some(none) = self.no_printer() {
             return none.reason();
         }
+        if let Err(issue) = &self.config {
+            return issue.clone();
+        }
         match &self.plates.current().slice_error {
             Some(e) => format!("Can't export or print: {}", e.message),
             None => "Slice the plate first".into(),
         }
     }
 
-    /// Export with several plates: a split button, the menu has Export plate… and Export all
-    /// plates….
-    fn export_button(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, can_export: bool) {
-        let all = self.can_export_all();
-        let (main, menu) = widgets::split_button(ui, "Export", can_export, all, false);
-        probe(ui, "export menu", menu.rect);
-        open_requested(ui, "export menu", &menu);
-        let blocked = self.blocked_reason(self.busy());
-        if main
-            .on_hover_text("Save the sliced plate as G-code (⌘G)")
-            .on_disabled_hover_text(blocked)
-            .clicked()
-        {
-            self.export(ctx);
-        }
-        let menu = menu.on_hover_text("Export this plate, or every plate into a folder");
-        egui::Popup::menu(&menu).gap(6.).show(|ui| {
-            ui.set_min_width(230.);
-            if menu_item(ui, "Export plate…", Some(Act::ExportGcode), can_export) {
-                self.export(ctx);
-            }
-            if menu_item(ui, "Export all plates…", None, all) {
-                self.export_all_dialog(ctx);
-            }
-        });
-    }
-
-    /// The Slice button; with several plates a split button whose menu offers Slice plate
-    /// (⌘R) and Slice all plates (⇧⌘R).
-    fn slice_button(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, hover: &str) {
-        if self.plates.len() < 2 {
-            if widgets::primary_button(ui, "Slice", true)
-                .on_hover_text(hover)
-                .clicked()
-            {
-                self.slice_current(ctx);
-            }
-            return;
-        }
-        let (main, menu) = widgets::split_button(ui, "Slice", true, true, true);
-        probe(ui, "slice menu", menu.rect);
-        open_requested(ui, "slice menu", &menu);
-        if main.on_hover_text(hover).clicked() {
-            self.slice_current(ctx);
-        }
-        let menu = menu.on_hover_text("Slice this plate, or all plates (⇧⌘R)");
+    /// One split control for the current plate and the whole project.
+    fn slice_button(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, enabled: bool, hover: &str) {
         let can_all = self
             .menu_state(crate::menu::Action::Act(Act::SliceAll), false)
             .enabled;
-        egui::Popup::menu(&menu).gap(6.).show(|ui| {
-            ui.set_min_width(230.);
-            if menu_item(ui, "Slice plate", Some(Act::Slice), true) {
+        let (main, menu) = widgets::split_button(ui, "Slice plate", enabled, true, true);
+        probe(ui, "slice menu", menu.rect);
+        open_requested(ui, "slice menu", &menu);
+        if main
+            .on_hover_text(hover)
+            .on_disabled_hover_text(hover)
+            .clicked()
+            && enabled
+        {
+            self.slice_current(ctx);
+        }
+        egui::Popup::menu(&menu).show(|ui| {
+            if menu_item(ui, "Slice plate", Some(Act::Slice), enabled) {
                 self.slice_current(ctx);
             }
             if menu_item(ui, "Slice all plates", Some(Act::SliceAll), can_all) {
@@ -356,62 +362,35 @@ impl App {
         }
         let can_slice =
             !self.busy() && self.config.is_ok() && !self.plates.current().objects.is_empty();
-        if let Some(e) = self.plates.current().slice_error.clone() {
-            // A failed slice: no old totals, the reason in red; a click shows its notification.
-            if can_slice && !self.prefs.auto_slice {
-                self.slice_button(ui, ctx, "Slice the current plate again (⌘R)");
-            }
-            if failed_pill(ui, &format!("Slice failed: {}", e.short))
-                .on_hover_text(format!("{}\n\nClick to show the notification.", e.message))
+        let hint = if let Some(none) = self.no_printer() {
+            none.reason()
+        } else if let Err(issue) = &self.config {
+            issue.clone()
+        } else if can_slice {
+            "Slice the current plate (⌘R)".to_owned()
+        } else {
+            "Add a model to slice this plate".to_owned()
+        };
+        self.slice_button(ui, ctx, can_slice, &hint);
+        if let Some(error) = &self.plates.current().slice_error {
+            if failed_pill(ui, &format!("Slice failed: {}", error.short))
+                .on_hover_text(&error.message)
                 .clicked()
             {
                 self.focus_slice_error();
             }
             return;
         }
-        if let Some(f) = self.finished() {
-            let s = &f.summary;
-            let text = format!("{} · {:.1} g", short_duration(s.time_s), s.grams);
-            let hover = format!(
-                "{} · {:.2} m of filament",
-                duration(s.time_s),
-                s.filament_mm / 1000.
-            );
-            // Other plates still to slice: Slice all next to this plate's totals.
-            let waiting = (0..self.plates.len())
-                .filter(|&i| {
-                    i != self.plates.current
-                        && self.sliceable(i)
-                        && self.plates.plate(i).finished.is_none()
-                })
-                .count();
-            if waiting > 0
-                && !self.busy()
-                && self.config.is_ok()
-                && widgets::button(ui, "Slice all", true)
-                    .on_hover_text(format!(
-                        "Slice the {waiting} other {} not sliced yet (⇧⌘R)",
-                        if waiting == 1 { "plate" } else { "plates" }
-                    ))
-                    .clicked()
-            {
-                self.slice_all(ctx);
+        if let Some(finished) = self.finished() {
+            let s = &finished.summary;
+            if ui.available_width() > 130. {
+                ui.label(
+                    egui::RichText::new(format!("{} · {:.1} g", short_duration(s.time_s), s.grams))
+                        .font(theme::sans(12.))
+                        .color(p.muted_alt),
+                );
             }
-            ui.label(
-                egui::RichText::new(text)
-                    .font(theme::mono(12.))
-                    .color(p.muted_alt),
-            )
-            .on_hover_text(hover);
             return;
-        }
-        if let Some(none) = self.no_printer() {
-            // No printer: Slice is off and says why, never silently.
-            widgets::primary_button(ui, "Slice", false).on_disabled_hover_text(none.reason());
-            return;
-        }
-        if can_slice && !self.prefs.auto_slice {
-            self.slice_button(ui, ctx, "Slice the current plate (⌘R)");
         }
         // Outdated: the previous totals stay readable but muted, with a note.
         if can_slice && let Some(prev) = &self.plates.current().previous {
@@ -430,35 +409,28 @@ impl App {
 
     /// The segmented Library | Prepare | Preview | Machine control centred at `center`, in
     /// workflow order: find a model, set it up, check the toolpaths, print.
-    fn mode_switch(&mut self, ui: &mut egui::Ui, center: Pos2) {
-        const LABELS: [&str; 4] = ["Prepare", "Preview", "Machine", "Library"];
+    fn mode_switch(&mut self, ui: &mut egui::Ui, nav: Rect) -> f32 {
+        const LABELS: [&str; 7] = [
+            "Prepare",
+            "Preview",
+            "Device",
+            "",
+            "Project",
+            "Calibration",
+            "Filament Manager",
+        ];
         /// The order the segments are drawn in (indices into `LABELS`).
-        const ORDER: [usize; 4] = [3, 0, 1, 2];
+        const ORDER: [usize; 7] = [3, 0, 1, 2, 4, 5, 6];
         let p = theme::of(ui);
-        let seg = Vec2::new(0., 28.);
-        let font = theme::medium(13.);
-        let painter = ui.painter();
-        let widths: Vec<f32> = LABELS
-            .iter()
-            .map(|t| {
-                painter
-                    .layout_no_wrap(t.to_string(), font.clone(), p.text)
-                    .size()
-                    .x
-                    + 32.
-            })
-            .collect();
-        let total = widths.iter().sum::<f32>() + 6.;
-        let outer = Rect::from_center_size(center, Vec2::new(total, seg.y + 6.));
+        let font = theme::sans(15.);
+        let full_widths: [f32; 7] = [162., 160., 160., 48., 145., 150., 172.];
+        let available = (nav.width() - 275.).max(7. * 30.);
+        let scale = (available / full_widths.iter().sum::<f32>()).min(1.);
+        let icons_only = scale < 0.66;
+        let widths = full_widths.map(|w| if icons_only { 33. } else { w * scale });
+        let outer = Rect::from_min_size(nav.min, Vec2::new(widths.iter().sum(), nav.height()));
         crate::tour::anchor(ui, crate::tour::Anchor::Tabs, outer);
-        painter.rect_filled(outer, 8., p.search_bg.gamma_multiply(1.6));
-        painter.rect_stroke(
-            outer,
-            8.,
-            Stroke::new(1., p.border_soft),
-            egui::StrokeKind::Inside,
-        );
-        let mut x = outer.left() + 3.;
+        let mut x = outer.left();
         let can_preview = self.finished().is_some();
         // Preview of an unsliced plate slices it first (as PrusaSlicer and Orca do).
         let can_slice =
@@ -499,7 +471,7 @@ impl App {
         };
         for i in ORDER {
             let (label, w) = (&LABELS[i], widths[i]);
-            let r = Rect::from_min_size(Pos2::new(x, outer.top() + 3.), Vec2::new(w, seg.y));
+            let r = Rect::from_min_size(Pos2::new(x, outer.top()), Vec2::new(w, nav.height()));
             x += w;
             if i == 2 {
                 crate::tour::anchor(ui, crate::tour::Anchor::MachineTab, r);
@@ -516,28 +488,89 @@ impl App {
                 },
             );
             if active {
-                ui.painter().rect_filled(r, 6., p.accent_surface);
+                ui.painter().rect_filled(r, 0., p.accent);
             } else if enabled && response.hovered() {
-                ui.painter().rect_filled(r, 6., p.hover);
+                ui.painter()
+                    .rect_filled(r, 0., egui::Color32::from_rgb(78, 86, 87));
             }
             // A model dragged from the Library: Prepare opens under it.
             if i == 0 && enabled {
                 self.library_drag_tab(ui, r);
             }
-            let color = if active {
-                p.accent_hi
-            } else if enabled {
-                p.muted_alt
+            let color = if enabled {
+                egui::Color32::WHITE
             } else {
-                p.muted.gamma_multiply(0.6)
+                egui::Color32::LIGHT_GRAY
             };
-            ui.painter().text(
-                r.center(),
-                Align2::CENTER_CENTER,
-                *label,
-                font.clone(),
-                color,
-            );
+            let text_width = ui
+                .painter()
+                .layout_no_wrap(label.to_string(), font.clone(), color)
+                .size()
+                .x;
+            let single_icon = icons_only || i == 3;
+            let icon = if single_icon {
+                r.center()
+            } else {
+                r.center() - Vec2::new((text_width + 8.) / 2., 0.)
+            };
+            nav_icon(ui, i, icon, color);
+            if !single_icon {
+                ui.painter().text(
+                    icon + Vec2::new(15., 0.),
+                    Align2::LEFT_CENTER,
+                    *label,
+                    font.clone(),
+                    color,
+                );
+            }
+            if i == 4 {
+                egui::Popup::menu(&response).show(|ui| {
+                    ui.strong(self.document_name());
+                    ui.separator();
+                    for i in 0..self.plates.len() {
+                        let plate = self.plates.plate(i);
+                        if ui
+                            .selectable_label(
+                                i == self.plates.current,
+                                format!("{} · {} objects", plate.name, plate.objects.len()),
+                            )
+                            .clicked()
+                        {
+                            self.machine = false;
+                            self.library.shown = false;
+                            self.preview = false;
+                            self.select_plate(i);
+                            ui.close();
+                        }
+                    }
+                });
+                continue;
+            }
+            if i == 5 {
+                egui::Popup::menu(&response).show(|ui| {
+                    for (n, test) in crate::calibration::Test::ALL.iter().enumerate() {
+                        let action = crate::menu::Action::Calibrate(n);
+                        let enabled = self.menu_state(action, false).enabled;
+                        if ui
+                            .add_enabled(enabled, egui::Button::new(test.title()))
+                            .on_disabled_hover_text(
+                                "This test requires a supported printer and G-code flavor",
+                            )
+                            .clicked()
+                        {
+                            self.run_menu(action, &ctx);
+                            ui.close();
+                        }
+                    }
+                });
+                continue;
+            }
+            if i == 6 {
+                if response.on_hover_text("Filament Manager").clicked() {
+                    self.open_my_filaments();
+                }
+                continue;
+            }
             let running_tip = (i == 2 && !running.is_empty()).then(|| {
                 ui.painter().circle_filled(
                     Pos2::new(r.right() - 9., r.center().y),
@@ -578,7 +611,36 @@ impl App {
                 }
             }
         }
+        outer.right()
     }
+}
+
+fn nav_icon(ui: &egui::Ui, tab: usize, center: Pos2, color: egui::Color32) {
+    macro_rules! icon {
+        ($name:literal) => {
+            (
+                $name,
+                include_bytes!(concat!("../../assets/studio-ui/", $name, ".svg")).as_slice(),
+            )
+        };
+    }
+    let (name, data) = match tab {
+        0 => icon!("tab_3d_active"),
+        1 => icon!("tab_preview_active"),
+        2 => icon!("tab_monitor_active"),
+        4 => icon!("tab_auxiliary_avtice"),
+        5 => icon!("tab_calibration_active"),
+        6 => icon!("tab_filament_active"),
+        _ => icon!("tab_home_active"),
+    };
+    crate::viewport::icons::studio_icon(
+        ui.painter(),
+        Rect::from_center_size(center, Vec2::splat(18.)),
+        name,
+        data,
+        Some(color),
+        true,
+    );
 }
 
 /// Menus in the header are flat text buttons (`.ibtn` with auto width).

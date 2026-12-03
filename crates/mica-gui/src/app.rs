@@ -322,6 +322,8 @@ pub struct App {
     pub(crate) prefs_dirty: bool,
     pub(crate) overlays: Overlays,
     pub(crate) config: Result<Config, String>,
+    /// Profile editor view when a selected vendor setting cannot be translated for slicing.
+    inspector_fallback: Option<Config>,
     pub(crate) bed: Bed,
     pub(crate) plates: Plates,
     /// The primary selected object (the tool card and the sidebar scope follow it).
@@ -706,21 +708,17 @@ impl App {
             && !prefs.selection.printer.is_empty())
         .then(|| prefs.selection.printer.clone());
         let config = profiles.config();
+        let inspector_fallback = config
+            .is_err()
+            .then(|| profiles.inspect_presets())
+            .flatten();
         // Only the real window opens the library in the app's data folder; headless runs
         // (screenshots, the monkey test) open a temporary one when they need it.
         let library = crate::library::LibraryView::new(
             (!options.headless && options.prefs_path.is_some())
                 .then(mica_library::default_data_dir),
         );
-        let bed = {
-            let c = config
-                .as_ref()
-                .cloned()
-                .unwrap_or_else(|_| Config::defaults());
-            let mut bed = Bed::from_config(&c);
-            bed.assets = profiles.bed_assets(&c);
-            bed
-        };
+        let bed = profiles.build_bed(config.as_ref().ok()).unwrap_or_default();
         // Dark unless the user explicitly chose light or to follow the system (a first run
         // and the old `system` value both resolve to dark).
         let mode = theme::Choice::from_name(&prefs.theme).resolve(ctx.system_theme());
@@ -740,6 +738,7 @@ impl App {
         viewport.fit_plate(&bed, &plates::snapshot(&plates), false, 1.5, false);
         let mut app = Self {
             overlays: Overlays::new(profiles.filament_count()),
+            inspector_fallback,
             profiles,
             prefs_dirty: options.prefs_path.is_some(),
             prefs_path: options.prefs_path,
@@ -887,7 +886,7 @@ impl App {
                     .into_iter()
                     .partition(|p| crate::gcode_doc::is_gcode_path(p));
                 if !models.is_empty() {
-                    let result = load_files(models, &app.config, app.bed.center());
+                    let result = load_files(models, &app.prepare_config(), app.bed.center());
                     app.finish_load(result);
                 }
                 if let Some(path) = gcode.first()
@@ -922,6 +921,15 @@ impl App {
 
     pub(crate) fn effective_config(&self) -> Option<&Config> {
         self.config.as_ref().ok()
+    }
+
+    pub(crate) fn inspector_config(&self) -> Option<&Config> {
+        self.effective_config().or(self.inspector_fallback.as_ref())
+    }
+
+    pub(crate) fn profile_inspection_issue(&self) -> Option<&str> {
+        self.inspector_fallback.as_ref()?;
+        self.config.as_ref().err().map(String::as_str)
     }
 
     /// Distinct tools plate `i`'s objects print walls and infill with, and the lowest of them
@@ -1499,12 +1507,20 @@ impl App {
             invalid = compose(&mut c, &self.overlays, prusa_profile, identity);
             c
         });
+        self.inspector_fallback = if self.config.is_err() {
+            self.profiles.inspect_presets().map(|mut c| {
+                invalid = compose(&mut c, &self.overlays, prusa_profile, identity);
+                c
+            })
+        } else {
+            None
+        };
         if !invalid.is_empty() {
             self.notify_warning(format!("Invalid value for {}", invalid.join(", ")));
         }
-        if let Ok(c) = &self.config {
-            let mut new_bed = Bed::from_config(c);
-            new_bed.assets = self.profiles.bed_assets(c);
+        if let Some(new_bed) = self.profiles.build_bed(self.config.as_ref().ok()) {
+            // Changing the build surface preserves the camera and model positions.
+            self.bed.bed_type.clone_from(&new_bed.bed_type);
             if new_bed != self.bed {
                 self.bed = new_bed;
                 self.plates.set_bed(&self.bed);
@@ -2580,15 +2596,18 @@ impl App {
         self.load_files_now(paths, false, ctx);
     }
 
+    pub(crate) fn prepare_config(&self) -> Result<Config, String> {
+        self.config
+            .clone()
+            .or_else(|error| self.profiles.machine_geometry().ok_or(error))
+    }
+
     /// Loads off the UI thread; `add` takes a project's models into the open project.
     fn load_files_now(&mut self, paths: Vec<PathBuf>, add: bool, ctx: &egui::Context) {
         if self.loading.is_some() {
             return;
         }
-        let config = match &self.config {
-            Ok(c) => Ok(c.clone()),
-            Err(e) => Err(e.clone()),
-        };
+        let config = self.prepare_config();
         let center = self.bed.center();
         let ctx = ctx.clone();
         let (tx, rx) = mpsc::channel();
@@ -4075,6 +4094,13 @@ impl App {
                 } else {
                     (clearance, warned, movable, adhesion_outlines)
                 };
+                let surface_bed = crate::plate_settings::bed_type(&self.plates.current().overrides)
+                    .filter(|surface| *surface != self.bed.bed_type)
+                    .map(|surface| {
+                        let mut bed = self.bed.clone();
+                        bed.bed_type = surface.to_string();
+                        bed
+                    });
                 let actions = self.viewport.show(
                     ui,
                     crate::viewport::Scene {
@@ -4106,6 +4132,7 @@ impl App {
                             .gcode
                             .as_ref()
                             .and_then(|d| d.bed.as_ref())
+                            .or(surface_bed.as_ref())
                             .unwrap_or(&self.bed),
                         plates: &snapshot,
                         tool_colors: &tool_colors,
@@ -4699,7 +4726,7 @@ impl App {
             self.save_prefs_throttled();
             return;
         }
-        // The sidebar, on the right by default (View › Sidebar on the left / right): Prepare's
+        // The sidebar, on the left by default (View › Sidebar on the left / right): Prepare's
         // cards, or in Preview the topic rail with the Preview page on top
         // (`preview_side.rs`). Both share the panel, so its width and collapse carry over.
         self.sync_preview_side();
@@ -4734,6 +4761,9 @@ impl App {
             }
         }
         self.viewport(ui);
+        if !previewing && self.bed.is_bambu() {
+            self.prepare_sidebar_toggle(&ctx);
+        }
         self.mcp_indicator(&ctx);
         self.preview_side.probe.chip = None;
         if previewing && self.finished().is_some() && self.keys.sidebar_hidden {

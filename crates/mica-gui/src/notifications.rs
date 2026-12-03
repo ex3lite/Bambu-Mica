@@ -713,7 +713,17 @@ impl App {
             );
         }
         let failed = plate.slice_error.is_some();
+        let idle_issue = if !failed && plate.objects.is_empty() && plate.calibration.is_none() {
+            self.profile_inspection_issue()
+        } else {
+            None
+        };
         for w in &self.warnings {
+            // An empty Prepare plate can use its preset for inspection. Its slicing
+            // limitation is in Notices and on the Slice button until a model needs it.
+            if idle_issue == Some(w.as_str()) {
+                continue;
+            }
             // The failed slice's error already says it, with the same Move inside.
             if failed
                 && self.adhesion.iter().any(|(k, ov)| {

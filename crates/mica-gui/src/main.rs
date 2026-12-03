@@ -120,7 +120,7 @@ const USAGE: &str = "Mica Slicer
   mica-gui [--welcome] [--whats-new] [model.stl|project.3mf …]
   mica-gui --list-printers   where the vendor profiles come from, and the printers loaded at start
   mica-gui --screenshot out.png model.stl|project.3mf [--preview] [--xl] [--printer name] [--select N] [--plate N]
-           [--gizmo move|rotate|scale] [--focus] [--view iso|top|bottom|below|front|rear|left|right]
+           [--gizmo move|rotate|scale] [--focus] [--view topfront|iso|top|bottom|below|front|rear|left|right] [--ortho] [--fit-bed-first]
            [--pointer X,Y] [--plates N] [--tab Quality] [--advanced] [--search text]
            [--calibrate TEST[:TOOL]] [--calibrate-create] [--calibrate-result V] [--calibrate-save]
            [--object-mode] [--object-set key=value] [--plate-scope] [--plate-set key=value]
@@ -136,8 +136,24 @@ const USAGE: &str = "Mica Slicer
            [--printer NAME] [--first-plate] [--bench DIR [--tag T] [--frames N] [--only orbit,hover,shots]]
   mica-gui --monkey [--quick] [--seeds N] [--first S] [--steps N] [--jobs J] [--seed S] [--verbose] [--save-at STEP]";
 
+/// Check the requested entry point before initializing any native window or system service.
+fn screenoff_entry_allowed(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        matches!(
+            arg.as_str(),
+            "--screenshot" | "--screenshot-3d" | "--monkey" | "--list-printers" | "--help" | "-h"
+        )
+    }) && !args.iter().any(|arg| arg == "--real-store")
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if cfg!(debug_assertions) || std::env::var_os("BAMBU_MICA_SCREENOFF").is_some() {
+        if !screenoff_entry_allowed(&args) {
+            return Err("Screen-off development requires --screenshot, --screenshot-3d, --monkey or --list-printers with isolated data. Try --help.".into());
+        }
+        mica_core::user_data::isolate();
+    }
     // Textured meshes (textures on all surfaces) are kept in the settings folder's cache.
     mica_core::texture::displace::set_disk_cache(Some(
         mica_core::user_data::config_dir()
@@ -216,7 +232,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 /// loads at start (checks a package without opening a window; reads only).
 fn list_printers() {
     use mica_profiles::vendor_profiles::prusa;
-    let profiles = panels::profiles::Profiles::discover_with_store(
+    let mut profiles = panels::profiles::Profiles::discover_with_store(
         mica_profiles::user::Store::open(mica_profiles::user::Store::default_root()),
     );
     match prusa::find_bundle(None) {
@@ -233,6 +249,16 @@ fn list_printers() {
             mica_profiles::orca::discovery::vendor_indexes(root).join(", ")
         ),
         None => println!("Orca profiles: none found"),
+    }
+    if let Some(root) = mica_profiles::orca::discovery::studio_profiles() {
+        if let Err(error) = profiles.ensure_vendor(mica_profiles::orca::discovery::STUDIO_BBL) {
+            eprintln!("warning: {error}");
+        }
+        println!(
+            "Bambu Studio profiles: {} ({})",
+            root.display(),
+            mica_profiles::orca::discovery::STUDIO_BBL
+        );
     }
     for (_, vendor, name) in profiles.all_printers() {
         println!("{vendor}/{name}");
@@ -260,6 +286,27 @@ fn app_icon() -> eframe::egui::IconData {
         Err(e) => {
             eprintln!("mica: app icon could not be decoded: {e}");
             eframe::egui::IconData::default()
+        }
+    }
+}
+
+#[cfg(test)]
+mod screenoff_tests {
+    use super::screenoff_entry_allowed;
+
+    #[test]
+    fn development_rejects_native_launch_and_real_user_store() {
+        for (args, expected) in [
+            (vec![], false),
+            (vec!["model.stl"], false),
+            (vec!["--welcome"], false),
+            (vec!["--screenshot", "frame.png"], true),
+            (vec!["--screenshot", "frame.png", "--real-store"], false),
+            (vec!["--monkey", "--quick"], true),
+            (vec!["--help"], true),
+        ] {
+            let args = args.into_iter().map(str::to_owned).collect::<Vec<_>>();
+            assert_eq!(screenoff_entry_allowed(&args), expected, "{args:?}");
         }
     }
 }

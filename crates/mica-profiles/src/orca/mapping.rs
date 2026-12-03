@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: adapted
+// Source: bambustudio@23a3375893 src/libslic3r/Support/SupportParameters.hpp :: SupportParameters
+// Changes: Retain Studio Auto wall loops and its normal-support sheath flag without inventing a branch diameter.
 // Source: orca@8500fcdcca src/libslic3r/GCode.cpp :: GCode::extrude_loop
 // Source: orca@8500fcdcca src/libslic3r/PrintConfig.cpp :: PrintConfigDef::init_fff_params, PrintConfigDef::handle_legacy, PrintConfigDef::handle_legacy_composite
 // Source: prusaslicer@b028299c77 src/libslic3r/PrintConfig.cpp :: PrintConfigDef::init_fff_params
@@ -437,6 +439,15 @@ fn map_into(raw: &RawConfig, dialect: Dialect, mut config: Config) -> MappingRes
             let Some(&(target, op)) = mapping_table().get(key.as_str()) else {
                 return Ok(None);
             };
+            if op == "tree_walls" && dialect == Dialect::StudioBbl && config.int(key) == Some(-1) {
+                // Studio derives the tree wall threshold from filament impact_strength_z.
+                // The normal-support sheath flag is independent and fully determined.
+                config
+                    .set_raw("support_material_with_sheath", "0")
+                    .map_err(|e| e.to_string())?;
+                entry.canonical = Some("support_material_with_sheath".into());
+                return Ok(Some(true));
+            }
             entry.canonical = Some(target.into());
             convert(&mut config, raw, dialect, key, target, op, &v, ty)
         });

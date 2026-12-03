@@ -3,6 +3,8 @@
 // Source: orca@8500fcdcca src/libslic3r/Config.cpp :: ConfigBase::load_from_json
 // Source: orca@8500fcdcca src/libslic3r/PrintConfig.cpp :: PrintConfigDef
 // Source: snapmaker-orca@b1831e5dcb src/libslic3r/PrintConfig.cpp :: PrintConfigDef
+// Source: bambustudio@23a3375893 src/libslic3r/PrintConfig.cpp :: PrintConfigDef (tree_support_wall_count)
+// Changes: Studio supports -1 (Auto) in addition to the 0..2 range of the Orca schema.
 // Changes: Checked JSON data tables, strict value diagnostics, and lossless unknown options.
 // Source: orca@8500fcdcca src/libslic3r/Config.hpp :: ConfigOptionIntsTempl::deserialize, ConfigOptionInt::deserialize
 // Changes: Integers keep the leading digits of a fractional value ("59.8" is 59), as istream does.
@@ -26,7 +28,17 @@ use super::{Dialect, RawConfig};
 pub(super) fn schema(dialect: Dialect) -> &'static BTreeMap<String, Value> {
     static ORCA: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
     static SNAP: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
+    static STUDIO: OnceLock<BTreeMap<String, Value>> = OnceLock::new();
     let (cell, text) = match dialect {
+        Dialect::StudioBbl => {
+            return STUDIO.get_or_init(|| {
+                let mut defs = schema(Dialect::Orca242).clone();
+                let count = defs.get_mut("tree_support_wall_count").unwrap();
+                count["min"] = Value::from(-1);
+                count["default"] = Value::from("-1");
+                defs
+            });
+        }
         Dialect::Orca242 => (&ORCA, include_str!("orca_schema.json")),
         Dialect::Snapmaker240 => (&SNAP, include_str!("snapmaker-orca_schema.json")),
     };

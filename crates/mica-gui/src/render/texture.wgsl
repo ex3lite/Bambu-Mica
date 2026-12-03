@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: adapted
 // Source: prusaslicer@b028299c77 resources/shaders/110/printbed.fs
+// Source: bambustudio@23a3375893 resources/shaders/140/printbed.fs :: non_svg_color
+// Changes: Studio plate decals preserve their authored transparency over the physical sheet.
 // Changes: WGSL; the radial background gradient takes its two colours from the theme
 // (color = centre, warning = edge) instead of constants; the see-through flag is params.x
 // bit 0 and keeps PrusaSlicer's rule (line art at half alpha, no background) for a camera
@@ -17,6 +19,11 @@ struct Output { @builtin(position) clip: vec4<f32>, @location(0) uv: vec2<f32> }
 }
 @fragment fn fs(o: Output) -> @location(0) vec4<f32> {
     let fore = textureSample(bed_texture, bed_sampler, o.uv);
+    if (u.params.x & 2u) != 0u {
+        // Native decals were filtered in premultiplied form. The pipeline uses straight
+        // alpha blending, so recover the foreground after sampling.
+        return vec4(fore.rgb / max(fore.a, 0.00001), fore.a);
+    }
     let t = smoothstep(0.0, 0.5, length(o.uv - vec2(0.5, 0.5)));
     let back = mix(u.color.rgb, u.warning.rgb, t);
     let see_through = (u.params.x & 1u) != 0u;

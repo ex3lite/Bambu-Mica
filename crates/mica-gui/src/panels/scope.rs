@@ -90,7 +90,10 @@ impl App {
     /// Switches the scope bar (the tree's selection stays).
     pub(crate) fn set_scope(&mut self, s: Segment) {
         match s {
-            Segment::Profile => self.editor.object_mode = false,
+            Segment::Profile => {
+                self.editor.object_mode = false;
+                self.editor.tree.objects_tab = false;
+            }
             Segment::Object => {
                 self.editor.object_mode = true;
                 self.editor.object_over_part = self.sub.is_some();
@@ -115,6 +118,9 @@ impl App {
         if now != self.editor.scope_seen {
             if now.is_some() {
                 self.editor.plate_mode = false;
+                if self.editor.tree.objects_tab {
+                    self.editor.object_mode = true;
+                }
             } else {
                 self.editor.object_mode = false;
             }
@@ -130,8 +136,6 @@ impl App {
         }
         let i = self.selected?;
         let o = self.plates.current().objects.get(i)?;
-        let plate = self.plate_config(self.plates.current).ok()?;
-        let object = crate::worker::object_config(&plate, o).ok()?;
         let apply = |base: &Config, overrides: &BTreeMap<String, String>| {
             let mut c = base.clone();
             for (k, v) in overrides {
@@ -139,6 +143,11 @@ impl App {
             }
             c
         };
+        let plate = self.plate_config(self.plates.current).ok().or_else(|| {
+            self.inspector_config()
+                .map(|base| apply(base, &self.plates.current().overrides))
+        })?;
+        let object = crate::worker::object_config(&plate, o).ok()?;
         Some(match self.scope_sub() {
             None => ScopeEnv {
                 level: Some(Level::Object),

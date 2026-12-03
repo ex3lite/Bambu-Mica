@@ -16,10 +16,50 @@ use std::path::{Path, PathBuf};
 
 use super::{Bundle, Dialect, Error, Kind};
 
+/// Bambu Studio and Orca ship different presets with the same BBL index and printer names.
+/// A distinct source key lets saved printers keep the catalog the user actually selected.
+pub const STUDIO_BBL: &str = "Studio:BBL";
+
+pub fn studio_profiles() -> Option<PathBuf> {
+    let is_catalog = |dir: &Path| dir.join("BBL.json").is_file() && dir.join("BBL").is_dir();
+    if let Some(dir) = std::env::var_os("MICA_BAMBU_STUDIO_PROFILES") {
+        let dir = PathBuf::from(dir);
+        return is_catalog(&dir).then_some(dir);
+    }
+    let checkout =
+        mica_core::user_data::upstream_dir().map(|p| p.join("bambustudio/resources/profiles"));
+    let packaged = crate::vendor_profiles::bundled_root().map(|p| p.join("bambu-studio"));
+    if let Some(dir) = [checkout, packaged]
+        .into_iter()
+        .flatten()
+        .find(|p| is_catalog(p))
+    {
+        return Some(dir);
+    }
+    let mut dirs = vec![
+        PathBuf::from("/Applications/BambuStudio.app/Contents/Resources/profiles"),
+        PathBuf::from("/usr/share/BambuStudio/profiles"),
+        PathBuf::from("/opt/bambu-studio/resources/profiles"),
+    ];
+    if let Some(home) = mica_core::user_data::home() {
+        dirs.push(home.join("Applications/BambuStudio.app/Contents/Resources/profiles"));
+    }
+    for variable in ["ProgramFiles", "ProgramFiles(x86)"] {
+        if let Some(prefix) = std::env::var_os(variable) {
+            dirs.push(PathBuf::from(prefix).join("Bambu Studio/resources/profiles"));
+        }
+    }
+    dirs.into_iter().find(|dir| is_catalog(dir))
+}
+
 /// `Orca:Prusa` names OrcaSlicer's own vendor where Mica's plain name means another source
 /// (plain `Prusa` is PrusaSlicer's bundle).
 pub fn vendor_index(vendor: &str) -> &str {
-    vendor.strip_prefix("Orca:").unwrap_or(vendor)
+    if vendor == STUDIO_BBL {
+        "BBL"
+    } else {
+        vendor.strip_prefix("Orca:").unwrap_or(vendor)
+    }
 }
 
 /// A vendor index name as Orca's resources spell them (`Snapmaker`, `Co Print`,
@@ -92,6 +132,9 @@ pub fn preset_vendors(root: &Path) -> std::collections::BTreeMap<(Kind, String),
 /// with a packaged Mica (`vendor_profiles::bundled_orca`), then an installed OrcaSlicer.
 /// Portable installs can use an explicit root.
 pub fn find_profiles(explicit: Option<&Path>, vendor: &str) -> Result<PathBuf, Error> {
+    if vendor == STUDIO_BBL && explicit.is_none() {
+        return studio_profiles().ok_or_else(|| Error("Bambu Studio profiles were not found; set MICA_BAMBU_STUDIO_PROFILES to Studio's resources/profiles folder".into()));
+    }
     let vendor = vendor_index(vendor);
     if !is_index_name(vendor) {
         return Err(Error("vendor must be an index name, e.g. Snapmaker".into()));
@@ -175,16 +218,21 @@ pub fn find_profiles(explicit: Option<&Path>, vendor: &str) -> Result<PathBuf, E
 }
 
 pub fn load_installed(explicit: Option<&Path>, vendor: &str) -> Result<(Bundle, PathBuf), Error> {
-    let vendor = vendor_index(vendor);
     let root = find_profiles(explicit, vendor)?;
-    let mut bundle = Bundle::new(Dialect::Orca242);
+    let dialect = if vendor == STUDIO_BBL {
+        Dialect::StudioBbl
+    } else {
+        Dialect::Orca242
+    };
+    let vendor = vendor_index(vendor);
+    let mut bundle = Bundle::new(dialect);
     let library = root.join("OrcaFilamentLibrary.json");
     if vendor != "OrcaFilamentLibrary" && library.is_file() {
         bundle.add_vendor(library)?;
     }
     bundle.add_vendor(root.join(format!("{vendor}.json")))?;
     // Snapmaker Orca's own resources (its app or the pinned fork) use the flow-variant format.
-    if bundle.uses_flow_variants() {
+    if dialect == Dialect::Orca242 && bundle.uses_flow_variants() {
         bundle.dialect = Dialect::Snapmaker240;
     }
     Ok((bundle, root))

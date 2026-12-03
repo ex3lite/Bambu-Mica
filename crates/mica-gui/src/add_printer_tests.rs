@@ -104,22 +104,25 @@ fn the_three_screens_draw_and_lead_to_each_other() {
         ),
     );
     assert_eq!(app.add_printer.screen, Screen::Gallery);
-    // The first card (featured: CORE One) opens Setup.
+    // The first manual gallery result opens Setup with that exact vendor and model.
+    app.load_gallery_index_now();
+    frame(&ctx, &mut app, vec![]);
     let catalog = app
         .add_printer
         .catalog
         .as_ref()
         .expect("built for the gallery");
-    let first = catalog.models[0].name.clone();
-    assert_eq!(first, "Prusa CORE One");
+    let first = &catalog.models[catalog.search("", None)[0]];
+    let expected_vendor = first.vendor.clone();
+    let expected_model = first.name.clone();
+    let expected_name = crate::panels::add_printer::default_name(first, &first.default_choice());
     click(&ctx, &mut app, Pos2::new(o.x + 28. + 140., o.y + 300.));
     assert_eq!(app.add_printer.screen, Screen::Setup);
     let setup = app.add_printer.setup.as_ref().expect("setup");
-    assert_eq!(
-        app.add_printer.catalog.as_ref().unwrap().models[setup.model].name,
-        first
-    );
-    assert_eq!(setup.name, "CORE One");
+    let selected = &app.add_printer.catalog.as_ref().unwrap().models[setup.model];
+    assert_eq!(selected.vendor, expected_vendor);
+    assert_eq!(selected.name, expected_model);
+    assert_eq!(setup.name, expected_name);
     // "← Back" returns to the gallery; Esc closes the window.
     click(
         &ctx,

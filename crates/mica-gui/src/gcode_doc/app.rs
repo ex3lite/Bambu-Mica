@@ -149,14 +149,12 @@ impl App {
         let (config, against, other) = self.gcode_printer_config(&doc);
         // Another printer's file shows on that printer's bed.
         if other && let Ok(c) = &config {
-            let mut bed = crate::scene::bed::Bed::from_config(c);
             let vendor = doc
                 .printer
                 .preset
                 .as_ref()
                 .map_or(self.profiles.vendor, |(vi, _)| *vi);
-            bed.assets = self.profiles.bed_assets_of(vendor, c);
-            doc.bed = Some(bed);
+            doc.bed = Some(self.profiles.vendor_bed(vendor, c));
         }
         doc.check_rx = Some(super::start_check(
             doc.path.clone(),

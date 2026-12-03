@@ -148,6 +148,9 @@ pub fn disabled_reason(key: &str, c: &Config) -> Option<String> {
     let zero = |k: &str| c.float(k).is_some_and(|v| v <= 0.);
     let spiral = mica_core::spiral_vase::enabled(c);
     let reason = match key {
+        "tree_support_wall_count" if c.int(key) == Some(-1) => {
+            "Studio chooses the tree wall threshold from filament strength. Mica preserves Auto but cannot generate those tree supports."
+        }
         // Spiral vase forces these while it is on (mica_core::spiral_vase::normalize).
         "perimeters" if spiral => "Spiral vase prints one wall while it is on",
         "top_solid_layers" if spiral => "Spiral vase prints no top layers while it is on",
@@ -396,6 +399,39 @@ pub fn row_indented(
     edits: &mut Vec<Edit>,
     indent: f32,
 ) {
+    row_layout(ui, key, label, ctx, edits, indent, false);
+}
+
+/// A process row with Studio's common field column; the same controls apply edits.
+pub(super) fn prepare_row(
+    ui: &mut egui::Ui,
+    key: &str,
+    label: Option<&str>,
+    ctx: &FieldContext<'_>,
+    edits: &mut Vec<Edit>,
+    indent: f32,
+) {
+    row_layout(ui, key, label, ctx, edits, indent, true);
+}
+
+fn row_layout(
+    ui: &mut egui::Ui,
+    key: &str,
+    label: Option<&str>,
+    ctx: &FieldContext<'_>,
+    edits: &mut Vec<Edit>,
+    indent: f32,
+    studio: bool,
+) {
+    // The Studio preset keeps its native Auto count. The canonical field is a diameter
+    // in millimetres and cannot represent a filament-dependent threshold.
+    let key = if key == "support_tree_branch_diameter_double_wall"
+        && ctx.config.int("tree_support_wall_count") == Some(-1)
+    {
+        "tree_support_wall_count"
+    } else {
+        key
+    };
     let p = theme::of(ui);
     // An override at an object or part scope carries a line under its label.
     let scope_line = ctx.inherit.is_some() && ctx.modified(key);
@@ -403,19 +439,31 @@ pub fn row_indented(
     // "Print order" everywhere, also where callers pass the table's "Print sequence".
     let label = label.filter(|_| key != PRINT_ORDER);
     let name = label.map(str::to_string).unwrap_or_else(|| match key {
+        "tree_support_wall_count" => "Support wall loops".to_string(),
         SUPPORT_MODE => "Supports".to_string(),
         TOP_BOTTOM => "Top / bottom layers".to_string(),
         PRINT_ORDER => "Print order".to_string(),
         _ => text.map_or_else(|| key.to_string(), |t| t.label.clone()),
     });
     // A label longer than its room wraps to a second line instead of being cut (UX C6).
-    let control_w = control_width(key);
-    let room = ui.available_width()
-        - LEFT
+    let width = ui.available_width();
+    let left = if studio {
+        (width * 0.07).clamp(18., 36.)
+    } else {
+        LEFT
+    };
+    let margin = if studio { width * 0.133 } else { MARGIN };
+    let control_w = if studio {
+        width * 0.282
+    } else {
+        control_width(key)
+    };
+    let room = width
+        - left
         - indent
         - 8.
         - if ctx.modified(key) { RESET_W } else { 0. }
-        - MARGIN
+        - margin
         - control_w;
     let two_lines = !is_multiline(key)
         && ui
@@ -424,15 +472,16 @@ pub fn row_indented(
             .size()
             .x
             > room;
-    let height = ROW_H
+    let height = if studio { 32. } else { ROW_H }
         + if scope_line { SCOPE_LINE_H } else { 0. }
         + if two_lines { SECOND_LINE_H } else { 0. };
     let (row_rect, row_response) =
         ui.allocate_exact_size(Vec2::new(ui.available_width(), height), Sense::hover());
-    let control = widgets::control_rect_w(row_rect, control_w);
+    let control =
+        widgets::control_rect_w(row_rect, control_w).translate(Vec2::new(MARGIN - margin, 0.));
     if indent > 0. {
         // Guide line between the changed-marker bar and the indented label.
-        let x = row_rect.left() + LEFT + indent * 0.45;
+        let x = row_rect.left() + left + indent * 0.45;
         ui.painter().line_segment(
             [
                 Pos2::new(x, row_rect.top()),
@@ -474,7 +523,7 @@ pub fn row_indented(
     let reset_room = if modified { RESET_W } else { 0. };
     let label_right = control.left() - 8. - reset_room;
     let label_rect = Rect::from_min_max(
-        Pos2::new(row_rect.left() + LEFT + indent, row_rect.top()),
+        Pos2::new(row_rect.left() + left + indent, row_rect.top()),
         Pos2::new(
             label_right,
             row_rect.bottom() - if scope_line { SCOPE_LINE_H } else { 0. },
@@ -921,6 +970,10 @@ fn control_widget(
     accent: bool,
 ) {
     let id = ui.make_persistent_id(("mica-field", ctx.id, key, ctx.tool));
+    if key == "tree_support_wall_count" && ctx.config.int(key) == Some(-1) {
+        widgets::text_field(ui, id, rect, "Auto (-1)", false);
+        return;
+    }
     if key == SUPPORT_MODE {
         support_mode(ui, id, rect, ctx, edits, accent);
         return;

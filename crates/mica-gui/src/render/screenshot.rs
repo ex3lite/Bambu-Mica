@@ -240,15 +240,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
     }
     if let Some(name) = &o.printer {
-        let (vendor, _, found) = profiles
-            .all_printers()
-            .into_iter()
-            .find(|(_, _, n)| n == name)
-            .ok_or_else(|| format!("No printer preset named {name}"))?;
-        profiles.select_printer(vendor, &found);
+        let (vendor, preset) = profiles.resolve_printer(name)?;
+        profiles.select_printer(vendor, &preset);
     }
-    let config = profiles.config()?;
-    let bed = Bed::from_config(&config);
+    let config = match profiles.config() {
+        Ok(config) => config,
+        Err(error) if !o.preview => profiles.machine_geometry().ok_or(error)?,
+        Err(error) => return Err(error),
+    };
+    let bed = profiles.build_bed(Some(&config)).unwrap_or_default();
     let center = bed.center();
     eprintln!(
         "Printer: {} ({}, {})\nPrint: {}\nFilaments: {:?}",
@@ -326,6 +326,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         );
     }
     let mut plates_layout = crate::plates::Plates::new(bed.max - bed.min);
+    plates_layout.set_bed(&bed);
     for _ in 1..o.plates {
         plates_layout.add();
     }

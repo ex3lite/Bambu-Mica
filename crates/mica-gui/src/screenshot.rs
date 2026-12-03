@@ -5,7 +5,7 @@
 //! wgpu texture and saved as PNG, so layouts can be checked without a display.
 //!
 //! ```sh
-//! mica-gui --screenshot out.png model.stl [more.stl] [--preview] [--printer "name"] [--xl]
+//! mica-gui --screenshot out.png model.stl [more.stl] [--preview] [--printer "[vendor/]name"] [--xl]
 //!          [--select N] [--tab Quality] [--advanced] [--search text] [--changed]
 //!          [--collapse Section] [--object-mode]
 //!          [--printer-editor] [--filament-editor N] [--all-printers] [--light]
@@ -170,6 +170,8 @@ struct Args {
     crop: Option<u32>,
     /// Camera preset name (`iso`, `top`, `bottom`, `below`, `front`, …).
     view: Option<String>,
+    ortho: bool,
+    fit_bed_first: bool,
     /// Frame the selected object instead of the plate.
     focus: bool,
     /// Injected pointer position (hover highlights, preview tooltips).
@@ -477,6 +479,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             }
             "--all-printers" => a.all_printers = true,
             "--light" => a.light = true,
+            "--ortho" => a.ortho = true,
+            "--fit-bed-first" => a.fit_bed_first = true,
             "--view" => a.view = Some(value(&mut iter, "--view")?),
             "--focus" => a.focus = true,
             "--pointer" => {
@@ -1138,14 +1142,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     // The printer first: choosing one resets the filaments `--filament` sets.
     if let Some(name) = &a.printer {
-        let all = app.profiles.all_printers();
-        let (vi, _, found) = all
-            .iter()
-            .find(|(_, _, n)| n == name)
-            .ok_or_else(|| format!("No printer preset named {name}"))?
-            .clone();
-        app.profiles.select_printer(vi, &found);
-        app.settings_changed();
+        let (vendor, preset) = app.profiles.resolve_printer(name)?;
+        app.switch_printer(vendor, &preset);
+        if let Err(error) = &app.config {
+            if app.profiles.machine_geometry().is_none() {
+                return Err(format!("Could not prepare {name}: {error}"));
+            }
+            eprintln!("Slicing configuration for {name}: {error}");
+        }
+        eprintln!(
+            "Prepare: {}/{}, {}, {}, {}, {}",
+            app.profiles.vendor_name(),
+            app.profiles.printer,
+            app.bed.size_label(),
+            app.profiles.bed,
+            app.profiles.process,
+            app.profiles.filaments.join(", ")
+        );
     }
     for (t, name) in &a.filaments {
         let m = app
@@ -1262,7 +1275,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .cloned()
         .partition(|p| crate::gcode_doc::is_gcode_path(p));
     if !models.is_empty() {
-        let result = crate::app::load_files(models, &app.config, app.bed.center());
+        let result = crate::app::load_files(models, &app.prepare_config(), app.bed.center());
         app.finish_load(result);
         if !app.status.is_empty() {
             eprintln!("{}", app.status);
@@ -1393,9 +1406,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
         app.editor.filament_search = s.clone();
     }
     app.selected = a.select.filter(|&i| i < app.plates.current().objects.len());
+    if a.ortho {
+        app.viewport.camera.perspective = false;
+    }
     if let Some(v) = &a.view {
-        let aspect = (a.size[0] as f32 - 370.) / (a.size[1] as f32 - 48.);
+        let sidebar = if app.keys.sidebar_hidden {
+            0.
+        } else {
+            app.prefs.window.sidebar_width
+        };
+        let aspect = ((a.size[0] as f32 - sidebar)
+            / (a.size[1] as f32 - crate::panels::topbar::HEADER_H).max(1.))
+        .max(0.1);
         match v.as_str() {
+            "topfront" => app.viewport.camera.top_front(),
             "iso" => app.viewport.camera.preset(0),
             "top" => app.viewport.camera.preset(1),
             "bottom" => app.viewport.camera.preset(2),
@@ -1408,7 +1432,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 app.viewport.camera.yaw = -1.05;
                 app.viewport.camera.pitch = -0.42;
             }
-            _ => return Err("--view iso|top|bottom|below|front|rear|left|right".into()),
+            _ => return Err("--view topfront|iso|top|bottom|below|front|rear|left|right".into()),
         }
         let snapshot = crate::scene::plates::snapshot(&app.plates);
         app.viewport
@@ -1428,7 +1452,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
         && let Some(i) = app.selected
         && let Some(o) = app.plates.current().objects.get(i)
     {
-        let aspect = (a.size[0] as f32 - 370.) / (a.size[1] as f32 - 48.);
+        let sidebar = if app.keys.sidebar_hidden {
+            0.
+        } else {
+            app.prefs.window.sidebar_width
+        };
+        let aspect = ((a.size[0] as f32 - sidebar)
+            / (a.size[1] as f32 - crate::panels::topbar::HEADER_H).max(1.))
+        .max(0.1);
         let o = o.clone();
         app.viewport.focus(&o, aspect);
     }
@@ -2182,7 +2213,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
         measure: a.measure.clone(),
     };
     block_on(render(
-        &output, &ctx, &mut app, a.size, a.scale, crop, script,
+        &output,
+        &ctx,
+        &mut app,
+        a.size,
+        a.scale,
+        crop,
+        script,
+        a.fit_bed_first
+            .then_some(a.zoom.filter(|z| z.is_finite() && *z > 0.).unwrap_or(1.)),
     ))?;
     eprintln!("Rendered {}", output.display());
     if let Some(path) = &a.save {
@@ -2837,6 +2876,7 @@ async fn render(
     scale: f32,
     crop: Crop,
     script: Script,
+    fit_bed_zoom: Option<f32>,
 ) -> Result<(), String> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     let adapter = instance
@@ -2892,6 +2932,19 @@ async fn render(
     };
     let mut ring: Option<(egui::Pos2, egui::Pos2)> = None;
     for pass in 0..passes {
+        if pass == 1
+            && let Some(zoom) = fit_bed_zoom
+        {
+            // The first pass measured the actual viewport after the sidebar and header were laid out.
+            let aspect = app.viewport_rect.aspect_ratio();
+            let (yaw, pitch) = (app.viewport.camera.yaw, app.viewport.camera.pitch);
+            let plates = crate::scene::plates::snapshot(&app.plates);
+            app.viewport.reset_plate_camera(&app.bed, &plates, aspect);
+            app.viewport.camera.yaw = yaw;
+            app.viewport.camera.pitch = pitch;
+            app.viewport.camera.span /= zoom;
+            app.viewport.camera.span_goal = app.viewport.camera.span;
+        }
         if pass > 0
             && let Some(settle) = script.settle
         {

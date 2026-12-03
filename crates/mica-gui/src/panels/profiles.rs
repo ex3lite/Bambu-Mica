@@ -38,14 +38,14 @@ pub enum Vendor {
 
 impl Vendor {
     /// The `inherits_source` written into Mica user profiles derived from this vendor.
-    pub fn source_name(&self) -> String {
+    pub fn source_name(&self, source_key: &str) -> String {
         match self {
             Vendor::Prusa(b) => b
                 .vendor
                 .get("name")
                 .cloned()
                 .unwrap_or_else(|| "PrusaResearch".into()),
-            Vendor::Orca(b) => b.primary_vendor().to_string(),
+            Vendor::Orca(_) => source_key.to_string(),
         }
     }
     /// Directory name under a slicer's `profiles/` that holds this vendor's bed models,
@@ -144,6 +144,8 @@ pub struct Profiles {
     pub filaments: Vec<String>,
     /// The printer's tools (extruders).
     tools: usize,
+    /// Resolved when the preset changes; the sidebar reads its label every frame.
+    nozzle_flow: Option<String>,
     pub bed: String,
     pub printers: Vec<String>,
     pub processes: Vec<String>,
@@ -239,6 +241,7 @@ impl Profiles {
             process: String::new(),
             filaments: vec![String::new()],
             tools: 1,
+            nozzle_flow: None,
             bed: "High Temp Plate".into(),
             printers: vec![],
             processes: vec![],
@@ -319,6 +322,11 @@ impl Profiles {
     /// Loads one OrcaSlicer vendor's full bundle (`Ratrig`, `Voron`, …) with the shared
     /// filament library. Slow for big vendors: call it off the UI thread where possible.
     pub fn load_orca_vendor(root: Option<&Path>, key: &str) -> Result<orca::Bundle, String> {
+        let root = if key == orca::discovery::STUDIO_BBL {
+            None
+        } else {
+            root
+        };
         orca::discovery::load_installed(root, key)
             .map(|(b, _)| b)
             .map_err(|e| format!("{key} profiles could not be loaded: {e}"))
@@ -357,11 +365,75 @@ impl Profiles {
         if let Some(vi) = self.vendor_index(key) {
             return Ok(vi);
         }
-        if key == "Prusa" || !orca::discovery::is_index_name(key) {
+        if key == "Prusa" || !orca::discovery::is_index_name(orca::discovery::vendor_index(key)) {
             return Err(format!("No {key} profiles are installed."));
         }
         let bundle = Self::load_orca_vendor(self.orca_root.as_deref(), key)?;
         Ok(self.install_vendor(key, bundle))
+    }
+
+    /// Finds an exact preset in both loaded bundles and lazy vendor indexes. The qualified
+    /// form matches the `vendor/preset` keys stored in Mica's printer preferences.
+    pub fn resolve_printer(&mut self, requested: &str) -> Result<(usize, String), String> {
+        let (vendor, name) = if let Some((vendor, name)) = requested.split_once('/')
+            && (vendor == orca::discovery::STUDIO_BBL
+                || self.vendor_index(vendor).is_some()
+                || orca::discovery::find_profiles(self.orca_root.as_deref(), vendor).is_ok())
+        {
+            (vendor.to_string(), name)
+        } else {
+            let mut candidates: BTreeSet<String> = self
+                .vendors
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| self.printer_exists(*index, requested))
+                .map(|(_, (key, _))| key.clone())
+                .collect();
+            if let Some(root) = &self.orca_root
+                && let Some(keys) = orca::discovery::preset_vendors(root)
+                    .get(&(orca::Kind::Machine, requested.into()))
+            {
+                for key in keys {
+                    candidates.insert(if key == "Prusa" {
+                        "Orca:Prusa".into()
+                    } else {
+                        key.clone()
+                    });
+                }
+            }
+            // Existing Mica/Orca choices retain precedence. A Studio-only installation
+            // can still resolve an unqualified machine without loading all its presets.
+            if candidates.is_empty()
+                && let Some(root) = orca::discovery::studio_profiles()
+                && orca::discovery::preset_vendors(&root)
+                    .get(&(orca::Kind::Machine, requested.into()))
+                    .is_some_and(|vendors| vendors.iter().any(|key| key == "BBL"))
+            {
+                candidates.insert(orca::discovery::STUDIO_BBL.into());
+            }
+            if candidates.len() > 1 {
+                let choices: Vec<_> = candidates
+                    .iter()
+                    .map(|key| format!("{key}/{requested}"))
+                    .collect();
+                return Err(format!(
+                    "Printer preset {requested} is ambiguous; use {}",
+                    choices.join(" or ")
+                ));
+            }
+            (
+                candidates
+                    .into_iter()
+                    .next()
+                    .ok_or_else(|| format!("No printer preset named {requested}"))?,
+                requested,
+            )
+        };
+        let index = self.ensure_vendor(&vendor)?;
+        if !self.printer_exists(index, name) {
+            return Err(format!("No printer preset named {name} in {vendor}"));
+        }
+        Ok((index, name.to_string()))
     }
 
     /// At startup: loads the Orca vendors that remembered printers name (My printers, the
@@ -394,10 +466,123 @@ impl Profiles {
             .map_or("", |(name, _)| name.as_str())
     }
 
-    /// The selected printer model's bed sheet and texture files, looked up in the pinned
-    /// upstream checkouts and the installed slicers (never bundled).
-    pub fn bed_assets(&self, config: &Config) -> crate::scene::bed_assets::AssetFiles {
-        self.bed_assets_of(self.vendor, config)
+    fn orca_machine(&self) -> Option<(&orca::Bundle, orca::RawConfig)> {
+        let (_, Vendor::Orca(bundle)) = self.vendors.get(self.vendor)? else {
+            return None;
+        };
+        let base = self
+            .orca_user
+            .iter()
+            .find(|p| p.kind == Kind::Printer && p.name == self.printer)
+            .map_or(self.printer.as_str(), |p| p.orca_base());
+        Some((bundle, bundle.flatten(orca::Kind::Machine, base).ok()?))
+    }
+
+    /// One label per nozzle, in the order declared by the Bambu machine preset.
+    /// Studio's nozzle_volume_type and default_nozzle_volume_type both default to Standard.
+    pub fn nozzle_flow_label(&self) -> Option<&str> {
+        self.nozzle_flow.as_deref()
+    }
+
+    fn machine_flow(&self) -> Option<String> {
+        let (bundle, m) = self.orca_machine()?;
+        if bundle.primary_vendor() != "BBL" {
+            return None;
+        }
+        let value = m
+            .get("nozzle_volume_type")
+            .or_else(|| m.get("default_nozzle_volume_type"));
+        match value {
+            Some(serde_json::Value::Array(a)) => {
+                let values: Option<Vec<_>> = a.iter().map(|v| v.as_str()).collect();
+                values.filter(|v| !v.is_empty()).map(|v| v.join(" / "))
+            }
+            Some(v) => v.as_str().map(str::to_string),
+            None => Some("Standard".into()),
+        }
+    }
+
+    /// Prepare uses the physical machine even when its process or filament cannot yet slice.
+    /// This configuration is only for loading geometry and drawing the plate.
+    pub fn machine_geometry(&self) -> Option<Config> {
+        let (bundle, mut raw) = self.orca_machine()?;
+        raw.retain(|k, _| {
+            matches!(
+                k.as_str(),
+                "printer_model"
+                    | "printable_area"
+                    | "printable_height"
+                    | "bed_exclude_area"
+                    | "nozzle_diameter"
+            )
+        });
+        let c = orca::mapping::map_sparse(&raw, bundle.dialect).config;
+        c.points("bed_shape").filter(|p| p.len() >= 3)?;
+        Some(c)
+    }
+
+    /// Settings for inspection when a valid vendor preset contains a value the slicing
+    /// engine cannot translate. The raw preset stays intact for round-tripping, and the
+    /// strict configuration is still the only input to slicing and G-code validation.
+    pub fn inspect_presets(&self) -> Option<Config> {
+        let dialect = self.orca_dialect()?;
+        let colours = self
+            .filaments
+            .iter()
+            .map(|name| self.filament_colour_text(name).unwrap_or_default())
+            .collect::<Vec<_>>();
+        let (raw, user) = self.orca_project_config(&colours)?.ok()?;
+        let mut c = orca::map_config(&raw, dialect).config;
+        let mut changes = crate::overlays::Overlays::new(self.filament_count());
+        changes.print = user.print;
+        changes.printer = user.printer;
+        changes.filaments = user.filaments;
+        changes.apply(&mut c);
+        Some(c)
+    }
+
+    /// The same bed for Prepare, preview and offscreen rendering. A valid composed config
+    /// takes precedence so project-specific bed shapes and printer edits still apply.
+    pub fn build_bed(&self, config: Option<&Config>) -> Option<crate::scene::bed::Bed> {
+        let geometry;
+        let c = match config {
+            Some(c) => c,
+            None => {
+                geometry = self.machine_geometry()?;
+                &geometry
+            }
+        };
+        let mut bed = self.vendor_bed(self.vendor, c);
+        if self.is_orca() {
+            bed.bed_type = self.bed.clone();
+        }
+        Some(bed)
+    }
+
+    /// Build a physical bed for any resolved preset, including a G-code document from
+    /// another machine while the active printer remains selected in Prepare.
+    pub fn vendor_bed(&self, index: usize, config: &Config) -> crate::scene::bed::Bed {
+        let mut bed = crate::scene::bed::Bed::from_config(config);
+        if let Some((_, vendor)) = self.vendors.get(index) {
+            bed.profile_vendor = vendor.asset_dir().to_string();
+            if let Vendor::Orca(b) = vendor
+                && let Some(model) = config
+                    .string("printer_model")
+                    .and_then(|n| b.machine_model(n))
+                && let Some(offset) = model.get("right_icon_offset_bed").and_then(|v| v.as_str())
+            {
+                for (i, value) in offset.split(';').take(2).enumerate() {
+                    if let Ok(value) = value.trim().parse::<f32>()
+                        && value.is_finite()
+                        && (i > 0 || value != 0.)
+                    {
+                        bed.right_icon_offset_mm[i] = value;
+                    }
+                }
+            }
+        }
+        bed.assets = self.bed_assets_of(index, config);
+        bed
     }
 
     /// `bed_assets` for a printer of another vendor (an opened G-code file's).
@@ -406,18 +591,53 @@ impl Profiles {
         vendor: usize,
         config: &Config,
     ) -> crate::scene::bed_assets::AssetFiles {
-        let Some((_, vendor)) = self.vendors.get(vendor) else {
+        let Some((source, vendor)) = self.vendors.get(vendor) else {
             return Default::default();
         };
         let Some(model) = config.string("printer_model").map(str::trim) else {
             return Default::default();
         };
         let (bed_model, bed_texture) = vendor.bed_asset_names(model);
-        crate::scene::bed_assets::resolve(
+        let profile_dir = match vendor {
+            Vendor::Orca(_) if source == orca::discovery::STUDIO_BBL => {
+                orca::discovery::studio_profiles().map(|dir| dir.join(vendor.asset_dir()))
+            }
+            Vendor::Orca(_) => {
+                orca::discovery::find_profiles(self.orca_root.as_deref(), vendor.asset_dir())
+                    .ok()
+                    .map(|r| r.join(vendor.asset_dir()))
+            }
+            Vendor::Prusa(_) => None,
+        };
+        let mut assets = crate::scene::bed_assets::resolve_for_profile(
             vendor.asset_dir(),
             bed_model.as_deref(),
             bed_texture.as_deref(),
-        )
+            profile_dir.as_deref(),
+        );
+        if assets.layout.is_some()
+            && let Vendor::Orca(bundle) = vendor
+        {
+            assets.marking_profile = crate::scene::bed_assets::MarkingProfile::from_machine(
+                model,
+                bundle.machine_model(model),
+                config.vector_len("nozzle_diameter"),
+            );
+        }
+        if let Some(path) = config
+            .string("bed_custom_texture")
+            .map(std::path::Path::new)
+            .filter(|path| {
+                path.is_absolute()
+                    && path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+                    && path.is_file()
+            })
+        {
+            assets.texture = Some(path.to_owned());
+        }
+        assets
     }
 
     /// The slicer the selected printer's profile was made for: PrusaSlicer for a Prusa bundle
@@ -428,6 +648,12 @@ impl Profiles {
         } else {
             mica_core::rules::Rules::PrusaSlicer
         }
+    }
+
+    pub fn is_bambu(&self) -> bool {
+        self.vendors
+            .get(self.vendor)
+            .is_some_and(|(_, source)| source.asset_dir() == "BBL")
     }
 
     pub fn is_orca(&self) -> bool {
@@ -572,34 +798,22 @@ impl Profiles {
             self.process.clear();
             self.filaments = vec![String::new()];
         }
-        self.refresh();
-        if !self.processes.contains(&self.process)
-            || (changed_printer && self.is_incompatible(PresetKind::Print, &self.process))
-            || changed_vendor
-        {
-            if let Some(p) = self.default_process() {
-                self.process = p;
-            }
-            self.refresh();
-        }
-        if (!self.materials.contains(&self.filaments[0])
-            || (changed_printer && self.is_incompatible(PresetKind::Filament, &self.filaments[0]))
-            || changed_vendor)
-            && let Some(f) = self.default_material()
-        {
-            self.filaments.fill(f);
-        }
-        // A different printer starts on its own plate; the last choice only sticks for the
-        // same printer.
-        if changed_printer && self.is_orca() {
-            self.bed = self.default_bed();
-            self.refresh();
-        }
-        // One filament per tool of the new printer; the app adds back the ones its project
-        // uses beyond them (`App::switch_printer`).
         if changed_printer {
+            self.select_defaults("", "", !changed_vendor);
+            // The app adds back any project colours beyond the physical tool count.
             self.filaments.truncate(self.tools.max(1));
+        } else {
+            self.refresh();
         }
+    }
+
+    fn available_default(&self, kind: PresetKind, name: &str) -> bool {
+        let options = match kind {
+            PresetKind::Print => &self.processes,
+            PresetKind::Filament => &self.materials,
+            PresetKind::Printer => &self.printers,
+        };
+        options.iter().any(|n| n == name) && !self.is_incompatible(kind, name)
     }
 
     /// The print profile Mica picks for the current printer: a 0.20 mm SPEED / Standard one.
@@ -631,21 +845,60 @@ impl Profiles {
     /// ones Preferences name (`print`, `filament`; empty = automatic) when the printer offers
     /// them. The bed type goes back to the printer's first.
     pub fn reset_to_defaults(&mut self, print: &str, filament: &str) {
+        self.select_defaults(print, filament, false);
+    }
+
+    /// Preferences win over the machine defaults. When switching within one vendor, keep
+    /// compatible previous choices if the new machine does not declare its own.
+    fn select_defaults(&mut self, print: &str, filament: &str, keep_previous: bool) {
+        let previous_print = self.process.clone();
+        let previous_filaments = self.filaments.clone();
         self.refresh();
-        if let Some(p) = Some(print)
-            .filter(|p| !p.is_empty() && self.processes.iter().any(|x| x == p))
-            .map(str::to_string)
-            .or_else(|| self.default_process())
+        let machine = self
+            .orca_machine()
+            .filter(|(bundle, _)| bundle.primary_vendor() == "BBL")
+            .map(|(_, m)| m);
+        let declared_print = machine
+            .as_ref()
+            .and_then(|m| m.get("default_print_profile"))
+            .and_then(|v| v.as_str());
+        let process = [
+            Some(print),
+            declared_print,
+            keep_previous.then_some(previous_print.as_str()),
+        ]
+        .into_iter()
+        .flatten()
+        .find(|p| self.available_default(PresetKind::Print, p))
+        .map(str::to_owned)
+        .or_else(|| self.default_process());
+        if let Some(process) = process
+            && self.process != process
         {
-            self.process = p;
+            self.process = process;
+            self.refresh();
         }
-        self.refresh();
-        if let Some(f) = Some(filament)
-            .filter(|f| !f.is_empty() && self.materials.iter().any(|x| x == f))
-            .map(str::to_string)
-            .or_else(|| self.default_material())
-        {
-            self.filaments.fill(f);
+        let defaults = machine
+            .as_ref()
+            .and_then(|m| m.get("default_filament_profile"))
+            .and_then(|v| v.as_array());
+        for i in 0..self.filaments.len() {
+            let declared = defaults
+                .and_then(|v| v.get(i).or_else(|| v.first()))
+                .and_then(|v| v.as_str());
+            let previous = previous_filaments
+                .get(i)
+                .filter(|_| keep_previous)
+                .map(String::as_str);
+            if let Some(f) = [Some(filament), declared, previous]
+                .into_iter()
+                .flatten()
+                .find(|f| self.available_default(PresetKind::Filament, f))
+                .map(str::to_owned)
+                .or_else(|| self.default_material())
+            {
+                self.filaments[i] = f;
+            }
         }
         if self.is_orca() {
             self.bed = self.default_bed();
@@ -657,17 +910,8 @@ impl Profiles {
     /// PEI Plate). A machine without one gets Orca's default, the Cool Plate, as the CLI does
     /// (`orca::Bundle::single_tool_config`); a plate Mica does not offer, the first known.
     pub fn default_bed(&self) -> String {
-        if let Some((_, Vendor::Orca(b))) = self.vendors.get(self.vendor)
-            && let Ok(m) = b.flatten(orca::Kind::Machine, &self.printer)
-        {
-            let bed = orca::bed_type_name(
-                m.get("default_bed_type")
-                    .and_then(|v| v.as_str())
-                    .unwrap_or(""),
-            );
-            if bed.is_empty() {
-                return "Cool Plate".into();
-            }
+        if let Some((b, m)) = self.orca_machine() {
+            let bed = b.default_bed(&m);
             if SNAPMAKER_BEDS.contains(&bed) {
                 return bed.to_string();
             }
@@ -694,19 +938,28 @@ impl Profiles {
             // No printer: no print or filament profiles either.
             self.processes.clear();
             self.materials.clear();
+            self.nozzle_flow = None;
             return;
         }
         ensure(&mut self.printer, &self.printers);
+        self.nozzle_flow = self.machine_flow();
         self.processes = self.listed(PresetKind::Print);
         ensure(&mut self.process, &self.processes);
         self.materials = self.listed(PresetKind::Filament);
         for f in &mut self.filaments {
             ensure(f, &self.materials);
         }
-        if let Ok(c) = self.config() {
-            // At least one filament per tool; more stay (`App::fit_filaments_to_printer` drops
-            // the ones the project does not use).
-            self.tools = c.vector_len("nozzle_diameter").max(1);
+        let tools = self
+            .config()
+            .ok()
+            .map(|c| c.vector_len("nozzle_diameter"))
+            .or_else(|| {
+                let (_, machine) = self.orca_machine()?;
+                Some(machine.get("nozzle_diameter")?.as_array()?.len())
+            });
+        if let Some(tools) = tools {
+            // A machine's tool count remains available if a filament cannot yet slice.
+            self.tools = tools.max(1);
             if self.filaments.len() < self.tools {
                 let first = self.filaments[0].clone();
                 self.filaments.resize(self.tools, first);
@@ -858,7 +1111,7 @@ impl Profiles {
         parent: &str,
         settings: &BTreeMap<String, String>,
     ) -> Result<UserProfile, String> {
-        let (_, vendor) = self.vendors.get(self.vendor).ok_or("no profile bundle")?;
+        let (source, vendor) = self.vendors.get(self.vendor).ok_or("no profile bundle")?;
         let parent = self.system_parent(kind, parent);
         let existing = self.store.load(kind.prusa(), name).ok();
         let mut merged = existing
@@ -870,7 +1123,7 @@ impl Profiles {
             kind: kind.prusa(),
             name: name.to_string(),
             inherits: parent,
-            inherits_source: vendor.source_name(),
+            inherits_source: vendor.source_name(source),
             inherits_version: vendor.version(),
             imported_from: existing.as_ref().and_then(|p| p.imported_from.clone()),
             settings: merged,
@@ -1268,6 +1521,7 @@ mod tests {
             process: "Q".into(),
             filaments: vec!["A".into(), "B".into()],
             tools: 2,
+            nozzle_flow: None,
             bed: String::new(),
             printers: vec![],
             processes: vec![],
@@ -1288,6 +1542,146 @@ mod tests {
         p
     }
     const BUNDLE: &str = "[vendor]\nname = TestVendor\nconfig_version = 1.0.0\n[printer:P]\nnozzle_diameter = 0.4,0.4\nprinter_model = X\n[printer:Single]\nnozzle_diameter = 0.4\nprinter_model = Y\n[print:Q]\nlayer_height = 0.2\n[print:Only Y]\nlayer_height = 0.3\ncompatible_printers_condition = printer_model==\"Y\"\n[filament:A]\ntemperature = 210\nfilament_type = PLA\nfilament_colour = #FF8000\n[filament:B]\ntemperature = 240\nfilament_type = PETG\ncompatible_printers_condition = printer_model==\"X\"\n";
+
+    #[test]
+    fn lazy_vendor_uses_machine_defaults_and_geometry_in_prepare() {
+        use serde_json::json;
+        use std::fs;
+
+        let mut p = profiles(BUNDLE, test_store("lazy-prepare"));
+        let root = p.store.root.join("catalog");
+        let models = [
+            (
+                "Bambu Lab P1S",
+                "0.4",
+                256,
+                250,
+                "0.20mm Standard @BBL X1C",
+                "PLA Basic P1S",
+            ),
+            (
+                "Bambu Lab A1 mini",
+                "0.4",
+                180,
+                180,
+                "0.20mm Standard @BBL A1M",
+                "PLA Basic A1M",
+            ),
+            (
+                "Bambu Lab A1 mini",
+                "0.6",
+                180,
+                180,
+                "0.30mm Standard @BBL A1M 0.6 nozzle",
+                "PLA Basic A1M",
+            ),
+        ];
+        let vendor = root.join("BBL");
+        fs::create_dir_all(&vendor).unwrap();
+        let mut index = json!({});
+        for (model, nozzle, mm, height, process, filament) in models {
+            let printer = format!("{model} {nozzle} nozzle");
+            let presets = [
+                (
+                    "machine_model",
+                    json!({"name":model, "default_bed_type":"Textured PEI Plate"}),
+                ),
+                (
+                    "machine",
+                    json!({"name":printer, "instantiation":"true", "printer_model":model,
+                    "nozzle_diameter":[nozzle], "printable_height": height.to_string(),
+                    "printable_area":["0x0",format!("{mm}x0"),format!("{mm}x{mm}"),format!("0x{mm}")],
+                    "default_print_profile":process, "default_filament_profile":[filament]}),
+                ),
+                (
+                    "process",
+                    json!({"name":process, "instantiation":"true",
+                    "layer_height": if nozzle == "0.6" { "0.3" } else { "0.2" },
+                    "tree_support_wall_count":"-1"}),
+                ),
+                ("filament", json!({"name":filament, "instantiation":"true"})),
+            ];
+            for (kind, preset) in presets {
+                let name = preset["name"].as_str().unwrap();
+                let file = format!("{name}.json");
+                if vendor.join(&file).exists() {
+                    continue;
+                }
+                fs::write(vendor.join(&file), preset.to_string()).unwrap();
+                let list = index
+                    .as_object_mut()
+                    .unwrap()
+                    .entry(format!("{kind}_list"))
+                    .or_insert_with(|| json!([]))
+                    .as_array_mut()
+                    .unwrap();
+                list.push(json!({"name": name, "sub_path": file}));
+            }
+        }
+        fs::write(root.join("BBL.json"), index.to_string()).unwrap();
+        p.orca_root = Some(root.clone());
+        assert!(p.vendor_index("BBL").is_none());
+        for (model, nozzle, mm, height, process, filament) in models {
+            let printer = format!("{model} {nozzle} nozzle");
+            let (vendor, preset) = p.resolve_printer(&printer).unwrap();
+            p.select_printer(vendor, &preset);
+            assert_eq!(p.vendor_name(), "BBL");
+            assert_eq!(p.process, process);
+            assert_eq!(p.filaments, [filament]);
+            assert_eq!(p.bed, "Textured PEI Plate");
+            let bed = p.build_bed(None).unwrap();
+            assert!(bed.is_bambu());
+            assert_eq!(p.nozzle_flow_label(), Some("Standard"));
+            assert_eq!(bed.right_icon_offset_mm, [3., 0.]);
+            assert_eq!(bed.name, model);
+            assert_eq!(bed.size().to_array(), [mm as f32; 2]);
+            assert_eq!(bed.height, height as f32);
+            assert_eq!(bed.bed_type, "Textured PEI Plate");
+            assert_eq!(
+                p.resolve_printer(&format!("BBL/{printer}")).unwrap().0,
+                vendor
+            );
+        }
+        // The same index under its official Studio source key accepts the native Auto value.
+        let key = orca::discovery::STUDIO_BBL;
+        let (studio, _) = orca::discovery::load_installed(Some(&root), key).unwrap();
+        p.install_vendor(key, studio);
+        for (model, nozzle, _, _, process, filament) in models {
+            let printer = format!("{model} {nozzle} nozzle");
+            let (vendor, preset) = p.resolve_printer(&format!("{key}/{printer}")).unwrap();
+            p.select_printer(vendor, &preset);
+            assert_eq!(p.vendor_name(), key);
+            assert_eq!(p.process, process);
+            assert_eq!(p.filaments, [filament]);
+            let editor = p.config().unwrap();
+            let expected_height = if nozzle == "0.6" { 0.3 } else { 0.2 };
+            assert_eq!(editor.float("layer_height"), Some(expected_height));
+            assert_eq!(editor.int("tree_support_wall_count"), Some(-1));
+            let (project, _) = p.orca_project_config(&[]).unwrap().unwrap();
+            assert_eq!(project["tree_support_wall_count"], "-1");
+        }
+        let other = root.join("Another");
+        fs::create_dir(&other).unwrap();
+        let duplicate = "Bambu Lab P1S 0.4 nozzle";
+        fs::write(
+            root.join("Another.json"),
+            json!({"machine_list":[{"name":duplicate,
+            "sub_path":"duplicate.json"}]})
+            .to_string(),
+        )
+        .unwrap();
+        assert!(
+            p.resolve_printer(duplicate)
+                .unwrap_err()
+                .contains("ambiguous")
+        );
+        assert!(p.resolve_printer(&format!("BBL/{duplicate}")).is_ok());
+        let (legacy, single) = p.resolve_printer("Single").unwrap();
+        p.select_printer(legacy, &single);
+        assert_eq!(p.vendor_name(), "Prusa");
+        assert_eq!(p.filaments, ["A"]);
+        fs::remove_dir_all(&p.store.root).unwrap();
+    }
 
     #[test]
     fn selected_filaments_are_composed_per_tool() {

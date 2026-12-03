@@ -33,6 +33,8 @@ const INDENT: f32 = 18.;
 /// What the tree remembers between frames (not saved).
 #[derive(Default)]
 pub struct TreeState {
+    /// Whether the Objects process tab is open without a selection.
+    pub objects_tab: bool,
     /// Objects (by id) the user expanded or folded; others follow the selection.
     pub open: HashMap<u64, bool>,
     /// Folded kind groups and user groups: `object id/kind` and `object id/kind/group`.

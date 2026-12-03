@@ -155,8 +155,20 @@ impl Ui {
         )
     }
 
-    /// The object list's row labelled `label`.
-    fn row(&self, label: &str) -> egui::Pos2 {
+    /// Open the Prepare Objects tab through its button, then locate the named tree row.
+    fn row(&mut self, label: &str) -> egui::Pos2 {
+        if !self.app.editor.tree.objects_tab && !self.app.editor.object_mode {
+            let at = self
+                .app
+                .editor
+                .scope_probe
+                .iter()
+                .find(|(scope, _)| *scope == crate::panels::scope::Segment::Object)
+                .expect("Objects tab")
+                .1
+                .center();
+            self.click(at);
+        }
         self.app
             .editor
             .tree

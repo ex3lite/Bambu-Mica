@@ -21,6 +21,12 @@ pub struct Bed {
     pub height: f32,
     /// Printer model or preset name for the plate label.
     pub name: String,
+    /// Selected physical plate type, after the active plate override.
+    pub bed_type: String,
+    /// The selected printer's vendor index, independent of user-editable preset names.
+    pub(crate) profile_vendor: String,
+    /// Main plate side controls offset, plus the adjustment for inactive plates (millimetres).
+    pub right_icon_offset_mm: [f32; 2],
     /// `bed_exclude_area` zones (Orca and Prusa spell it the same); each is a polygon.
     pub exclusions: Vec<Vec<[f32; 2]>>,
     /// Where models are placed: `mica_core::input::bed_center`, the CLI's rule.
@@ -95,10 +101,16 @@ impl Bed {
             max,
             height,
             name,
+            bed_type: c.extra("curr_bed_type").unwrap_or_default().into(),
+            profile_vendor: String::new(),
+            right_icon_offset_mm: [3., 0.],
             exclusions,
             placement: [x, y],
             assets: Default::default(),
         }
+    }
+    pub fn is_bambu(&self) -> bool {
+        self.profile_vendor == "BBL"
     }
     /// The bed's centre; in XY exactly where the CLI places a model
     /// (`mica_core::input::bed_center`), so an opened STL lands where `mica slice` puts it.

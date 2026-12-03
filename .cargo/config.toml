@@ -1,2 +1,6 @@
 [alias]
 xtask = "run --quiet --package xtask --"
+
+# All cargo-run clients, including optimized development builds, use the screen-off entry points.
+[env]
+BAMBU_MICA_SCREENOFF = "1"

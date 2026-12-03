@@ -1,0 +1,28 @@
+{
+  "reference_size": [
+    256,
+    256
+  ],
+  "left": [
+    10,
+    52,
+    8.393,
+    192
+  ],
+  "bottom": [
+    74,
+    -10,
+    148,
+    12
+  ],
+  "models": {
+    "Bambu Lab H2D": {
+      "not_support_bed_type": "Cool Plate;3D Effect Plate",
+      "extruders": "2"
+    },
+    "Bambu Lab H2D Pro": {
+      "not_support_bed_type": "Cool Plate;3D Effect Plate",
+      "extruders": "2"
+    }
+  }
+}

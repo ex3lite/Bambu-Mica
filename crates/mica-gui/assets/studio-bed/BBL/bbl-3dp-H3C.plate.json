@@ -1,0 +1,27 @@
+{
+  "reference_size": [
+    256,
+    256
+  ],
+  "left": [
+    10,
+    52,
+    8.393,
+    192
+  ],
+  "bottom": [
+    74,
+    -10,
+    148,
+    12
+  ],
+  "models": {
+    "Bambu Lab H3C": {
+      "bottom_texture_rect_longer": "1.5,-10,327,7.7",
+      "use_double_extruder_default_texture": "true",
+      "resource_bind_name": "h3c",
+      "not_support_bed_type": "Cool Plate;Smooth PEI Plate / High Temp Plate;3D Effect Plate",
+      "extruders": "1"
+    }
+  }
+}

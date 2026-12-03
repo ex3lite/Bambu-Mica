@@ -1,0 +1,33 @@
+{
+  "reference_size": [
+    256,
+    256
+  ],
+  "left": [
+    10,
+    52,
+    8.393,
+    192
+  ],
+  "bottom": [
+    74,
+    -10,
+    148,
+    12
+  ],
+  "models": {
+    "Bambu Lab H2C": {
+      "bottom_texture_rect_longer": "45, -14.5, 240, 8",
+      "bottom_texture_rect_longer_ignore_list": "High Temp Plate;Textured PEI Plate",
+      "not_support_bed_type": "Cool Plate;Smooth PEI Plate / High Temp Plate;3D Effect Plate",
+      "extruders": "2"
+    },
+    "Bambu Lab A2L": {
+      "bottom_texture_rect_longer": "45, -14.5, 240, 8",
+      "bottom_texture_rect_longer_ignore_list": "High Temp Plate;Textured PEI Plate",
+      "use_double_extruder_default_texture": "true",
+      "not_support_bed_type": "Cool Plate;3D Effect Plate",
+      "extruders": "1"
+    }
+  }
+}

@@ -193,6 +193,30 @@ impl Variant {
 }
 
 impl Model {
+    /// Catalog caches from earlier versions can include the source and manufacturer in
+    /// the Studio name. Keep the profile identity separate from the model title on a card.
+    pub fn gallery_name(&self) -> std::borrow::Cow<'_, str> {
+        if self.vendor == orca::discovery::STUDIO_BBL {
+            let model = self
+                .name
+                .strip_prefix(STUDIO_BRAND)
+                .unwrap_or(&self.name)
+                .trim_start()
+                .trim_start_matches("Bambu Lab ");
+            format!("Bambu Lab {model}").into()
+        } else {
+            self.name.as_str().into()
+        }
+    }
+
+    pub fn gallery_source(&self) -> Option<&'static str> {
+        match self.vendor.as_str() {
+            orca::discovery::STUDIO_BBL => Some("Bambu Studio"),
+            "BBL" => Some("OrcaSlicer"),
+            _ => None,
+        }
+    }
+
     /// The variant shown on the gallery card and preselected: input shaper, a single tool
     /// (fewest), the plain mode, the smallest size, a 0.4 mm nozzle of the model's preferred
     /// type.
@@ -318,7 +342,11 @@ impl Model {
     }
     /// The gallery card's chips: tool counts, sizes, nozzles, features.
     pub fn chips(&self) -> Vec<(String, bool)> {
-        let mut chips = vec![];
+        let mut chips: Vec<_> = self
+            .gallery_source()
+            .map(|source| (source.to_string(), false))
+            .into_iter()
+            .collect();
         let tools = self.tool_options();
         let plain: Vec<usize> = tools
             .iter()
@@ -498,11 +526,13 @@ pub const POPULAR: [&str; 6] = [
 /// PrusaSlicer's own) and Orca's test printer.
 const SKIPPED_VENDORS: [&str; 2] = ["Prusa", "OrcaArena"];
 
+const STUDIO_BRAND: &str = "Bambu Lab (Bambu Studio)";
+
 fn brand_rank(brand: &str) -> (usize, String) {
     (
         POPULAR
             .iter()
-            .position(|b| *b == brand)
+            .position(|b| *b == brand || (*b == "Bambu Lab" && brand == STUDIO_BRAND))
             .unwrap_or(usize::MAX),
         brand.to_lowercase(),
     )
@@ -512,6 +542,7 @@ fn brand_rank(brand: &str) -> (usize, String) {
 pub fn brand_name(key: &str, index_name: Option<&str>) -> String {
     match key {
         "BBL" => "Bambu Lab".into(),
+        orca::discovery::STUDIO_BBL => STUDIO_BRAND.into(),
         "Custom" => "Generic".into(),
         "Ratrig" => "RatRig".into(),
         _ => index_name
@@ -698,7 +729,12 @@ fn group(key: &str, brand: &str, asset_dir: &str, variants: Vec<(String, Variant
     let mut models: Vec<Model> = vec![];
     for (base, v) in variants {
         let lower = base.to_lowercase();
-        let name = if lower.starts_with(&brand.to_lowercase())
+        let name = if key == orca::discovery::STUDIO_BBL {
+            format!(
+                "{brand} {}",
+                base.strip_prefix("Bambu Lab ").unwrap_or(&base)
+            )
+        } else if lower.starts_with(&brand.to_lowercase())
             || lower.starts_with(&key.to_lowercase())
             || key == "Prusa"
         {
@@ -771,84 +807,114 @@ pub struct GalleryIndex {
     pub problems: Vec<String>,
 }
 
+/// The two catalogs have distinct selection keys even when both contain a BBL index.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProfileRoots {
+    pub orca: Option<PathBuf>,
+    pub studio: Option<PathBuf>,
+}
+
+impl ProfileRoots {
+    fn indexes(&self) -> Vec<(String, &Path)> {
+        let mut indexes = Vec::new();
+        if let Some(root) = self.orca.as_deref() {
+            indexes.extend(
+                orca::discovery::vendor_indexes(root)
+                    .into_iter()
+                    .filter(|key| !SKIPPED_VENDORS.contains(&key.as_str()))
+                    .map(|key| (key, root)),
+            );
+        }
+        if let Some(root) = self
+            .studio
+            .as_deref()
+            .filter(|dir| Some(*dir) != self.orca.as_deref())
+        {
+            indexes.push((orca::discovery::STUDIO_BBL.into(), root));
+        }
+        indexes
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct CacheFile {
     version: u32,
-    root: PathBuf,
-    /// Each vendor index file's name, size and modification time (seconds).
+    roots: ProfileRoots,
+    /// Each source index file's selection key, size and modification time (seconds).
     stamp: Vec<(String, u64, u64)>,
     index: GalleryIndex,
 }
 
-const CACHE_VERSION: u32 = 1;
+const CACHE_VERSION: u32 = 2;
 
-fn stamp(root: &Path) -> Vec<(String, u64, u64)> {
-    let mut out: Vec<(String, u64, u64)> = orca::discovery::vendor_indexes(root)
-        .into_iter()
-        .filter_map(|v| {
-            let meta = std::fs::metadata(root.join(format!("{v}.json"))).ok()?;
+fn stamp(indexes: &[(String, &Path)]) -> Vec<(String, u64, u64)> {
+    indexes
+        .iter()
+        .filter_map(|(key, root)| {
+            let index_name = orca::discovery::vendor_index(key);
+            let meta = std::fs::metadata(root.join(format!("{index_name}.json"))).ok()?;
             let modified = meta
                 .modified()
                 .ok()?
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()?
                 .as_secs();
-            Some((v, meta.len(), modified))
+            Some((key.clone(), meta.len(), modified))
         })
-        .collect();
-    out.sort();
-    out
+        .collect()
 }
 
 impl GalleryIndex {
-    /// Reads every printer vendor of an Orca `profiles` folder (except `SKIPPED_VENDORS`).
-    pub fn build(root: &Path) -> Self {
+    fn build(indexes: &[(String, &Path)]) -> Self {
         let mut index = Self::default();
-        for key in orca::discovery::vendor_indexes(root) {
-            if SKIPPED_VENDORS.contains(&key.as_str()) {
-                continue;
-            }
-            let b = match orca::Bundle::load_vendor_machines(
-                root.join(format!("{key}.json")),
-                orca::Dialect::Orca242,
-            ) {
-                Ok(b) => b,
-                Err(e) => {
-                    index.problems.push(format!("{key}: {e}"));
-                    continue;
-                }
-            };
-            let brand = brand_name(
-                &key,
-                b.vendors
-                    .get(&key)
-                    .and_then(|v| v.get("name"))
-                    .and_then(|v| v.as_str()),
-            );
-            let variants = orca_variants(&key, &b);
-            index.models.extend(group(&key, &brand, &key, variants));
+        for (key, root) in indexes {
+            index.add_vendor(root, key);
         }
         index
     }
 
+    fn add_vendor(&mut self, root: &Path, key: &str) {
+        let directory = orca::discovery::vendor_index(key);
+        let b = match orca::Bundle::load_vendor_machines(
+            root.join(format!("{directory}.json")),
+            orca::Dialect::Orca242,
+        ) {
+            Ok(b) => b,
+            Err(e) => {
+                self.problems.push(format!("{key}: {e}"));
+                return;
+            }
+        };
+        let brand = brand_name(
+            key,
+            b.vendors
+                .get(directory)
+                .and_then(|v| v.get("name"))
+                .and_then(|v| v.as_str()),
+        );
+        self.models
+            .extend(group(key, &brand, directory, orca_variants(key, &b)));
+    }
+
     /// The cached index when it was made from the same vendor files, else a fresh one (saved
     /// to `cache` when given; a cache that cannot be written is only slower next time).
-    pub fn load_or_build(root: &Path, cache: Option<&Path>) -> Self {
-        let now = stamp(root);
+    pub fn load_or_build(roots: &ProfileRoots, cache: Option<&Path>) -> Self {
+        let indexes = roots.indexes();
+        let now = stamp(&indexes);
         if let Some(path) = cache
             && let Ok(text) = mica_core::shared_file::read_to_string(path)
             && let Ok(file) = serde_json::from_str::<CacheFile>(&text)
             && file.version == CACHE_VERSION
-            && file.root == root
+            && file.roots == *roots
             && file.stamp == now
         {
             return file.index;
         }
-        let index = Self::build(root);
+        let index = Self::build(&indexes);
         if let Some(path) = cache {
             let file = CacheFile {
                 version: CACHE_VERSION,
-                root: root.to_path_buf(),
+                roots: roots.clone(),
                 stamp: now,
                 index,
             };
@@ -876,24 +942,24 @@ impl IndexLoader {
     /// Starts reading the vendors (once); `repaint` is called when it is done.
     pub fn start(
         &mut self,
-        root: Option<PathBuf>,
+        roots: ProfileRoots,
         cache: Option<PathBuf>,
         repaint: impl FnOnce() + Send + 'static,
     ) {
         if self.rx.is_some() || self.index.is_some() {
             return;
         }
-        let Some(root) = root else {
+        if roots.orca.is_none() && roots.studio.is_none() {
             self.index = Some(Default::default());
             return;
-        };
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         self.rx = Some(rx);
         self.started = Some(std::time::Instant::now());
         let spawned = std::thread::Builder::new()
             .name("mica-printer-gallery".into())
             .spawn(move || {
-                let _ = tx.send(GalleryIndex::load_or_build(&root, cache.as_deref()));
+                let _ = tx.send(GalleryIndex::load_or_build(&roots, cache.as_deref()));
                 repaint();
             });
         if let Err(e) = spawned {
@@ -1013,10 +1079,17 @@ impl Catalog {
         Self { models }
     }
 
-    /// The brands, popular ones first (`POPULAR`), then alphabetically.
+    /// Gallery filters follow the same Studio / Orca order as the model cards.
     pub fn brands(&self) -> Vec<String> {
         let mut out: Vec<String> = self.models.iter().map(|m| m.brand.clone()).collect();
-        out.sort_by_key(|b| brand_rank(b));
+        out.sort_by_key(|brand| {
+            let source = match brand.as_str() {
+                STUDIO_BRAND => 0,
+                "Bambu Lab" => 1,
+                _ => 2,
+            };
+            (source, brand_rank(brand))
+        });
         out.dedup();
         out
     }
@@ -1025,17 +1098,33 @@ impl Catalog {
     /// the model name) and brand.
     pub fn search(&self, query: &str, brand: Option<&str>) -> Vec<usize> {
         let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
-        self.models
+        let mut results: Vec<usize> = self
+            .models
             .iter()
             .enumerate()
             .filter(|(_, m)| brand.is_none_or(|b| m.brand == b))
             .filter(|(_, m)| {
                 let sizes = m.size_options().join(" ");
-                let hay = format!("{} {} {} {sizes}", m.brand, m.vendor, m.name).to_lowercase();
+                let hay = format!(
+                    "{} {} {} {} {sizes}",
+                    m.brand,
+                    m.vendor,
+                    m.name,
+                    m.gallery_source().unwrap_or("")
+                )
+                .to_lowercase();
                 words.iter().all(|w| hay.contains(w.as_str()))
             })
             .map(|(i, _)| i)
-            .collect()
+            .collect();
+        // Sort the manual picker only. The catalog order also breaks ties when matching
+        // physical devices and must remain independent of what the gallery promotes.
+        results.sort_by_key(|&i| match self.models[i].vendor.as_str() {
+            orca::discovery::STUDIO_BBL => 0,
+            "BBL" => 1,
+            _ => 2,
+        });
+        results
     }
 
     /// The model and variant a printer most likely is, from its vendor family (`None`: any
@@ -1321,7 +1410,11 @@ mod tests {
         let root = orca_root()?;
         let dir = std::env::temp_dir().join(format!("mica-catalog-all-{}", std::process::id()));
         let profiles = Profiles::discover_with_store(Store::open(dir));
-        let index = GalleryIndex::build(&root);
+        let roots = ProfileRoots {
+            orca: Some(root),
+            studio: None,
+        };
+        let index = GalleryIndex::build(&roots.indexes());
         let c = Catalog::build_with(&profiles, Some(&index));
         Some((profiles, c, index))
     }
@@ -1364,9 +1457,9 @@ mod tests {
         assert_eq!(
             brands[..6],
             [
+                "Bambu Lab",
                 "Prusa",
                 "Snapmaker",
-                "Bambu Lab",
                 "Creality",
                 "RatRig",
                 "Voron"
@@ -1502,6 +1595,76 @@ mod tests {
     }
 
     #[test]
+    fn manual_gallery_prioritizes_bambu_sources_without_reordering_the_catalog() {
+        let model = |vendor: &str, brand: &str, name: &str| Model {
+            vendor: vendor.into(),
+            brand: brand.into(),
+            name: name.into(),
+            asset_dir: vendor.into(),
+            variants: Vec::new(),
+        };
+        let catalog = Catalog {
+            models: vec![
+                model("Prusa", "Prusa", "Prusa CORE One"),
+                model("BBL", "Bambu Lab", "Bambu Lab X2D"),
+                model("Snapmaker", "Snapmaker", "Snapmaker U1"),
+                model(
+                    orca::discovery::STUDIO_BBL,
+                    STUDIO_BRAND,
+                    "Bambu Lab (Bambu Studio) Bambu Lab X2D",
+                ),
+            ],
+        };
+        assert_eq!(catalog.search("", None), [3, 1, 0, 2]);
+        assert_eq!(
+            catalog.brands(),
+            [STUDIO_BRAND, "Bambu Lab", "Prusa", "Snapmaker"]
+        );
+        assert_eq!(catalog.search("x2d", None), [3, 1]);
+        assert_eq!(catalog.search("x2d OrcaSlicer", None), [1]);
+        assert_eq!(catalog.search("x2d", Some(STUDIO_BRAND)), [3]);
+        assert_eq!(catalog.models[3].gallery_name(), "Bambu Lab X2D");
+        assert_eq!(catalog.models[1].gallery_name(), "Bambu Lab X2D");
+        assert_eq!(catalog.models[3].gallery_source(), Some("Bambu Studio"));
+        assert_eq!(catalog.models[1].gallery_source(), Some("OrcaSlicer"));
+    }
+
+    #[test]
+    fn cached_gallery_keeps_both_bbl_sources_and_removes_a_missing_source() {
+        let temp = std::env::temp_dir().join(format!("mica-bbl-sources-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&temp);
+        let mut roots = ProfileRoots {
+            orca: Some(temp.join("orca")),
+            studio: Some(temp.join("studio")),
+        };
+        let cache = temp.join("cache.json");
+        for root in [&roots.orca, &roots.studio].into_iter().flatten() {
+            std::fs::create_dir_all(root.join("BBL")).unwrap();
+            std::fs::write(
+                root.join("BBL.json"),
+                r#"{"machine_list":[{"name":"Sample 0.4 nozzle","sub_path":"machine.json"}]}"#,
+            )
+            .unwrap();
+            std::fs::write(root.join("BBL/machine.json"), r#"{"name":"Sample 0.4 nozzle","instantiation":"true","printer_model":"Sample","printer_variant":"0.4","nozzle_diameter":["0.4"]}"#).unwrap();
+        }
+        let both = GalleryIndex::load_or_build(&roots, Some(&cache));
+        let vendors = |idx: &GalleryIndex| {
+            idx.models
+                .iter()
+                .map(|m| m.vendor.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(vendors(&both), ["BBL", orca::discovery::STUDIO_BBL]);
+        assert_eq!(GalleryIndex::load_or_build(&roots, Some(&cache)), both);
+        roots.studio = None;
+        assert_eq!(
+            vendors(&GalleryIndex::load_or_build(&roots, Some(&cache))),
+            ["BBL"]
+        );
+        std::fs::remove_dir_all(temp).unwrap();
+    }
+
+    #[test]
     fn the_gallery_index_loads_lazily_and_is_cached() {
         let Some(root) = orca_root() else { return };
         let dir = std::env::temp_dir().join(format!("mica-gallery-cache-{}", std::process::id()));
@@ -1509,7 +1672,11 @@ mod tests {
         let cache = dir.join("cache/printer-gallery.json");
         let mut loader = IndexLoader::default();
         assert!(!loader.loading() && loader.index.is_none());
-        loader.start(Some(root.clone()), Some(cache.clone()), || {});
+        let roots = ProfileRoots {
+            orca: Some(root.clone()),
+            studio: None,
+        };
+        loader.start(roots.clone(), Some(cache.clone()), || {});
         assert!(loader.loading() || loader.index.is_some());
         loader.wait();
         let first = loader.index.clone().expect("built");
@@ -1517,11 +1684,11 @@ mod tests {
         assert!(cache.is_file());
         // A second run reads the cache: the same models, much faster than reading the vendors.
         let start = std::time::Instant::now();
-        let again = GalleryIndex::load_or_build(&root, Some(&cache));
+        let again = GalleryIndex::load_or_build(&roots, Some(&cache));
         let cached = start.elapsed();
         assert_eq!(again, *first);
         let start = std::time::Instant::now();
-        let fresh = GalleryIndex::build(&root);
+        let fresh = GalleryIndex::build(&roots.indexes());
         let built = start.elapsed();
         assert_eq!(fresh, *first);
         eprintln!("gallery index: built in {built:?}, read from cache in {cached:?}");
@@ -1530,13 +1697,19 @@ mod tests {
         let other = dir.join("elsewhere");
         std::fs::create_dir_all(&other).unwrap();
         assert!(
-            GalleryIndex::load_or_build(&other, Some(&cache))
-                .models
-                .is_empty()
+            GalleryIndex::load_or_build(
+                &ProfileRoots {
+                    orca: Some(other),
+                    studio: None
+                },
+                Some(&cache)
+            )
+            .models
+            .is_empty()
         );
         // No Orca profiles at all: an empty index, at once.
         let mut none = IndexLoader::default();
-        none.start(None, None, || {});
+        none.start(ProfileRoots::default(), None, || {});
         assert!(!none.loading());
         assert!(none.index.as_ref().unwrap().models.is_empty());
         let _ = std::fs::remove_dir_all(&dir);

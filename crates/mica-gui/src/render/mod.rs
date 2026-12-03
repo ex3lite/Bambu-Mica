@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/PartPlate.cpp :: PartPlateList::render_instance, PartPlate::render_logo
+// Source: bambustudio@23a3375893 src/slic3r/GUI/3DBed.cpp :: Bed3D::render_model
+// Changes: The wgpu frame composes Studio-native sheets, printable grid, exclusions and decals.
 
 //! wgpu rendering of the 3D view: 4× MSAA colour + depth, a single-sample selection mask,
 //! and a composite pass that blits into egui and draws outlines. Pipelines share one uniform
@@ -26,7 +29,7 @@ use egui_wgpu::{
     CallbackResources, CallbackTrait, ScreenDescriptor,
     wgpu::{self, util::DeviceExt},
 };
-use glam::{Mat4, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 use std::{collections::HashMap, sync::Arc};
 pub use tags::{TagDraw, TagImage};
 
@@ -47,7 +50,8 @@ const BED_MODEL_ID: u64 = u64::MAX - 4;
 const TEXTURE_ID: u64 = u64::MAX - 5;
 /// A unit cube (−0.5..0.5), scaled per draw: height-range slabs and the cut plane.
 const UNIT_CUBE_ID: u64 = u64::MAX - 6;
-const RESERVED_FROM: u64 = UNIT_CUBE_ID;
+const BED_AXIS_ID: u64 = u64::MAX - 7;
+const RESERVED_FROM: u64 = BED_AXIS_ID;
 
 /// A translucent volume to draw over the objects: a modifier, negative volume, support
 /// volume, height-range slab or the cut plane.
@@ -239,6 +243,8 @@ type BedKey = (
     Vec<[f32; 2]>,
     Vec<Vec<[f32; 2]>>,
     bed_assets::AssetFiles,
+    u32,
+    String,
     bool,
 );
 struct GpuMesh {
@@ -372,6 +378,8 @@ impl Frame {
         }
         self.bed.height.to_bits().hash(&mut h);
         self.bed.assets.hash(&mut h);
+        self.bed.is_bambu().hash(&mut h);
+        self.bed.bed_type.hash(&mut h);
         for p in &self.plates {
             p.index.hash(&mut h);
             p.current.hash(&mut h);
@@ -1356,8 +1364,16 @@ impl Renderer {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         texture: &bed_assets::Texture,
+        format: wgpu::TextureFormat,
     ) {
-        let levels = mip_chain(texture.width, texture.height, &texture.rgba);
+        let premultiplied;
+        let pixels = if format == wgpu::TextureFormat::Rgba8Unorm {
+            premultiplied = texture.premultiplied();
+            &premultiplied
+        } else {
+            &texture.rgba
+        };
+        let levels = mip_chain(texture.width, texture.height, pixels);
         let gpu = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("Mica bed texture"),
             size: wgpu::Extent3d {
@@ -1368,7 +1384,7 @@ impl Renderer {
             mip_level_count: levels.len() as u32,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
@@ -1436,6 +1452,8 @@ impl Renderer {
             frame.bed.polygon.clone(),
             frame.bed.exclusions.clone(),
             frame.bed.assets.clone(),
+            frame.bed.height.to_bits(),
+            frame.bed.bed_type.clone(),
             frame.dark,
         );
         if self.bed_key.as_ref() == Some(&key) {
@@ -1452,6 +1470,13 @@ impl Renderer {
         let mut zv = vec![];
         let mut zi = vec![];
         for zone in &frame.bed.exclusions {
+            let displayed = frame
+                .bed
+                .assets
+                .layout
+                .as_ref()
+                .map(|_| bed_assets::studio_exclusion(zone));
+            let zone = displayed.as_deref().unwrap_or(zone);
             let base = zv.len() as u32;
             zv.extend(zone.iter().map(|p| [p[0], p[1], 0.0]));
             zi.extend(
@@ -1478,22 +1503,70 @@ impl Renderer {
         self.bed_texture = None;
         self.bed_asset_error = None;
         let (bmin, bmax) = (frame.bed.min.truncate(), frame.bed.max.truncate());
+        let mut sheet_bounds = None;
         if let Some(path) = &frame.bed.assets.model {
             match bed_assets::load_model(path, bmin, bmax) {
                 Ok(mesh) => {
+                    let (lo, hi) = mesh.bounds();
+                    sheet_bounds = Some([Vec2::new(lo[0], lo[1]), Vec2::new(hi[0], hi[1])]);
                     let gpu = self.upload(device, &mesh.vertices, &mesh.faces);
                     self.meshes.insert(BED_MODEL_ID, gpu);
                 }
                 Err(e) => self.bed_asset_error = Some(e),
             }
         }
-        if let Some(path) = &frame.bed.assets.texture {
-            match bed_assets::rasterize_svg(path, bed_assets::TEXTURE_SIDE) {
+        if frame.bed.assets.layout.is_some() && sheet_bounds.is_some() {
+            let stem = 0.1 * frame.bed.size().max_element().max(frame.bed.height);
+            let arrow = bed_assets::studio_origin_arrow(stem);
+            let mesh = self.upload(device, &arrow.vertices, &arrow.faces);
+            self.meshes.insert(BED_AXIS_ID, mesh);
+        }
+        let studio = frame.bed.assets.layout.as_deref().zip(sheet_bounds);
+        let texture = frame.bed.assets.texture.as_deref();
+        let artwork = match (studio, texture) {
+            (Some((layout, bounds)), custom) => Some(bed_assets::studio_artwork(
+                custom,
+                layout,
+                &frame.bed.assets.marking_profile,
+                &frame.bed.bed_type,
+                [bmin, bmax],
+                bounds,
+                bed_assets::TEXTURE_SIDE,
+            )),
+            (None, Some(path)) => Some(
+                bed_assets::rasterize_svg(path, bed_assets::TEXTURE_SIDE)
+                    .map(|texture| texture.for_theme(frame.dark)),
+            ),
+            (None, None) => None,
+        };
+        if let Some(result) = artwork {
+            match result {
                 Ok(texture) => {
-                    // OrcaSlicer's textures are dark marks for a light plate: invert for dark.
-                    let texture = texture.for_theme(frame.dark);
-                    self.upload_texture(device, queue, &texture);
-                    let (v, f) = bed_assets::texture_quad(&frame.bed.polygon, bmin, bmax);
+                    let (v, f) = if let Some((_, [min, max])) = studio {
+                        // This pass blends the SVG's own colours over the lit mesh (RGBA8),
+                        // including the grip outside the printable area.
+                        self.upload_texture(
+                            device,
+                            queue,
+                            &texture,
+                            wgpu::TextureFormat::Rgba8Unorm,
+                        );
+                        let rect = [
+                            [min.x, min.y],
+                            [max.x, min.y],
+                            [max.x, max.y],
+                            [min.x, max.y],
+                        ];
+                        bed_assets::texture_quad(&rect, min, max)
+                    } else {
+                        self.upload_texture(
+                            device,
+                            queue,
+                            &texture,
+                            wgpu::TextureFormat::Rgba8UnormSrgb,
+                        );
+                        bed_assets::texture_quad(&frame.bed.polygon, bmin, bmax)
+                    };
                     let gpu = self.upload_raw(device, bytemuck::cast_slice(&v), &f);
                     self.meshes.insert(TEXTURE_ID, gpu);
                 }
@@ -1512,6 +1585,7 @@ impl Renderer {
     ) {
         let mut v: Vec<LineVertex> = vec![];
         let grid = frame.bed.grid();
+        let studio = frame.bed.assets.layout.is_some() && self.meshes.contains_key(&BED_MODEL_ID);
         for plate in &frame.plates {
             let o = plate.origin.extend(0.);
             let mut c = colors.volume_outline;
@@ -1520,7 +1594,7 @@ impl Renderer {
             }
             // Major grid lines are real geometry (crisp under MSAA); the shader draws the minor
             // grid. The real bed sheet brings its own markings.
-            if !textured {
+            if !textured && !studio {
                 let alpha =
                     bed_assets::surface_alpha(from_below) * if plate.current { 1. } else { 0.6 };
                 let gc = to4(colors.grid_major, alpha);
@@ -1532,6 +1606,10 @@ impl Renderer {
                         });
                     }
                 }
+            }
+            // Studio only displays height limits when they apply to the print.
+            if studio && frame.clearance.is_empty() {
+                continue;
             }
             for [a, b] in frame.bed.volume_edges() {
                 for p in [a + o, b + o] {
@@ -1624,12 +1702,18 @@ impl Renderer {
         }
         self.layer_key = Some(key);
     }
-    pub fn render(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame) {
+    pub fn render(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+        pixels_per_point: f32,
+    ) {
         self.collect_pick(device, frame);
-        let key = frame.hash();
+        let key = frame.hash() ^ u64::from(pixels_per_point.to_bits());
         if key != self.last_frame {
             self.last_frame = key;
-            self.draw(device, queue, frame, key);
+            self.draw(device, queue, frame, key, pixels_per_point);
         }
         self.serve_pick(device, queue, frame, key);
     }
@@ -1639,7 +1723,14 @@ impl Renderer {
         self.legacy = legacy;
         self.last_frame = 0;
     }
-    fn draw(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, frame: &Frame, key: u64) {
+    fn draw(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        frame: &Frame,
+        key: u64,
+        pixels_per_point: f32,
+    ) {
         // The index buffer no longer shows this frame.
         self.id_key = None;
         self.id_pending = None;
@@ -1652,7 +1743,8 @@ impl Renderer {
                 frame.size,
             );
         }
-        let colors = theme::viewport_colors(frame.dark);
+        let studio_canvas = frame.bed.is_bambu() && frame.preview.is_none();
+        let colors = theme::viewport_colors(frame.dark, studio_canvas);
         self.ensure_bed(device, queue, frame);
         let textured = self.bed_texture.is_some() && self.meshes.contains_key(&TEXTURE_ID);
         let has_model = self.meshes.contains_key(&BED_MODEL_ID);
@@ -1710,6 +1802,7 @@ impl Renderer {
             kind: Kind::Background,
             uniform: Uniform {
                 color: to4(colors.background, 1.),
+                params: [u32::from(studio_canvas), 0, 0, 0],
                 ..base
             },
         }];
@@ -1717,6 +1810,119 @@ impl Renderer {
         for (n, plate) in frame.plates.iter().enumerate() {
             let model = Mat4::from_translation(plate.origin.extend(0.)).to_cols_array_2d();
             let see_through = from_below || !plate.current;
+            if has_model && frame.bed.assets.layout.is_some() {
+                // Studio's selected bed has a lit physical sheet, the printable-area grid
+                // and transparent decals. Sibling plates just show the inactive footprint.
+                if !from_below {
+                    let (kind, uniform) = if plate.current {
+                        let top =
+                            right * -0.4574957 + up * 0.4574957 + camera.direction() * 0.7624929;
+                        let front =
+                            right * 0.6985074 + up * 0.1397015 + camera.direction() * 0.6985074;
+                        let material = if frame.dark {
+                            [0.255, 0.255, 0.283]
+                        } else {
+                            [0.3255, 0.337, 0.337]
+                        };
+                        (
+                            Kind::Mesh(BED_MODEL_ID),
+                            Uniform {
+                                model,
+                                color: to4(material, 1.),
+                                params: [64, 0, 0, 0],
+                                light: to4(top.to_array(), 0.),
+                                warning: to4(front.to_array(), 0.),
+                                ..base
+                            },
+                        )
+                    } else {
+                        let color = if frame.dark {
+                            [0.384, 0.384, 0.412]
+                        } else {
+                            [0.82; 3]
+                        };
+                        (
+                            Kind::Bed(BED_ID, true),
+                            Uniform {
+                                model,
+                                color: to4(color, 1.),
+                                params: [0, 0, 3, 0],
+                                ..base
+                            },
+                        )
+                    };
+                    items.push(Item { kind, uniform });
+                    if self.meshes.contains_key(&EXCLUSION_ID) {
+                        let color = if plate.current {
+                            [0.765, 0.7686, 0.7686]
+                        } else {
+                            [0.9; 3]
+                        };
+                        items.push(Item {
+                            kind: Kind::Bed(EXCLUSION_ID, true),
+                            uniform: Uniform {
+                                model,
+                                color: to4(color, 1.),
+                                params: [0, 0, 3, 0],
+                                ..base
+                            },
+                        });
+                    }
+                }
+                let grid_color = match (from_below, plate.current, frame.dark) {
+                    (true, _, _) => [0.8, 0.8, 0.8, 0.4],
+                    (false, true, true) => [0.298, 0.298, 0.3333, 1.],
+                    (false, true, false) => [0.5294, 0.5451, 0.5333, 1.],
+                    (false, false, true) => [0.431, 0.431, 0.463, 1.],
+                    (false, false, false) => [0.89, 0.89, 0.89, 1.],
+                };
+                let origin = plate.origin + frame.bed.min.truncate();
+                items.push(Item {
+                    kind: Kind::Bed(BED_ID, true),
+                    uniform: Uniform {
+                        model,
+                        color: grid_color,
+                        params: [0, 0, 4, 0],
+                        warning: [frame.bed.size().x, frame.bed.size().y, pixels_per_point, 0.],
+                        extra: [origin.x, origin.y, bed::MAJOR_STEP, bed::MINOR_STEP],
+                        ..base
+                    },
+                });
+                if textured && plate.current && !from_below {
+                    texture_uniforms.push((
+                        n,
+                        Uniform {
+                            model,
+                            params: [2, 0, 4, 0],
+                            ..base
+                        },
+                    ));
+                    items.push(Item {
+                        kind: Kind::Texture(n, true),
+                        uniform: base,
+                    });
+                }
+                if plate.current {
+                    let origin = Mat4::from_translation(plate.origin.extend(-0.04));
+                    let right_angle = std::f32::consts::FRAC_PI_2;
+                    for (rotation, color) in [
+                        (Mat4::from_rotation_y(right_angle), [1., 0., 0., 1.]),
+                        (Mat4::from_rotation_x(-right_angle), [0., 1., 0., 1.]),
+                        (Mat4::IDENTITY, [0., 0., 1., 1.]),
+                    ] {
+                        items.push(Item {
+                            kind: Kind::Bed(BED_AXIS_ID, false),
+                            uniform: Uniform {
+                                model: (origin * rotation).to_cols_array_2d(),
+                                color,
+                                params: [0, 0, 3, 0],
+                                ..base
+                            },
+                        });
+                    }
+                }
+                continue;
+            }
             if has_model && !from_below {
                 items.push(Item {
                     kind: Kind::Mesh(BED_MODEL_ID),
@@ -2517,13 +2723,13 @@ impl CallbackTrait for Frame {
         &self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        _: &ScreenDescriptor,
+        screen: &ScreenDescriptor,
         _: &mut wgpu::CommandEncoder,
         resources: &mut CallbackResources,
     ) -> Vec<wgpu::CommandBuffer> {
         // Installed at start-up; a frame without it draws nothing rather than panicking.
         if let Some(r) = resources.get_mut::<Renderer>() {
-            r.render(device, queue, self);
+            r.render(device, queue, self, screen.pixels_per_point);
         }
         vec![]
     }

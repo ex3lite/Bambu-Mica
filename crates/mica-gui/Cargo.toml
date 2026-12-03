@@ -84,7 +84,11 @@ binaries = [{ path = "mica-gui", main = true }]
 # The OrcaSlicer vendor profiles a package ships, written by `cargo xtask bundle-profiles`
 # (scripts/release.sh runs it first): macOS Contents/Resources/profiles/orca, Windows next to
 # the executable (mica_profiles::vendor_profiles::bundled_root). Paths are relative to this crate.
-resources = [{ src = "../../target/bundled-profiles/orca", target = "profiles/orca" }]
+resources = [
+    { src = "../../target/bundled-profiles/bambu-studio", target = "profiles/bambu-studio" },
+    { src = "../../target/bundled-profiles/orca", target = "profiles/orca" },
+    { src = "assets/studio-bed", target = "profiles/studio-bed" },
+]
 
 [[package.metadata.packager.file-associations]]
 extensions = ["3mf"]

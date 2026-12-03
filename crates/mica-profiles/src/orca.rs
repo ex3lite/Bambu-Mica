@@ -37,6 +37,8 @@ pub type RawConfig = BTreeMap<String, Value>;
 pub enum Dialect {
     Orca242,
     Snapmaker240,
+    /// Studio BBL catalogs use the Orca importer with verified Studio-specific options.
+    StudioBbl,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -650,6 +652,26 @@ impl Bundle {
         }
     }
 
+    /// Orca presets keep the initial plate on the machine. Bambu also declares it on the
+    /// model shared by the nozzle variants. Resolve both GUI and CLI from the same source.
+    pub fn default_bed<'a>(&'a self, machine: &'a RawConfig) -> &'a str {
+        let model_default = || {
+            if self.primary_vendor() != "BBL" {
+                return None;
+            }
+            let model = self.machine_model(machine.get("printer_model")?.as_str()?)?;
+            model.get("default_bed_type")?.as_str()
+        };
+        machine
+            .get("default_bed_type")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .or_else(model_default)
+            .filter(|s| !s.is_empty())
+            .map(bed_type_name)
+            .unwrap_or("Cool Plate")
+    }
+
     /// Orca precedence: full defaults → process → filament defaults → printer → filaments.
     /// `filaments` is ordered by tool; each vector contributes its first element per tool.
     pub fn full_config(
@@ -675,11 +697,11 @@ impl Bundle {
             .get("nozzle_diameter")
             .and_then(Value::as_array)
             .map_or(1, Vec::len);
-        let bed = bed
-            .or_else(|| machine.get("default_bed_type").and_then(Value::as_str))
-            .filter(|b| !b.is_empty())
-            .map(bed_type_name)
-            .unwrap_or("Cool Plate");
+        let bed = match bed {
+            Some("") => "Cool Plate",
+            Some(bed) => bed_type_name(bed),
+            None => self.default_bed(&machine),
+        };
         let project = RawConfig::from([("curr_bed_type".into(), Value::String(bed.into()))]);
         let raw = self.full_config_with_project(printer, process, &vec![filament; n], &project)?;
         let mapped = map_config(&raw, self.dialect);

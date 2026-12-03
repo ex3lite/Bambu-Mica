@@ -1,0 +1,61 @@
+{
+  "reference_size": [
+    256,
+    256
+  ],
+  "left": [
+    10,
+    52,
+    8.393,
+    192.0
+  ],
+  "bottom": [
+    74.0,
+    -10.0,
+    148.0,
+    12.0
+  ],
+  "models": {
+    "Bambu Lab X1 Carbon": {
+      "not_support_bed_type": "3D Effect Plate",
+      "extruders": "1"
+    },
+    "Bambu Lab X1": {
+      "not_support_bed_type": "3D Effect Plate",
+      "extruders": "1"
+    },
+    "Bambu Lab X1E": {
+      "not_support_bed_type": "3D Effect Plate",
+      "extruders": "1"
+    },
+    "Bambu Lab P1P": {
+      "not_support_bed_type": "3D Effect Plate",
+      "extruders": "1"
+    },
+    "Bambu Lab P1S": {
+      "not_support_bed_type": "3D Effect Plate",
+      "extruders": "1"
+    },
+    "Bambu Lab A1": {
+      "not_support_bed_type": "3D Effect Plate",
+      "extruders": "1"
+    },
+    "Bambu Lab P2S": {
+      "bottom_texture_end_name": "n",
+      "not_support_bed_type": "Cool Plate;3D Effect Plate",
+      "extruders": "1"
+    },
+    "Bambu Lab X2D": {
+      "bottom_texture_rect": "74,-10,148,12",
+      "middle_texture_rect": "13,240,236.12,10",
+      "bottom_texture_end_name": "n",
+      "not_support_bed_type": "Cool Plate;3D Effect Plate",
+      "extruders": "2"
+    },
+    "Bambu Lab P3C": {
+      "bottom_texture_end_name": "n",
+      "not_support_bed_type": "Cool Plate;Smooth PEI Plate / High Temp Plate;3D Effect Plate",
+      "extruders": "1"
+    }
+  }
+}

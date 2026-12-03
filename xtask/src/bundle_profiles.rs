@@ -26,26 +26,16 @@ pub fn run(root: &Path, out: Option<&str>) -> ExitCode {
     }
 }
 
-/// The pinned `orca` commit of `upstream/UPSTREAM.lock`.
-fn pinned_commit(root: &Path) -> Result<String, String> {
+/// Check the release input against its pin before copying vendor resources.
+fn checked_pin(root: &Path, id: &str) -> Result<String, String> {
+    let checkout = root.join("upstream").join(id);
     let lock = std::fs::read_to_string(root.join("upstream/UPSTREAM.lock"))
         .map_err(|e| format!("upstream/UPSTREAM.lock: {e}"))?;
-    lock.lines()
+    let commit = lock
+        .lines()
         .map(str::split_whitespace)
-        .find_map(|mut w| (w.next() == Some("orca")).then(|| w.nth(2).map(str::to_string))?)
-        .ok_or_else(|| "upstream/UPSTREAM.lock has no orca line".into())
-}
-
-fn bundle(root: &Path, out: &Path) -> Result<(), String> {
-    let checkout = root.join("upstream/orca");
-    let src = checkout.join("resources/profiles");
-    if !src.join("OrcaFilamentLibrary.json").is_file() {
-        return Err(format!(
-            "{} is missing: scripts/fetch-upstream.sh orca",
-            src.display()
-        ));
-    }
-    let commit = pinned_commit(root)?;
+        .find_map(|mut w| (w.next() == Some(id)).then(|| w.nth(2).map(str::to_string))?)
+        .ok_or_else(|| format!("upstream/UPSTREAM.lock has no {id} line"))?;
     // A checkout with its git data must be at the pinned commit (fetch-upstream.sh's sparse
     // copies are checked when they are fetched).
     if checkout.join(".git").exists() {
@@ -58,10 +48,23 @@ fn bundle(root: &Path, out: &Path) -> Result<(), String> {
         let head = String::from_utf8_lossy(&head.stdout).trim().to_string();
         if head != commit {
             return Err(format!(
-                "upstream/orca is at {head}, UPSTREAM.lock pins {commit}"
+                "upstream/{id} is at {head}, UPSTREAM.lock pins {commit}"
             ));
         }
     }
+    Ok(commit)
+}
+
+fn bundle(root: &Path, out: &Path) -> Result<(), String> {
+    let checkout = root.join("upstream/orca");
+    let src = checkout.join("resources/profiles");
+    if !src.join("OrcaFilamentLibrary.json").is_file() {
+        return Err(format!(
+            "{} is missing: scripts/fetch-upstream.sh orca",
+            src.display()
+        ));
+    }
+    let commit = checked_pin(root, "orca")?;
     let dst = out.join("orca");
     if dst.exists() {
         std::fs::remove_dir_all(&dst).map_err(|e| format!("{}: {e}", dst.display()))?;
@@ -89,5 +92,48 @@ fn bundle(root: &Path, out: &Path) -> Result<(), String> {
         dst.display(),
         copied.vendors.join(", ")
     );
+    let studio = root.join("upstream/bambustudio");
+    let source = studio.join("resources/profiles");
+    if !source.join("BBL.json").is_file() {
+        return Err(
+            "Missing official BBL catalog: scripts/fetch-upstream.sh --profiles bambustudio".into(),
+        );
+    }
+    let pin = checked_pin(root, "bambustudio")?;
+    let dst = out.join("bambu-studio");
+    if dst.exists() {
+        std::fs::remove_dir_all(&dst).map_err(|e| format!("{}: {e}", dst.display()))?;
+    }
+    let models = dst.join("BBL");
+    copy_catalog_dir(&source.join("BBL"), &models).map_err(|e| format!("BBL catalog: {e}"))?;
+    std::fs::copy(source.join("BBL.json"), dst.join("BBL.json")).map_err(|e| e.to_string())?;
+    std::fs::copy(studio.join("LICENSE"), dst.join("LICENSE")).map_err(|e| e.to_string())?;
+    std::fs::write(dst.join("NOTICE.txt"), format!(
+        "Printer, filament and process presets, images and meshes from Bambu Studio.\nCopyright Bambu Lab and contributors. See LICENSE.\nhttps://github.com/bambulab/BambuStudio/tree/{pin}/resources/profiles/BBL\n"
+    )).map_err(|e| e.to_string())?;
+    println!(
+        "bundle-profiles: official Bambu Studio BBL catalog at {pin} in {}",
+        dst.display()
+    );
+    Ok(())
+}
+
+fn copy_catalog_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(dst)?;
+    for item in std::fs::read_dir(src)? {
+        let item = item?;
+        let path = dst.join(item.file_name());
+        let kind = item.file_type()?;
+        if kind.is_dir() {
+            copy_catalog_dir(&item.path(), &path)?;
+        } else if kind.is_file() {
+            std::fs::copy(item.path(), path)?;
+        } else {
+            return Err(std::io::Error::other(format!(
+                "Unexpected catalog entry at {}",
+                item.path().display()
+            )));
+        }
+    }
     Ok(())
 }

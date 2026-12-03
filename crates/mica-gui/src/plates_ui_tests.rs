@@ -49,7 +49,7 @@ fn app() -> (egui::Context, App) {
     (ctx, app)
 }
 
-fn frame(ctx: &egui::Context, app: &mut App, events: Vec<Event>) {
+fn frame(ctx: &egui::Context, app: &mut App, events: Vec<Event>) -> egui::FullOutput {
     let input = RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -60,6 +60,7 @@ fn frame(ctx: &egui::Context, app: &mut App, events: Vec<Event>) {
     };
     let mut output = ctx.run_ui(input, |ui| app.show(ui));
     output.textures_delta.clear();
+    output
 }
 
 fn click_with(ctx: &egui::Context, app: &mut App, at: Pos2, button: PointerButton) {
@@ -277,6 +278,24 @@ fn dragging_a_row_of_the_plate_list_reorders_the_plates() {
 #[test]
 fn the_object_list_header_has_the_plate_menu() {
     let (ctx, mut a) = app();
+    // Prepare starts in Global; click the visible Objects tab before opening its plate menu.
+    let output = frame(&ctx, &mut a, vec![]);
+    let tab = output
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Objects" => Some(
+                t.galley
+                    .rect
+                    .translate(t.pos.to_vec2())
+                    .intersect(s.clip_rect)
+                    .center(),
+            ),
+            _ => None,
+        })
+        .expect("the Prepare Objects tab is visible");
+    click(&ctx, &mut a, tab);
+    assert!(a.editor.tree.objects_tab);
     let rect = a
         .editor
         .tree

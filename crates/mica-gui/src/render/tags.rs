@@ -15,7 +15,7 @@ use std::{collections::HashMap, sync::Arc};
 /// (`bed_assets::GROUND_Z`) and the sheet model's rim, under any object.
 const TAG_Z: f32 = 0.05;
 
-/// A tag's coverage masks, top row first: r = chip, g = text, b = rim, a unused.
+/// Tag pixels, top row first. Masks use R for the chip, G for the glyph and B for the rim.
 #[derive(Debug)]
 pub struct TagImage {
     /// Content key (text, size): equal keys are equal images.
@@ -23,6 +23,8 @@ pub struct TagImage {
     pub width: u32,
     pub height: u32,
     pub texels: Vec<u8>,
+    /// A Studio SVG carries its original straight-alpha RGBA colours.
+    pub full_color: bool,
 }
 
 /// One tag to draw: where it lies on the ground (world mm, `[x0, y0, x1, y1]`, the image's
@@ -236,6 +238,7 @@ impl Tags {
                 color: t.fill,
                 warning: t.text,
                 extra: t.rim,
+                params: [u32::from(t.image.full_color), 0, 0, 0],
                 ..*base
             };
             if self.slots.len() <= n {

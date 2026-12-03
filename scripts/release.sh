@@ -260,8 +260,8 @@ pdir="$(profile_dir "$profile")"
 # them from here (crates/mica-gui/Cargo.toml `resources`), the AppImage script copies them.
 bundled_profiles="$root/target/bundled-profiles"
 if [ $prebuilt = 0 ]; then
-  say "Shipped OrcaSlicer profiles"
-  cargo xtask bundle-profiles "$bundled_profiles" || die "cargo xtask bundle-profiles failed (scripts/fetch-upstream.sh orca)"
+  say "Shipped Bambu Studio and OrcaSlicer profiles"
+  cargo xtask bundle-profiles "$bundled_profiles" || die "cargo xtask bundle-profiles failed (scripts/fetch-upstream.sh --profiles orca bambustudio)"
   echo "$(du -sh "$bundled_profiles/orca" | cut -f1) on disk in $bundled_profiles/orca"
 fi
 
@@ -356,6 +356,8 @@ build_macos() {
     --profile "$profile" --target aarch64-apple-darwin --out-dir "$out")
   local app="$out/Mica Slicer.app"
   [ -d "$app" ] || die "cargo-packager made no app bundle"
+  [ -f "$app/Contents/Resources/profiles/bambu-studio/BBL.json" ] \
+    || die "the app bundle has no official Bambu Studio profiles"
   [ -f "$app/Contents/Resources/profiles/orca/Snapmaker.json" ] \
     || die "the app bundle has no shipped profiles (Contents/Resources/profiles/orca)"
 

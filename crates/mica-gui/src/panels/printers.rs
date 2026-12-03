@@ -311,7 +311,7 @@ impl App {
     }
 
     /// The model picture and variant summary ("HF 0.4", "4 tools · 0.4") of a profile.
-    fn profile_look(
+    pub(super) fn profile_look(
         &mut self,
         ctx: &egui::Context,
         vendor: usize,

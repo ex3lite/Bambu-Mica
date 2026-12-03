@@ -170,8 +170,8 @@ fn the_legend_totals_and_layer_are_in_the_sidebar_not_over_the_3d_view() {
     let view = w.app.viewport_rect;
     assert!(probe.page, "Preview opens on the Preview page");
     assert_eq!(w.app.editor.sidebar_probe.topic, "Preview");
-    // Same panel as Prepare: on the right by default, with the rail's Preview item on top.
-    assert!(sidebar.left() >= view.right() - 1., "{sidebar:?} {view:?}");
+    // Prepare and Preview share the default left panel; neither covers the viewport.
+    assert!(sidebar.right() <= view.left() + 1., "{sidebar:?} {view:?}");
     assert_eq!(w.rail().first().map(String::as_str), Some("Preview"));
     assert!(w.rail().iter().any(|t| t == "Quality"));
     assert_eq!(probe.color_by, "Feature");
@@ -222,6 +222,12 @@ fn the_legend_totals_and_layer_are_in_the_sidebar_not_over_the_3d_view() {
         w.app.preview_side.probe.single,
         single.map(|v| crate::preview::legend::single_text(w.app.view.color, v))
     );
+    // The user's right-side preference still moves the whole panel clear of the viewport.
+    w.app.prefs.sidebar_right = true;
+    w.frames(2);
+    let sidebar = w.app.preview_side.probe.sidebar.unwrap();
+    assert!(sidebar.left() >= w.app.viewport_rect.right() - 1.);
+    assert!(sidebar.contains(w.text_at("Color by").expect("Preview legend")));
     // Prepare's rail has no Preview item.
     w.app.preview = false;
     w.frames(2);

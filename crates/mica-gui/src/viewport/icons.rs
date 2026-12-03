@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GLCanvas3D.cpp :: GLCanvas3D::_init_main_toolbar
+// Changes: Rasterise the distributed Studio tool artwork and draw it with Mica button hit-testing.
 
 //! Vector icons for the floating toolbars (the mockup's 16 px line icons), drawn with egui
 //! shapes so they follow the theme and need no image assets.
@@ -237,6 +239,16 @@ impl Metrics {
         }
     }
 
+    /// Studio's main toolbar uses larger glyphs and hit targets than the floating plate
+    /// and preview controls. Keep the three user-selected scales in those proportions.
+    pub fn prepare(mut self) -> Self {
+        self.button += 8.;
+        self.glyph = self.button;
+        self.gap += 1.;
+        self.margin += 2.;
+        self
+    }
+
     /// Outer height of a bar of buttons in an [`theme::overlay_frame`] (1 px border).
     pub fn bar_height(&self) -> f32 {
         self.button + 2. * self.margin + 2.
@@ -308,6 +320,198 @@ fn look(p: &theme::Palette, dark: bool, active: bool, hovered: bool, enabled: bo
     }
 }
 
+/// Upload each Studio SVG once per egui context. Mask icons use the current text color.
+pub(crate) fn studio_icon(
+    painter: &egui::Painter,
+    rect: Rect,
+    name: &'static str,
+    svg: &[u8],
+    tint: Option<Color32>,
+    enabled: bool,
+) {
+    let ctx = painter.ctx();
+    let id = egui::Id::unique(("studio icon", name, tint.is_some(), enabled));
+    let texture = ctx.data_mut(|data| data.get_temp::<egui::TextureHandle>(id));
+    let texture = match texture {
+        Some(texture) => texture,
+        None => {
+            let Ok(mut image) = crate::scene::bed_assets::rasterize_svg_data(svg, 80) else {
+                return;
+            };
+            for rgba in image.rgba.chunks_exact_mut(4) {
+                if tint.is_some() {
+                    rgba[..3].fill(255);
+                } else if !enabled {
+                    let grey = (u16::from(rgba[0]) + u16::from(rgba[1]) + u16::from(rgba[2])) / 3;
+                    rgba[..3].fill(grey as u8);
+                    rgba[3] = (u16::from(rgba[3]) * 45 / 100) as u8;
+                }
+            }
+            let size = [image.width as usize, image.height as usize];
+            let texture = ctx.load_texture(
+                name,
+                egui::ColorImage::from_rgba_unmultiplied(size, &image.rgba),
+                egui::TextureOptions::LINEAR,
+            );
+            ctx.data_mut(|data| data.insert_temp(id, texture.clone()));
+            texture
+        }
+    };
+    painter.image(
+        texture.id(),
+        rect,
+        Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
+        tint.unwrap_or(Color32::WHITE),
+    );
+}
+
+fn studio_tool(icon: Icon, dark: bool) -> Option<(&'static str, &'static [u8])> {
+    macro_rules! file {
+        ($name:literal) => {
+            (
+                $name,
+                include_bytes!(concat!("../../assets/studio-ui/", $name, ".svg")).as_slice(),
+            )
+        };
+    }
+    Some(match icon {
+        Icon::Add => {
+            if dark {
+                file!("toolbar_open_dark")
+            } else {
+                file!("toolbar_open")
+            }
+        }
+        Icon::AddPlate => {
+            if dark {
+                file!("toolbar_add_plate_dark")
+            } else {
+                file!("toolbar_add_plate")
+            }
+        }
+        Icon::Orient => {
+            if dark {
+                file!("toolbar_orient_dark")
+            } else {
+                file!("toolbar_orient")
+            }
+        }
+        Icon::Arrange => {
+            if dark {
+                file!("toolbar_arrange_dark")
+            } else {
+                file!("toolbar_arrange")
+            }
+        }
+        Icon::Move => {
+            if dark {
+                file!("toolbar_move_dark")
+            } else {
+                file!("toolbar_move")
+            }
+        }
+        Icon::Scale => {
+            if dark {
+                file!("toolbar_scale_dark")
+            } else {
+                file!("toolbar_scale")
+            }
+        }
+        Icon::Rotate => {
+            if dark {
+                file!("toolbar_rotate_dark")
+            } else {
+                file!("toolbar_rotate")
+            }
+        }
+        Icon::LayOnFace => {
+            if dark {
+                file!("toolbar_flatten_dark")
+            } else {
+                file!("toolbar_flatten")
+            }
+        }
+        Icon::LayerHeights => {
+            if dark {
+                file!("toolbar_variable_layer_height_dark")
+            } else {
+                file!("toolbar_variable_layer_height")
+            }
+        }
+        Icon::Text => {
+            if dark {
+                file!("toolbar_text_dark")
+            } else {
+                file!("toolbar_text")
+            }
+        }
+        Icon::PaintSupport => {
+            if dark {
+                file!("toolbar_support_dark")
+            } else {
+                file!("toolbar_support")
+            }
+        }
+        Icon::PaintSeam => {
+            if dark {
+                file!("toolbar_seam_dark")
+            } else {
+                file!("toolbar_seam")
+            }
+        }
+        Icon::PaintFuzzy => {
+            if dark {
+                file!("toolbar_fuzzyskin_dark")
+            } else {
+                file!("toolbar_fuzzyskin")
+            }
+        }
+        Icon::BrimEars => {
+            if dark {
+                file!("toolbar_brimears_dark")
+            } else {
+                file!("toolbar_brimears")
+            }
+        }
+        Icon::Mesh | Icon::Boolean => {
+            if dark {
+                file!("toolbar_meshboolean_dark")
+            } else {
+                file!("toolbar_meshboolean")
+            }
+        }
+        Icon::Cut => {
+            if dark {
+                file!("toolbar_cut_dark")
+            } else {
+                file!("toolbar_cut")
+            }
+        }
+        Icon::More => {
+            if dark {
+                file!("more_dark")
+            } else {
+                file!("more")
+            }
+        }
+        Icon::PaintColour => {
+            if dark {
+                file!("mmu_segmentation_dark")
+            } else {
+                file!("mmu_segmentation")
+            }
+        }
+        Icon::Measure => {
+            if dark {
+                file!("toolbar_measure_dark")
+            } else {
+                file!("toolbar_measure")
+            }
+        }
+        _ => return None,
+    })
+}
+
 /// Toolbar icon button (size from [`metrics`]): a bright glyph, a filled and outlined
 /// surface on hover, the accent surface when `active`, a faded glyph when disabled.
 pub fn button(ui: &mut egui::Ui, icon: Icon, active: bool, enabled: bool) -> bool {
@@ -316,14 +520,15 @@ pub fn button(ui: &mut egui::Ui, icon: Icon, active: bool, enabled: bool) -> boo
 
 /// [`button`] with its own tooltip.
 pub fn button_tip(ui: &mut egui::Ui, icon: Icon, tip: &str, active: bool, enabled: bool) -> bool {
-    let response = paint_button(ui, icon, active, enabled, false).on_hover_text(tip);
+    let response =
+        paint_button(ui, icon, active, enabled, false, metrics(ui.ctx())).on_hover_text(tip);
     enabled && response.clicked()
 }
 
 /// [`button_tip`] that hands back its response (to anchor a menu to it); the tooltip hides
 /// while that menu is open.
 pub fn button_response(ui: &mut egui::Ui, icon: Icon, tip: &str, enabled: bool) -> Response {
-    let response = paint_button(ui, icon, false, enabled, false);
+    let response = paint_button(ui, icon, false, enabled, false, metrics(ui.ctx()));
     if egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response)) {
         response
     } else {
@@ -331,16 +536,23 @@ pub fn button_response(ui: &mut egui::Ui, icon: Icon, tip: &str, enabled: bool) 
     }
 }
 
-/// A toolbar button that opens a fly-out (a corner mark says so); the caller shows
-/// the menu from the response. The tooltip hides while the fly-out is open.
-pub fn group_button(
+/// Button on the main Prepare toolbar. A fly-out hides its tooltip while the menu is open.
+pub fn prepare_button(
     ui: &mut egui::Ui,
     icon: Icon,
     tip: &str,
     active: bool,
     enabled: bool,
+    flyout: bool,
 ) -> Response {
-    let response = paint_button(ui, icon, active, enabled, true);
+    let response = paint_button(
+        ui,
+        icon,
+        active,
+        enabled,
+        flyout,
+        metrics(ui.ctx()).prepare(),
+    );
     if egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&response)) {
         response
     } else {
@@ -354,10 +566,10 @@ fn paint_button(
     active: bool,
     enabled: bool,
     flyout: bool,
+    m: Metrics,
 ) -> Response {
     let p = theme::of(ui);
     let dark = ui.visuals().dark_mode;
-    let m = metrics(ui.ctx());
     let sense = if enabled {
         Sense::click()
     } else {
@@ -380,15 +592,13 @@ fn paint_button(
             egui::StrokeKind::Inside,
         );
     }
-    glyph_sized(
-        painter,
-        Rect::from_center_size(rect.center(), Vec2::splat(m.glyph)),
-        icon,
-        l.glyph,
-        m.stroke,
-        m.thin,
-    );
-    if flyout {
+    let glyph = Rect::from_center_size(rect.center(), Vec2::splat(m.glyph));
+    if let Some((name, svg)) = studio_tool(icon, dark) {
+        studio_icon(painter, glyph, name, svg, None, enabled);
+    } else {
+        glyph_sized(painter, glyph, icon, l.glyph, m.stroke, m.thin);
+    }
+    if flyout && icon != Icon::More {
         // A filled triangle tucked into the bottom-right corner: this button opens a menu.
         let inset = (m.radius * 0.45).max(2.5);
         let c = rect.right_bottom() + Vec2::new(-inset, -inset);

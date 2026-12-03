@@ -2,7 +2,8 @@
 // Provenance: adapted
 // Source: orca@8500fcdcca src/slic3r/GUI/GLCanvas3D.cpp :: GLCanvas3D::_init_main_toolbar
 // Source: orca@8500fcdcca src/slic3r/GUI/Gizmos/GLGizmosManager.cpp :: GLGizmosManager::render_overlay
-// Changes: Only the arrangement is taken (a top-centre bar of icon buttons in groups split by
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GLCanvas3D.cpp :: GLCanvas3D::_init_main_toolbar
+// Changes: Add model, Add plate, Orient and Arrange lead the Studio toolbar. Only the arrangement is taken (a top-centre bar of icon buttons in groups split by
 // separators, the less-used tools collapsed when the window is narrow); the groups, the
 // fly-out menus, the fitting between Mica's floating cards and all egui code are original.
 
@@ -24,6 +25,7 @@ use mica_core::painting::PaintKind;
 /// One place in the toolbar.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
+    Assembly,
     Tool(Icon),
     /// A fly-out: the icon it shows while none of its tools is open, and its tools in
     /// sections (separated in the menu).
@@ -41,11 +43,46 @@ const PAINT: &[&[Icon]] = &[&[
     Icon::PaintTexture,
 ]];
 
+/// Studio's expanded main toolbar. The remaining Mica operations stay in More.
+const STUDIO_WIDE: &[Slot] = &[
+    T(Icon::Add),
+    T(Icon::AddPlate),
+    T(Icon::Orient),
+    T(Icon::Arrange),
+    T(Icon::LayerHeights),
+    Sep,
+    T(Icon::Move),
+    T(Icon::Rotate),
+    T(Icon::Scale),
+    T(Icon::LayOnFace),
+    T(Icon::Cut),
+    T(Icon::Boolean),
+    T(Icon::PaintSupport),
+    T(Icon::PaintColour),
+    Group(
+        Icon::More,
+        &[
+            &[Icon::Snap, Icon::Text, Icon::Simplify, Icon::Repair],
+            &[
+                Icon::PaintSeam,
+                Icon::PaintFuzzy,
+                Icon::PaintTexture,
+                Icon::BrimEars,
+            ],
+            &[Icon::Measure, Icon::Section],
+        ],
+    ),
+    Sep,
+    Slot::Assembly,
+];
+
 /// The toolbar from the widest to the narrowest arrangement.
 const LAYOUTS: [&[Slot]; 5] = [
     // Everything in sight but the mesh and painting fly-outs.
     &[
         T(Icon::Add),
+        T(Icon::AddPlate),
+        T(Icon::Orient),
         T(Icon::Arrange),
         Sep,
         T(Icon::Move),
@@ -68,6 +105,8 @@ const LAYOUTS: [&[Slot]; 5] = [
     // Snap to face, the per-object tools and the view tools fold into "more".
     &[
         T(Icon::Add),
+        T(Icon::AddPlate),
+        T(Icon::Orient),
         T(Icon::Arrange),
         Sep,
         T(Icon::Move),
@@ -92,6 +131,8 @@ const LAYOUTS: [&[Slot]; 5] = [
     // Lay on face and Text join them.
     &[
         T(Icon::Add),
+        T(Icon::AddPlate),
+        T(Icon::Orient),
         T(Icon::Arrange),
         Sep,
         T(Icon::Move),
@@ -125,7 +166,7 @@ const LAYOUTS: [&[Slot]; 5] = [
     &[Group(
         Icon::More,
         &[
-            &[Icon::Add, Icon::Arrange],
+            &[Icon::Add, Icon::AddPlate, Icon::Orient, Icon::Arrange],
             &[Icon::Move, Icon::Rotate, Icon::Scale],
             &[Icon::LayOnFace, Icon::Snap, Icon::Cut, Icon::Text],
             &[Icon::Boolean, Icon::Simplify, Icon::Repair],
@@ -142,7 +183,7 @@ const LAYOUTS: [&[Slot]; 5] = [
     )],
 ];
 const MORE_ALL: &[&[Icon]] = &[
-    &[Icon::Arrange],
+    &[Icon::AddPlate, Icon::Orient, Icon::Arrange],
     &[Icon::LayOnFace, Icon::Snap, Icon::Cut, Icon::Text],
     &[Icon::Boolean, Icon::Simplify, Icon::Repair],
     &[
@@ -159,11 +200,6 @@ const MORE_ALL: &[&[Icon]] = &[
 /// Distance from the view's edges and between the toolbar and a card.
 const EDGE: f32 = 14.;
 const CLEAR: f32 = 10.;
-/// What the object list and the tool card take from the top edge (their usual widths), kept
-/// clear whenever the plate has objects so the toolbar does not change as the selection does.
-const LIST_RESERVE: f32 = 240.;
-const CARD_RESERVE: f32 = 300.;
-
 /// The toolbar's outer width for `slots` at the size `m`.
 fn width(slots: &[Slot], m: &Metrics) -> f32 {
     let items: f32 = slots
@@ -312,6 +348,17 @@ impl Viewport {
         match icon {
             Icon::Add => actions.push(Action::Open),
             Icon::Arrange => actions.push(Action::Arrange),
+            Icon::AddPlate => actions.push(Action::AddPlate),
+            Icon::Orient => {
+                if scene.selected.is_some() {
+                    actions.push(Action::Command {
+                        index: scene.selected,
+                        command: Command::AutoOrient,
+                    });
+                } else if let Some(plate) = scene.plates.iter().find(|plate| plate.current) {
+                    actions.push(Action::PlateOrient(plate.index));
+                }
+            }
             Icon::LayOnFace => {
                 self.lay_on_face = !self.lay_on_face;
                 self.measure_on = false;
@@ -385,32 +432,40 @@ impl Viewport {
         &self,
         ui: &egui::Ui,
         rect: Rect,
-        scene: &Scene<'_>,
-    ) -> (usize, Pos2, Align2) {
+        studio: bool,
+    ) -> (&'static [Slot], Metrics, Pos2, Align2) {
         let own = ui.scope_id().with("viewport toolbar");
-        let top = rect.top() + EDGE;
-        let mut blocked: Vec<(f32, f32)> = ui.ctx().memory(|m| {
+        let top = rect.top();
+        let blocked: Vec<(f32, f32)> = ui.ctx().memory(|m| {
             m.areas()
                 .visible_layer_ids()
                 .into_iter()
                 .filter(|l| l.order == egui::Order::Middle && l.id != own)
                 .filter_map(|l| m.area_rect(l.id))
                 // The cards hang from the top edge, as the toolbar does.
-                .filter(|r| (r.top() - top).abs() < 1. && r.width() > 0.)
+                .filter(|r| r.top() < top + 36. && r.bottom() > top && r.width() > 0.)
                 .map(|r| (r.left() - CLEAR, r.right() + CLEAR))
                 .collect()
         });
-        if !scene.objects.is_empty() {
-            blocked.push((f32::MIN, rect.left() + EDGE + LIST_RESERVE + CLEAR));
-            blocked.push((rect.right() - EDGE - CARD_RESERVE - CLEAR, f32::MAX));
+        let m = icons::metrics(ui.ctx()).prepare();
+        if studio {
+            let full = Metrics {
+                gap: m.gap + 5.5,
+                sep: m.sep + 3.,
+                ..m
+            };
+            let w = width(STUDIO_WIDE, &full);
+            let free = free_spans(rect.left() + 34., rect.right() - 7., &blocked);
+            if let Some((_, end)) = free.iter().rev().find(|(lo, hi)| hi - lo >= w) {
+                return (STUDIO_WIDE, full, Pos2::new(*end, top), Align2::RIGHT_TOP);
+            }
         }
         let free = free_spans(rect.left() + EDGE, rect.right() - EDGE, &blocked);
-        match fit(&free, rect.center().x, &icons::metrics(ui.ctx())) {
-            Some((level, x)) => (level, Pos2::new(x, top), Align2::CENTER_TOP),
-            // Too narrow even for one button (the cards meet): the single button in the
-            // bottom-left corner, above the axis triad, where nothing floats.
+        match fit(&free, rect.center().x, &m) {
+            Some((level, x)) => (LAYOUTS[level], m, Pos2::new(x, top), Align2::CENTER_TOP),
             None => (
-                LAYOUTS.len() - 1,
+                LAYOUTS[LAYOUTS.len() - 1],
+                m,
                 Pos2::new(rect.left() + EDGE, rect.bottom() - 100.),
                 Align2::LEFT_BOTTOM,
             ),
@@ -424,8 +479,7 @@ impl Viewport {
         scene: &Scene<'_>,
         actions: &mut Vec<Action>,
     ) {
-        let (level, pos, pivot) = self.toolbar_layout(ui, rect, scene);
-        let slots = LAYOUTS[level];
+        let (slots, m, pos, pivot) = self.toolbar_layout(ui, rect, scene.bed.is_bambu());
         let mut pressed = None;
         let bar = egui::Area::new(ui.scope_id().with("viewport toolbar"))
             .order(egui::Order::Middle)
@@ -433,14 +487,15 @@ impl Viewport {
             .pivot(pivot)
             .show(ui.ctx(), |ui| {
                 let p = theme::of(ui);
-                let m = icons::metrics(ui.ctx());
                 theme::overlay_frame(ui)
+                    .corner_radius(0.)
                     .inner_margin(egui::Margin::same(m.margin as i8))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = m.gap;
                             for slot in slots {
                                 match *slot {
+                                    Slot::Assembly => assembly_overview(ui, scene, m.button),
                                     Sep => {
                                         let (sep, _) = ui.allocate_exact_size(
                                             Vec2::new(m.sep, m.button),
@@ -462,13 +517,17 @@ impl Viewport {
                                     }
                                     T(icon) => {
                                         let state = Self::tool_state(icon, scene);
-                                        if icons::button_tip(
+                                        if icons::prepare_button(
                                             ui,
                                             icon,
                                             &tip(icon, state),
                                             self.tool_active(icon, scene),
                                             state.is_ok(),
-                                        ) {
+                                            false,
+                                        )
+                                        .clicked()
+                                            && state.is_ok()
+                                        {
                                             pressed = Some(icon);
                                         }
                                     }
@@ -501,7 +560,7 @@ impl Viewport {
             "Add: a model file ({}), a text, or a ready-made shape",
             Icon::Add.shortcut()
         );
-        let response = icons::group_button(ui, Icon::Add, &tip, false, enabled);
+        let response = icons::prepare_button(ui, Icon::Add, &tip, false, enabled, true);
         if std::mem::take(&mut self.open_add_menu) {
             egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&response));
         }
@@ -579,7 +638,14 @@ impl Viewport {
                 format!("{}: {}", icon.text().0, names.join(", "))
             }
         };
-        let response = icons::group_button(ui, open.unwrap_or(icon), &tip, open.is_some(), enabled);
+        let response = icons::prepare_button(
+            ui,
+            open.unwrap_or(icon),
+            &tip,
+            open.is_some(),
+            enabled,
+            true,
+        );
         let mut picked = None;
         egui::Popup::menu(&response).gap(8.).show(|ui| {
             ui.set_width(icons::MENU_W);
@@ -600,6 +666,55 @@ impl Viewport {
             }
         });
         picked
+    }
+}
+
+/// Inspect the assembly placements stored in Studio and Orca project files.
+fn assembly_overview(ui: &mut egui::Ui, scene: &Scene<'_>, size: f32) {
+    let enabled = scene.objects.iter().any(|o| o.assembly.is_some());
+    let sense = if enabled {
+        egui::Sense::click()
+    } else {
+        egui::Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), sense);
+    let dark = ui.visuals().dark_mode;
+    let (name, svg) = if dark {
+        (
+            "toolbar_assemble_dark",
+            include_bytes!("../../assets/studio-ui/toolbar_assemble_dark.svg").as_slice(),
+        )
+    } else {
+        (
+            "toolbar_assemble",
+            include_bytes!("../../assets/studio-ui/toolbar_assemble.svg").as_slice(),
+        )
+    };
+    icons::studio_icon(ui.painter(), rect, name, svg, None, enabled);
+    let response = response.on_hover_text(if enabled {
+        "Assembly overview"
+    } else {
+        "This project has no assembly placements"
+    });
+    if enabled {
+        egui::Popup::menu(&response).show(|ui| {
+            ui.strong("Assembly placements");
+            egui::ScrollArea::vertical()
+                .max_height(280.)
+                .show(ui, |ui| {
+                    for (name, transform) in scene
+                        .objects
+                        .iter()
+                        .filter_map(|o| o.assembly.map(|m| (&o.name, m)))
+                    {
+                        let pos = transform.w_axis;
+                        ui.label(format!(
+                            "{name}    X {:.1}  Y {:.1}  Z {:.1} mm",
+                            pos.x, pos.y, pos.z
+                        ));
+                    }
+                });
+        });
     }
 }
 
@@ -636,7 +751,7 @@ pub(super) fn icon_for(tool: crate::keymap::Tool) -> Option<Icon> {
         .flat_map(|slot| match slot {
             Group(_, sections) => sections.iter().flat_map(|s| s.iter()).copied().collect(),
             T(icon) => vec![*icon],
-            Sep => vec![],
+            Sep | Slot::Assembly => vec![],
         })
         .find(|i| i.act() == Some(crate::keymap::Act::Tool(tool)))
 }
@@ -678,6 +793,7 @@ pub(super) fn availability(icon: Icon, s: &Plate) -> Result<(), &'static str> {
         Err(SELECT_FIRST)
     };
     match icon {
+        Icon::Orient if s.plate_objects == 0 => Err(ADD_FIRST),
         Icon::Arrange | Icon::Measure if !s.any_object => Err(ADD_FIRST),
         // Snap to face picks its pieces with clicks: no selection needed.
         Icon::Snap if s.plate_objects == 0 => Err(ADD_FIRST),
@@ -801,7 +917,7 @@ mod tests {
             .flat_map(|s| match *s {
                 T(i) => vec![i],
                 Group(_, sections) => sections.iter().flat_map(|s| s.iter().copied()).collect(),
-                Sep => vec![],
+                Sep | Slot::Assembly => vec![],
             })
             .collect();
         out.sort_by_key(|i| format!("{i:?}"));
@@ -811,10 +927,15 @@ mod tests {
     #[test]
     fn every_layout_has_every_tool_once() {
         let all = tools(LAYOUTS[0]);
-        assert_eq!(all.len(), 21);
+        assert_eq!(all.len(), 23);
         let mut dedup = all.clone();
         dedup.dedup();
         assert_eq!(dedup, all, "a tool appears twice");
+        assert_eq!(
+            tools(STUDIO_WIDE),
+            all,
+            "Studio's More menu keeps every command"
+        );
         for (n, layout) in LAYOUTS.iter().enumerate() {
             assert_eq!(tools(layout), all, "layout {n}");
         }
@@ -858,26 +979,23 @@ mod tests {
     #[test]
     fn every_tool_with_a_key_shows_it() {
         for icon in tools(LAYOUTS[0]) {
-            if !matches!(icon, Icon::Simplify | Icon::Repair | Icon::Section) {
+            if !matches!(
+                icon,
+                Icon::Simplify | Icon::Repair | Icon::Section | Icon::AddPlate
+            ) {
                 assert!(!icon.shortcut().is_empty(), "{icon:?} has no shortcut");
                 assert!(icon.tooltip().contains(&icon.shortcut()), "{icon:?}");
             }
         }
     }
 
-    /// The toolbar level for a `window` px wide window (default 370 px sidebar) with the
-    /// object list and the tool card: the layout fits between them.
+    /// Fit with the default sidebar and no active tool panel.
     fn level_at(window: f32, m: &Metrics) -> usize {
-        let view = window - 370.;
-        let blocked = [
-            (f32::MIN, EDGE + LIST_RESERVE + CLEAR),
-            (view - EDGE - CARD_RESERVE - CLEAR, f32::MAX),
-        ];
-        let free = free_spans(EDGE, view - EDGE, &blocked);
+        let view = window - crate::state::Window::default().sidebar_width;
+        let free = free_spans(EDGE, view - EDGE, &[]);
         let (level, x) = fit(&free, view / 2., m).expect("fits");
         let w = width(LAYOUTS[level], m);
-        assert!(x - w / 2. >= EDGE + LIST_RESERVE + CLEAR, "{window}");
-        assert!(x + w / 2. <= view - EDGE - CARD_RESERVE - CLEAR, "{window}");
+        assert!(x - w / 2. >= EDGE && x + w / 2. <= view - EDGE);
         level
     }
 
@@ -888,7 +1006,7 @@ mod tests {
         let windows = [1100., 1280., 1440., 1710., 1920., 2560.];
         let mut previous: Option<Vec<usize>> = None;
         for size in SIZES {
-            let m = Metrics::of(size);
+            let m = Metrics::of(size).prepare();
             let levels: Vec<usize> = windows.iter().map(|&w| level_at(w, &m)).collect();
             assert!(
                 levels.windows(2).all(|l| l[1] <= l[0]),
@@ -907,23 +1025,20 @@ mod tests {
     /// The levels each size gets at the common window widths.
     #[test]
     fn levels_per_size() {
-        let at = |size, window| level_at(window, &Metrics::of(size));
+        let at = |size, window| level_at(window, &Metrics::of(size).prepare());
         use icons::ToolbarSize::{Compact, Large, Normal};
-        // Compact: as before the sizes existed (Snap to face took the room at 1440).
-        assert_eq!(at(Compact, 1280.), 2);
-        assert_eq!(at(Compact, 1440.), 1);
-        assert_eq!(at(Compact, 1920.), 0);
-        // Normal: the gizmos and "more" at 1280, everything but the per-object and view tools
-        // at 1440, everything at 1710 (a 15-inch laptop at full width).
-        assert_eq!(at(Normal, 1280.), 3);
-        assert_eq!(at(Normal, 1440.), 1);
-        assert_eq!(at(Normal, 1710.), 0);
-        assert_eq!(at(Normal, 1920.), 0);
-        // Large.
-        assert_eq!(at(Large, 1280.), 3);
-        assert_eq!(at(Large, 1440.), 3);
-        assert_eq!(at(Large, 1710.), 1);
-        assert_eq!(at(Large, 1920.), 0);
+        for size in [Compact, Normal, Large] {
+            let m = Metrics::of(size).prepare();
+            for w in [1100., 1280., 1440., 1710., 1920.] {
+                let level = at(size, w);
+                let free = w - crate::state::Window::default().sidebar_width - 2. * EDGE;
+                assert!(width(LAYOUTS[level], &m) <= free);
+                if level > 0 {
+                    assert!(width(LAYOUTS[level - 1], &m) > free);
+                }
+            }
+        }
+        assert_eq!(at(Normal, 1440.), 0);
     }
 
     #[test]

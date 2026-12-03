@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/PartPlate.cpp :: PartPlateList::render_grid, PartPlateList::calc_gridlines
+// Changes: Calculates the two grid widths and printable border in the fragment shader.
 // The drawn (fallback) bed and flat bed geometry. params.z selects the pass:
 //   1 bed surface: color = plate colour, warning.rgb = minor grid colour, extra.xy = plate
 //     origin, extra.w = minor grid step in mm; color.a < 1 draws it see-through (from below).
@@ -27,6 +29,16 @@ fn grid_line(local: vec2<f32>, step: f32, aa: vec2<f32>) -> f32 {
         return vec4(mix(u.color.rgb * 0.55, u.color.rgb, stripe), u.color.a);
     }
     let aa = max(fwidth(local), vec2(0.02));
+    if u.params.z == 4u {
+        // Coverage of Studio's one-pixel minor and two-pixel major lines on the printable
+        // polygon. The transparent gaps reveal the geometry or the exclusion area below.
+        let pixel = aa * u.warning.z;
+        let minor = grid_line(local, u.extra.w, pixel);
+        let major = grid_line(local, u.extra.z, pixel * 2.0);
+        let edge = min(local, u.warning.xy - local) / pixel;
+        let border = 1.0 - smoothstep(0.0, 1.0, min(edge.x, edge.y));
+        return vec4(u.color.rgb, u.color.a * max(border, max(minor, major)));
+    }
     let line = grid_line(local, u.extra.w, aa * 1.1);
     let c = mix(u.color.rgb, u.warning.rgb, line);
     return vec4(c, u.color.a);

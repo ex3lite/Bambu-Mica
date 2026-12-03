@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/Plater.cpp :: Plater::priv
+// Changes: Start the settings dock on the left at the Studio working width, with light Prepare and Quality selected. Read saved choices normally.
 
 //! Persistent GUI state: the Mica config file (TOML) with the remembered printer, presets,
 //! window size, recent files and preferences. No secrets are ever written here.
@@ -49,7 +51,7 @@ pub struct Prefs {
     pub expanded_sections: Vec<String>,
     /// Set once the PrusaSlicer / Orca installation has been scanned on first run.
     pub detected: bool,
-    /// The settings sidebar sits at the right edge of the window (the default) or the left.
+    /// The settings sidebar sits at the right edge of the window when explicitly selected.
     pub sidebar_right: bool,
     /// How big the 3D view's floating toolbar and plate bar are (Settings › General).
     pub toolbar_size: ToolbarSize,
@@ -236,7 +238,7 @@ impl Default for Window {
         Self {
             width: 1440.,
             height: 900.,
-            sidebar_width: 370.,
+            sidebar_width: 510.,
             tree_height: 300.,
             library_detail_width: 320.,
         }
@@ -254,13 +256,13 @@ impl Default for Prefs {
             auto_slice: false,
             auto_slice_delay_ms: DEFAULT_AUTO_SLICE_DELAY_MS,
             advanced: false,
-            theme: "dark".into(),
-            settings_topic: "Essentials".into(),
+            theme: "light".into(),
+            settings_topic: "Quality".into(),
             preferences_tab: "general".into(),
             collapsed_sections: vec![],
             expanded_sections: vec![],
             detected: false,
-            sidebar_right: true,
+            sidebar_right: false,
             recent_limit: DEFAULT_RECENT,
             defaults: Defaults::default(),
             perspective: true,
@@ -618,11 +620,11 @@ mod tests {
         let (mut b, _, mut b_saved) = Prefs::load_tracked(&path);
         a.welcome_seen = true;
         a.save_merged(&path, &mut a_saved).unwrap();
-        b.theme = "light".into();
+        b.theme = "dark".into();
         b.save_merged(&path, &mut b_saved).unwrap();
         let (p, _) = Prefs::load(&path);
         assert!(p.welcome_seen);
-        assert_eq!(p.theme, "light");
+        assert_eq!(p.theme, "dark");
         // An old format file is brought up to date by the first save.
         std::fs::write(&path, "format = 1\nauto_slice = true\n").unwrap();
         let (c, _, mut c_saved) = Prefs::load_tracked(&path);
@@ -659,7 +661,7 @@ mod tests {
     #[test]
     fn auto_slice_is_opt_in_and_old_files_reset_it_once() {
         assert!(!Prefs::default().auto_slice);
-        assert!(Prefs::default().sidebar_right);
+        assert!(!Prefs::default().sidebar_right);
         // A format 1 file (auto-slice defaulted to on) comes back with it off, once.
         let old = Prefs::from_toml("format = 1\nauto_slice = true\n").unwrap();
         assert!(!old.auto_slice);
@@ -667,12 +669,12 @@ mod tests {
         // A format 2 file keeps the user's explicit choice, and the sidebar side.
         let p = Prefs {
             auto_slice: true,
-            sidebar_right: false,
+            sidebar_right: true,
             ..Default::default()
         };
         let again = Prefs::from_toml(&p.to_toml()).unwrap();
         assert!(again.auto_slice);
-        assert!(!again.sidebar_right);
+        assert!(again.sidebar_right);
     }
 
     #[test]
@@ -719,18 +721,18 @@ mod tests {
     }
 
     #[test]
-    fn first_run_is_dark_and_the_choice_persists() {
+    fn first_run_is_light_and_the_choice_persists() {
         use crate::theme::Mode;
-        assert_eq!(Mode::from_name(&Prefs::default().theme), Mode::Dark);
+        assert_eq!(Mode::from_name(&Prefs::default().theme), Mode::Light);
         // A file written by an older build with `theme = "system"` still starts dark.
         let old = Prefs::from_toml("theme = \"system\"\n").unwrap();
         assert_eq!(Mode::from_name(&old.theme), Mode::Dark);
         let p = Prefs {
-            theme: Mode::Light.name().into(),
+            theme: Mode::Dark.name().into(),
             ..Default::default()
         };
         let again = Prefs::from_toml(&p.to_toml()).unwrap();
-        assert_eq!(Mode::from_name(&again.theme), Mode::Light);
+        assert_eq!(Mode::from_name(&again.theme), Mode::Dark);
     }
 
     #[test]

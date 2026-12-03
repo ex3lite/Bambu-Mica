@@ -11,6 +11,7 @@ pub mod flatten;
 pub mod gizmo;
 pub mod icons;
 pub mod measure;
+mod navigator;
 pub mod orbit;
 mod plate_bar;
 pub mod plate_tags;
@@ -660,6 +661,17 @@ impl Viewport {
     /// Frames the current plate (or all plates with `all`). In Preview (`preview`) the view
     /// shows the current plate's bed alone ([`Scene::one_plate`]), so that bed is framed,
     /// also for `all`, without the strip in front of it.
+    /// Same camera reset as Studio's Ctrl/Cmd+0. A subsequent named view preserves the fit.
+    pub fn reset_plate_camera(&mut self, bed: &Bed, plates: &[Plate], aspect: f32) {
+        let origin = plates
+            .iter()
+            .find(|plate| plate.current)
+            .map_or(Vec2::ZERO, |plate| plate.origin);
+        let (min, max) = plates::plate_bounds(bed, origin);
+        self.camera.top_front();
+        self.camera.fit_bed(min, max, aspect);
+    }
+
     pub fn fit_plate(
         &mut self,
         bed: &Bed,
@@ -669,8 +681,11 @@ impl Viewport {
         preview: bool,
     ) {
         let (min, max) = Self::plate_framing(bed, plates, all, preview);
-        // Fit the plate footprint plus a third of the height so the bed fills the view.
-        self.camera.fit(min, max.with_z(max.z * 0.35), aspect);
+        if plates.len() == 1 && !preview {
+            self.camera.fit_bed(min, max, aspect);
+        } else {
+            self.camera.fit(min, max.with_z(max.z * 0.35), aspect);
+        }
     }
     /// The box [`Self::fit_plate`] frames.
     pub fn plate_framing(bed: &Bed, plates: &[Plate], all: bool, preview: bool) -> (Vec3, Vec3) {
@@ -874,6 +889,9 @@ impl Viewport {
         use crate::keymap::{Act, Tool, ZOOM_STEP, toggled};
         for &act in keys {
             match act {
+                Act::Camera(0) if scene.bed.is_bambu() => {
+                    self.reset_plate_camera(scene.bed, scene.plates, aspect);
+                }
                 Act::Camera(n) => self.camera.preset(n as usize),
                 Act::ZoomFit { all } => {
                     if let (Some(i), false) = (scene.selected, all)
@@ -1651,6 +1669,7 @@ impl Viewport {
                     scene.bed.center() + origin.extend(0.)
                 })
         };
+        let studio_pivot = scene.bed.is_bambu().then(&usual_pivot);
         if let Drag::Paint { index, last } = self.drag
             && let Some(p) = pointer
             && last.is_none_or(|(at, _)| at != p)
@@ -2191,7 +2210,7 @@ impl Viewport {
                 &plate_tags::Options {
                     dark,
                     hovered_plate: self.hovered_plate,
-                    tools: scene.preview.is_none(),
+                    tools: scene.preview.is_none() && !scene.previewing,
                     editable: scene.editable,
                 },
                 rect,
@@ -2271,22 +2290,13 @@ impl Viewport {
             rect,
             camera: &self.camera,
         };
-        let (zone, picks) = self.plate_labels(ui, &gp, &scene, &mut actions);
+        let (zone, picks) = self.plate_labels(ui, &scene, &mut actions);
         self.plate_hover_zone = zone;
-        for (index, pick, name) in picks {
-            // As `pick`, field by field (the painter borrows the camera).
+        for (index, pick) in picks {
             match pick {
                 None => {
                     actions.push(Action::SelectPlate(index));
                     self.open_plate_menu = true;
-                }
-                Some(crate::plate_menu::PlateCommand::Rename) => {
-                    actions.push(Action::SelectPlate(index));
-                    self.plate_rename = Some(PlateRename {
-                        index,
-                        text: name,
-                        focus: true,
-                    });
                 }
                 Some(crate::plate_menu::PlateCommand::Reorder) => self.open_plate_list = true,
                 Some(c) => actions.push(Action::Plate(index, c)),
@@ -2557,7 +2567,7 @@ impl Viewport {
                 true,
             );
         }
-        if scene.objects.is_empty() && scene.preview.is_none() {
+        if scene.objects.is_empty() && scene.preview.is_none() && !scene.bed.is_bambu() {
             let open = ctx.format_shortcut(&egui::KeyboardShortcut::new(
                 egui::Modifiers::COMMAND,
                 Key::O,
@@ -2579,13 +2589,24 @@ impl Viewport {
             );
         }
         self.hint(ui, rect, &scene);
-        // Axis triad, bottom left.
-        let triad_rect = Rect::from_min_size(
-            Pos2::new(rect.left() + 10., rect.bottom() - 86.),
-            EVec2::splat(76.),
-        );
-        if let Some(preset) = axes::triad(ui, triad_rect, &self.camera) {
-            self.camera.preset(preset);
+        if let Some(pivot) = studio_pivot {
+            if navigator::show(ui, rect, &mut self.camera, pivot) {
+                self.camera.top_front();
+                self.shortcuts(
+                    &[crate::keymap::Act::ZoomFit { all: false }],
+                    &scene,
+                    aspect,
+                    &mut actions,
+                );
+            }
+        } else {
+            let triad_rect = Rect::from_min_size(
+                Pos2::new(rect.left() + 10., rect.bottom() - 86.),
+                EVec2::splat(76.),
+            );
+            if let Some(preset) = axes::triad(ui, triad_rect, &self.camera) {
+                self.camera.preset(preset);
+            }
         }
         // Preview with several plates: the plate list at the left edge replaces the plate bar.
         let plate_list = (scene.preview.is_some() || scene.previewing) && scene.plates.len() > 1;
@@ -2594,8 +2615,14 @@ impl Viewport {
             if !scene.previewing {
                 self.toolbar(ui, rect, &scene, &mut actions);
             }
-            if !plate_list {
+            // The Studio toolbar adds plates and the plate itself carries its actions.
+            // Keep the project navigator for multiple plates and the active rename field.
+            if !plate_list
+                && (!scene.bed.is_bambu() || scene.plates.len() > 1 || self.plate_rename.is_some())
+            {
                 self.plate_bar(ui, rect, &scene, &mut actions);
+            } else {
+                self.plate_probe = Default::default();
             }
             self.totals_card(ui, rect, &scene);
         } else {
@@ -3215,6 +3242,8 @@ impl Viewport {
             return;
         } else if scene.outdated {
             ("out of date · slice again".into(), None)
+        } else if scene.bed.is_bambu() && !scene.previewing {
+            return;
         } else {
             ("not sliced yet".into(), None)
         };
@@ -3286,17 +3315,15 @@ impl Viewport {
     fn plate_labels(
         &self,
         ui: &mut egui::Ui,
-        _gp: &gizmo::Painter<'_>,
         scene: &Scene<'_>,
         actions: &mut Vec<Action>,
     ) -> (
         Option<(usize, Rect)>,
-        Vec<(usize, Option<crate::plate_menu::PlateCommand>, String)>,
+        Vec<(usize, Option<crate::plate_menu::PlateCommand>)>,
     ) {
         use plate_tags::{PlateTool, TagKind};
         let mut picks = vec![];
-        if scene.plates.len() < 2 {
-            // A single plate needs no tag; the plate bar names it.
+        if self.plate_tags.is_empty() {
             return (None, picks);
         }
         let mut zone = None;
@@ -3306,14 +3333,13 @@ impl Viewport {
                 .iter()
                 .filter(|t| t.plate == plate.index)
                 .collect();
-            let full_name = plate
-                .name
-                .clone()
-                .unwrap_or_else(|| crate::plates::default_name(plate.index));
             let info = crate::plate_menu::PlateMenuInfo {
                 index: plate.index,
                 count: scene.plates.len(),
-                name: full_name.clone(),
+                name: plate
+                    .name
+                    .clone()
+                    .unwrap_or_else(|| crate::plates::default_name(plate.index)),
                 locked: plate.locked,
                 objects: plate.objects,
                 editable: scene.editable,
@@ -3345,17 +3371,28 @@ impl Viewport {
                     ui.scope_id().with(("plate tag", plate.index, tag.kind)),
                     sense,
                 );
-                let button = matches!(tag.kind, TagKind::Tool(_) | TagKind::Rename);
+                let button = matches!(
+                    tag.kind,
+                    TagKind::Tool(_) | TagKind::DeletePlate | TagKind::Rename
+                );
                 if tag.hovered && tag.enabled && button {
                     ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
                 }
                 let label = match tag.kind {
+                    TagKind::DeletePlate if scene.plates.len() == 1 => {
+                        label.on_hover_text("At least one plate is required")
+                    }
+                    TagKind::DeletePlate => label.on_hover_text("Remove plate"),
                     TagKind::Tool(t) => label.on_hover_text(t.tip(plate.locked)),
                     TagKind::Rename => label.on_hover_text("Rename plate"),
                     _ => label.on_hover_text(&tip),
                 };
                 if label.clicked() {
                     match tag.kind {
+                        TagKind::DeletePlate => actions.push(Action::Plate(
+                            plate.index,
+                            crate::plate_menu::PlateCommand::Delete,
+                        )),
                         TagKind::Tool(PlateTool::Arrange) => {
                             actions.push(Action::PlateArrange(plate.index))
                         }
@@ -3369,21 +3406,17 @@ impl Viewport {
                             plate.index,
                             crate::plate_menu::PlateCommand::Settings,
                         )),
-                        TagKind::Tool(PlateTool::More) => {
-                            picks.push((plate.index, None, full_name.clone()))
+                        TagKind::Tool(PlateTool::More) => picks.push((plate.index, None)),
+                        TagKind::Rename => {
+                            picks.push((plate.index, Some(crate::plate_menu::PlateCommand::Rename)))
                         }
-                        TagKind::Rename => picks.push((
-                            plate.index,
-                            Some(crate::plate_menu::PlateCommand::Rename),
-                            full_name.clone(),
-                        )),
                         _ if !plate.current => actions.push(Action::SelectPlate(plate.index)),
                         _ => {}
                     }
                 }
                 label.context_menu(|ui| {
                     if let Some(c) = crate::plate_menu::plate_menu(ui, &info) {
-                        picks.push((plate.index, Some(c), full_name.clone()));
+                        picks.push((plate.index, Some(c)));
                     }
                 });
             }

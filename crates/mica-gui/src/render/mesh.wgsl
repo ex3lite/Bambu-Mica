@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 resources/shaders/140/hotbed.vs :: main
+// Changes: WGSL physical sheet lighting using camera-relative lights in world coordinates.
 // Objects and the bed sheet model: flat per-triangle normals from derivatives, key + fill +
 // hemisphere lighting. params.x flags: 1 hovered, 2 warning stripes over the whole object (its
 // skirt or brim does not fit), 16 a section cap (flat, hatched), 32 the object reaches outside
@@ -18,6 +20,14 @@ struct Output { @builtin(position) clip: vec4<f32>, @location(0) world: vec3<f32
 @fragment fn fs(o: Output) -> @location(0) vec4<f32> {
     if clipped(o.world) { discard; }
     let n = normalize(cross(dpdx(o.world), dpdy(o.world)));
+    if (u.params.x & 64u) != 0u {
+        let v = normalize(u.eye.xyz - o.world);
+        let normal = select(-n, n, dot(n, v) > 0.0);
+        let diffuse = 0.3 + 0.48 * max(dot(normal, u.light.xyz), 0.0)
+                          + 0.18 * max(dot(normal, u.warning.xyz), 0.0);
+        let specular = 0.075 * pow(max(dot(v, reflect(-u.light.xyz, normal)), 0.0), 20.0);
+        return vec4(u.color.rgb * diffuse + vec3(specular), 1.0);
+    }
     var albedo = u.color.rgb;
     if (u.params.x & 16u) != 0u {
         // A section cap: the cut face, flat-lit with fine diagonal hatching.

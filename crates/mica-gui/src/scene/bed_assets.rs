@@ -6,6 +6,11 @@
 // Source: prusaslicer@b028299c77 src/slic3r/GUI/3DBed.cpp :: Bed3D::render_texture
 // Source: prusaslicer@b028299c77 src/libslic3r/Preset.cpp :: PresetUtils::system_printer_bed_model
 // Source: prusaslicer@b028299c77 resources/shaders/110/printbed.fs
+// Source: bambustudio@23a3375893 src/slic3r/GUI/3DBed.cpp :: Bed3D::update_model_offset
+// Source: bambustudio@23a3375893 src/slic3r/GUI/3DBed.cpp :: Bed3D::Axes::render
+// Source: bambustudio@23a3375893 src/slic3r/GUI/PartPlate.cpp :: PartPlateList::init_bed_type_info, PartPlateList::generate_exclude_polygon, PartPlate::render_logo
+// Source: bambustudio@23a3375893 src/slic3r/GUI/Plater.cpp :: Plater::set_bed_shape
+// Changes: Sheet-specific placement metadata selects printer-space meshes and physical decals.
 // Changes: Rust; the printer's bed model (STL) and texture (SVG) are looked up at runtime in
 // the pinned upstream checkouts and the installed PrusaSlicer / OrcaSlicer apps; the SVG is
 // rasterised once with resvg instead of nanosvg + GL compression; the
@@ -27,7 +32,10 @@
 
 use glam::{Vec2, Vec3};
 use mica_core::mesh::TriangleMesh;
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+};
 
 /// Height of the texture quad (PrusaSlicer `GROUND_Z`).
 pub const GROUND_Z: f32 = -0.02;
@@ -43,6 +51,9 @@ pub const SEE_THROUGH_ALPHA: f32 = 0.5;
 pub struct AssetFiles {
     pub model: Option<PathBuf>,
     pub texture: Option<PathBuf>,
+    /// A sibling placement file identifies a Studio mesh authored in printer coordinates.
+    pub layout: Option<PathBuf>,
+    pub marking_profile: MarkingProfile,
 }
 impl AssetFiles {
     #[cfg(test)]
@@ -121,8 +132,30 @@ pub fn find_in(roots: &[PathBuf], file: &str) -> Option<PathBuf> {
 /// Resolves the model and texture named by a printer model section. Either may be missing;
 /// a texture that is not an SVG/PNG, or a model that is not an STL, is ignored like PrusaSlicer
 /// ignores it.
-pub fn resolve(vendor: &str, model: Option<&str>, texture: Option<&str>) -> AssetFiles {
-    let roots = asset_roots(vendor);
+pub fn resolve_for_profile(
+    vendor: &str,
+    model: Option<&str>,
+    texture: Option<&str>,
+    profile_directory: Option<&Path>,
+) -> AssetFiles {
+    let mut roots = Vec::new();
+    if let Some(dir) = std::env::var_os("MICA_BED_ASSETS") {
+        roots.push(PathBuf::from(dir));
+    }
+    // A profile may use the same filename for two differently authored STL files.
+    // Keep Studio's geometry and its placement description together.
+    if let Some(dir) = mica_profiles::vendor_profiles::bundled_root() {
+        roots.push(dir.join("studio-bed").join(vendor));
+    }
+    if option_env!("MICA_PACKAGED").is_none() {
+        roots.push(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("assets/studio-bed")
+                .join(vendor),
+        );
+    }
+    roots.extend(profile_directory.map(Path::to_owned));
+    roots.extend(asset_roots(vendor));
     resolve_in(&roots, model, texture)
 }
 pub fn resolve_in(roots: &[PathBuf], model: Option<&str>, texture: Option<&str>) -> AssetFiles {
@@ -132,13 +165,27 @@ pub fn resolve_in(roots: &[PathBuf], model: Option<&str>, texture: Option<&str>)
             .and_then(|e| e.to_str())
             .is_some_and(|e| exts.iter().any(|x| e.eq_ignore_ascii_case(x)))
     };
-    AssetFiles {
-        model: model
-            .filter(|m| ext_is(m, &["stl"]))
-            .and_then(|m| find_in(roots, m)),
-        texture: texture
+    let model = model
+        .filter(|m| ext_is(m, &["stl"]))
+        .and_then(|m| find_in(roots, m));
+    let layout = model
+        .as_deref()
+        .map(|p| p.with_extension("plate.json"))
+        .filter(|p| p.is_file());
+    // Plater::set_bed_shape clears the stock BBL logo for native system sheets. A
+    // user-selected bed_custom_texture may still be applied over the whole physical sheet.
+    let texture = if layout.is_some() {
+        None
+    } else {
+        texture
             .filter(|t| ext_is(t, &["svg"]))
-            .and_then(|t| find_in(roots, t)),
+            .and_then(|t| find_in(roots, t))
+    };
+    AssetFiles {
+        model,
+        layout,
+        marking_profile: Default::default(),
+        texture,
     }
 }
 
@@ -172,6 +219,63 @@ pub fn texture_quad(
     (vertices, super::bed::triangulate(polygon))
 }
 
+/// Studio axes share one arrow along local +Z, rotated into X, Y and Z when drawn.
+pub fn studio_origin_arrow(stem_length: f32) -> TriangleMesh {
+    let sides = 16;
+    let mut arrow = mica_core::mesh_edit::cylinder(0.5, stem_length, sides);
+    arrow.translate([0., 0., stem_length * 0.5]);
+    let first = arrow.vertices.len() as u32;
+    for i in 0..sides {
+        let angle = std::f32::consts::TAU * i as f32 / sides as f32;
+        let (sin, cos) = angle.sin_cos();
+        arrow.vertices.push([1.25 * cos, 1.25 * sin, stem_length]);
+    }
+    let tip = arrow.vertices.len() as u32;
+    arrow.vertices.push([0., 0., stem_length + 5.]);
+    let center = tip + 1;
+    arrow.vertices.push([0., 0., stem_length]);
+    for i in 0..sides {
+        let a = first + i as u32;
+        let b = first + ((i + 1) % sides) as u32;
+        arrow.faces.extend([[a, b, tip], [b, a, center]]);
+    }
+    arrow
+}
+
+/// Studio rounds the two opposite corners of the *displayed* rectangular exclusion.
+/// Placement and slicing continue to use the exact polygon in the printer profile.
+pub fn studio_exclusion(zone: &[[f32; 2]]) -> std::borrow::Cow<'_, [[f32; 2]]> {
+    let &[lo, front_right, hi, back_left] = zone else {
+        return zone.into();
+    };
+    if front_right != [hi[0], lo[1]] || back_left != [lo[0], hi[1]] {
+        return zone.into();
+    }
+    let span = (hi[0] - lo[0]).min(hi[1] - lo[1]);
+    if span <= 0. {
+        return zone.into();
+    }
+    let mut rounded = Vec::with_capacity(18);
+    for (corner, radius, angle, sign, next) in [
+        (
+            lo,
+            8.0_f32.min(span / 2.),
+            std::f32::consts::PI,
+            1.,
+            front_right,
+        ),
+        (hi, 3.0_f32.min(span / 2.), 0., -1., back_left),
+    ] {
+        let center = Vec2::from(corner) + Vec2::splat(sign * radius);
+        for i in 0..8 {
+            let (sin, cos) = (angle + i as f32 * std::f32::consts::FRAC_PI_2 / 7.).sin_cos();
+            rounded.push((center + radius * Vec2::new(cos, sin)).to_array());
+        }
+        rounded.push(next);
+    }
+    rounded.into()
+}
+
 /// A rasterised SVG, straight (non-premultiplied) RGBA8 rows from the top.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Texture {
@@ -181,6 +285,18 @@ pub struct Texture {
 }
 
 impl Texture {
+    /// Store native plate decals premultiplied while filtering their mipmaps. Interpolating
+    /// straight RGB would average transparent black into a thin light marking twice.
+    pub fn premultiplied(&self) -> Vec<u8> {
+        let mut bytes = self.rgba.clone();
+        for pixel in bytes.chunks_exact_mut(4) {
+            let alpha = u16::from(pixel[3]);
+            for channel in &mut pixel[..3] {
+                *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+            }
+        }
+        bytes
+    }
     /// Mean luminance (0..1) of the pixels that are not transparent.
     pub fn mean_luminance(&self) -> f32 {
         let (mut sum, mut n) = (0f64, 0u64);
@@ -239,16 +355,204 @@ pub fn rasterize_svg_data(data: &[u8], max_side: u32) -> Result<Texture, String>
         resvg::tiny_skia::Transform::from_scale(scale, scale),
         &mut pixmap.as_mut(),
     );
-    let mut rgba = Vec::with_capacity((pw * ph * 4) as usize);
+    Ok(texture_from_pixmap(&pixmap))
+}
+
+fn texture_from_pixmap(pixmap: &resvg::tiny_skia::Pixmap) -> Texture {
+    let mut rgba = Vec::with_capacity(pixmap.data().len());
     for p in pixmap.pixels() {
         let c = p.demultiply();
         rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
     }
-    Ok(Texture {
-        width: pw,
-        height: ph,
+    Texture {
+        width: pixmap.width(),
+        height: pixmap.height(),
         rgba,
-    })
+    }
+}
+
+/// Overrides in the active vendor profile are preferred over the older bundled vendor's
+/// missing fields. A shared STL can carry a different middle label or front strip per model.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct MarkingProfile {
+    name: String,
+    overrides: BTreeMap<String, String>,
+}
+
+impl MarkingProfile {
+    pub fn from_machine(name: &str, model: Option<&serde_json::Value>, extruders: usize) -> Self {
+        let mut overrides = BTreeMap::new();
+        for key in [
+            "bottom_texture_rect",
+            "bottom_texture_rect_longer",
+            "bottom_texture_rect_longer_ignore_list",
+            "middle_texture_rect",
+            "bottom_texture_end_name",
+            "use_double_extruder_default_texture",
+            "resource_bind_name",
+            "not_support_bed_type",
+        ] {
+            if let Some(value) = model.and_then(|m| m.get(key)).and_then(|v| v.as_str()) {
+                overrides.insert(key.into(), value.into());
+            }
+        }
+        if extruders > 0 {
+            overrides.insert("extruders".into(), extruders.to_string());
+        }
+        Self {
+            name: name.into(),
+            overrides,
+        }
+    }
+}
+
+#[derive(serde::Deserialize)]
+struct MarkingLayout {
+    reference_size: [f32; 2],
+    left: [f32; 4],
+    bottom: [f32; 4],
+    models: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+impl MarkingLayout {
+    /// Each tuple contains one filename and its printer-space rectangle (millimetres).
+    fn decals(
+        &self,
+        profile: &MarkingProfile,
+        bed_type: &str,
+        size: Vec2,
+    ) -> Vec<(String, [f32; 4])> {
+        let kind = match bed_type {
+            "Textured PEI Plate" => "pte",
+            "High Temp Plate" | "Smooth PEI Plate" => "pei",
+            "Cool Plate" => "pc",
+            "Engineering Plate" => "ep",
+            "Supertack Plate" | "SuperTack Plate" => "st",
+            "3D Effect Plate" | "Graphic Effect Plate" => "3de",
+            _ => return vec![],
+        };
+        let supplied = self.models.get(&profile.name);
+        let value = |key: &str| {
+            profile
+                .overrides
+                .get(key)
+                .or_else(|| supplied.and_then(|map| map.get(key)))
+                .map_or("", String::as_str)
+        };
+        let lists_type = |key: &str| {
+            value(key)
+                .split(';')
+                .flat_map(|s| s.split(" / "))
+                .any(|s| s.trim().eq_ignore_ascii_case(bed_type))
+        };
+        if lists_type("not_support_bed_type") {
+            return vec![];
+        }
+        let suffix = |key: &str| {
+            let text = value(key);
+            (!text.is_empty() && text.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_'))
+                .then_some(text)
+        };
+        let rect = |key: &str| -> Option<[f32; 4]> {
+            let values = value(key)
+                .split(',')
+                .map(|s| s.trim().parse::<f32>())
+                .collect::<Result<Vec<_>, _>>()
+                .ok()?;
+            let r: [f32; 4] = values.try_into().ok()?;
+            (r.iter().all(|v| v.is_finite()) && r[2] > 0. && r[3] > 0.).then_some(r)
+        };
+        let name = |side: &str| format!("bbl_bed_{kind}_{side}.svg");
+        let bottom_suffix = suffix("bottom_texture_end_name");
+        let wide = value("extruders").parse::<usize>().unwrap_or(1) > 1
+            || value("use_double_extruder_default_texture") == "true";
+        if !wide {
+            let factor = size / Vec2::from(self.reference_size);
+            let scaled = |r: [f32; 4]| {
+                [
+                    r[0] * factor.x,
+                    r[1] * factor.y,
+                    r[2] * factor.x,
+                    r[3] * factor.y,
+                ]
+            };
+            let bottom =
+                bottom_suffix.map_or_else(|| name("bottom"), |s| name(&format!("bottom_{s}")));
+            return vec![
+                (name("left"), scaled(self.left)),
+                (bottom, scaled(self.bottom)),
+            ];
+        }
+        let middle = rect("middle_texture_rect").unwrap_or([57., 300., 236.12, 10.]);
+        let ordinary = rect("bottom_texture_rect");
+        let longer = rect("bottom_texture_rect_longer")
+            .filter(|_| !lists_type("bottom_texture_rect_longer_ignore_list"));
+        let width = if matches!(kind, "st" | "ep") {
+            260.
+        } else {
+            70.
+        };
+        let default = [45., -14.5, width, 8.];
+        let (file, bottom) = if let Some(bind) = suffix("resource_bind_name") {
+            (
+                name(&format!("left_bottom_{bind}")),
+                longer.or(ordinary).unwrap_or(default),
+            )
+        } else if let (Some(s), Some(r)) = (bottom_suffix, ordinary) {
+            (name(&format!("bottom_{s}")), r)
+        } else {
+            (name("left_bottom"), longer.or(ordinary).unwrap_or(default))
+        };
+        vec![(name("middle"), middle), (file, bottom)]
+    }
+}
+
+/// An explicit custom texture covers the full STL bounds. The two plate-type labels use physical
+/// rectangles relative to the printable area's origin; the front label lies outside it.
+pub fn studio_artwork(
+    custom_texture: Option<&Path>,
+    layout: &Path,
+    profile: &MarkingProfile,
+    bed_type: &str,
+    bed_bounds: [Vec2; 2],
+    sheet_bounds: [Vec2; 2],
+    max_side: u32,
+) -> Result<Texture, String> {
+    use resvg::tiny_skia::{Pixmap, Transform};
+    let read = |p: &Path| std::fs::read(p).map_err(|e| format!("{}: {e}", p.display()));
+    let placement: MarkingLayout =
+        serde_json::from_slice(&read(layout)?).map_err(|e| format!("{}: {e}", layout.display()))?;
+    let [min, max] = sheet_bounds;
+    let size = max - min;
+    let pixels_per_mm = max_side as f32 / size.max_element();
+    let mut image = Pixmap::new(
+        (size.x * pixels_per_mm).round().max(1.) as u32,
+        (size.y * pixels_per_mm).round().max(1.) as u32,
+    )
+    .ok_or("invalid sheet image dimensions")?;
+    let pixels = Vec2::new(image.width() as f32, image.height() as f32) / size;
+    let mut paint = |path: &Path, origin: Vec2, extent: Vec2| -> Result<(), String> {
+        let tree = resvg::usvg::Tree::from_data(&read(path)?, &Default::default())
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let source_size = Vec2::new(tree.size().width(), tree.size().height());
+        let scale = extent * pixels / source_size;
+        let x = (origin.x - min.x) * pixels.x;
+        let y = (max.y - origin.y - extent.y) * pixels.y;
+        let transform = Transform::from_row(scale.x, 0., 0., scale.y, x, y);
+        resvg::render(&tree, transform, &mut image.as_mut());
+        Ok(())
+    };
+    if let Some(path) = custom_texture {
+        paint(path, min, size)?;
+    }
+    for (file, [x, y, w, h]) in placement.decals(profile, bed_type, bed_bounds[1] - bed_bounds[0]) {
+        let path = layout.with_file_name(file);
+        // Studio may omit a marking for an unavailable bed type. The other decal remains visible.
+        if path.is_file() {
+            paint(&path, bed_bounds[0] + Vec2::new(x, y), Vec2::new(w, h))?;
+        }
+    }
+    Ok(texture_from_pixmap(&image))
 }
 
 /// Height of the model's dominant upward-facing surface (the sheet's top): the 0.1 mm bin of
@@ -334,7 +638,11 @@ pub fn overhang(model: Option<&Path>, bed_min: Vec2, bed_max: Vec2) -> Overhang 
 /// The bed model mesh in printer coordinates (already moved by `model_offset_for`).
 pub fn load_model(path: &Path, bed_min: Vec2, bed_max: Vec2) -> Result<TriangleMesh, String> {
     let mut mesh = TriangleMesh::load_stl(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let offset = model_offset_for(&mesh, bed_min, bed_max);
+    let offset = if path.with_extension("plate.json").is_file() {
+        bed_min.extend(-0.45) // Studio Bed3D::update_model_offset: GROUND_Z - 0.41 mm.
+    } else {
+        model_offset_for(&mesh, bed_min, bed_max)
+    };
     for v in &mut mesh.vertices {
         v[0] += offset.x;
         v[1] += offset.y;
@@ -429,6 +737,125 @@ mod tests {
         assert_eq!(v.len(), 4);
         assert_eq!(f.len(), 2);
         assert_eq!(v[2], [250., 220., GROUND_Z, 1., 0.]);
+    }
+
+    #[test]
+    fn studio_sheets_match_their_printer_coordinates_and_plate_markings() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/studio-bed/BBL");
+        for (name, printer, width, expected_lo, expected_hi) in [
+            (
+                "bbl-3dp-X1.stl",
+                "Bambu Lab P1S",
+                256.,
+                [0., -10.],
+                [258., 266.],
+            ),
+            (
+                "bbl-3dp-A1M.stl",
+                "Bambu Lab A1 mini",
+                180.,
+                [-2., -9.1],
+                [182., 188.],
+            ),
+        ] {
+            let assets = resolve_in(
+                std::slice::from_ref(&root),
+                Some(name),
+                Some("bbl-3dp-logo.svg"),
+            );
+            let min = Vec2::ZERO;
+            let max = Vec2::splat(width);
+            let mesh = load_model(assets.model.as_deref().unwrap(), min, max).unwrap();
+            let (lo, hi) = mesh.bounds();
+            let bounds = [Vec2::new(lo[0], lo[1]), Vec2::new(hi[0], hi[1])];
+            assert!(bounds[0].distance(Vec2::from(expected_lo)) < 0.1);
+            assert!(bounds[1].distance(Vec2::from(expected_hi)) < 0.1);
+            assert!((hi[2] + 0.45).abs() < 0.0001);
+            let render = |plate| {
+                studio_artwork(
+                    assets.texture.as_deref(),
+                    assets.layout.as_deref().unwrap(),
+                    &MarkingProfile::from_machine(printer, None, 1),
+                    plate,
+                    [min, max],
+                    bounds,
+                    512,
+                )
+                .unwrap()
+            };
+            let plain = render("Default Plate");
+            assert!(assets.texture.is_none());
+            assert!(plain.rgba.chunks_exact(4).all(|p| p[3] == 0));
+            let textured = render("Textured PEI Plate");
+            let smooth = render("High Temp Plate");
+            let changed_pixels = |a: &Texture, b: &Texture, front: bool| {
+                a.rgba
+                    .chunks_exact(4)
+                    .zip(b.rgba.chunks_exact(4))
+                    .enumerate()
+                    .filter(|(i, (a, b))| {
+                        let y = (*i as u32 / plain.width) as f32 + 0.5;
+                        let world_y =
+                            bounds[1].y - y / plain.height as f32 * (bounds[1].y - bounds[0].y);
+                        a != b && (world_y < 0.) == front
+                    })
+                    .count()
+            };
+            for front in [true, false] {
+                assert!(changed_pixels(&plain, &textured, front) > 25);
+                assert!(changed_pixels(&textured, &smooth, front) > 25);
+            }
+        }
+    }
+
+    #[test]
+    fn studio_catalog_selects_each_models_declared_markings_on_shared_meshes() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/studio-bed/BBL");
+        let mut count = 0;
+        for entry in root.read_dir().unwrap() {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|ext| ext != "json") {
+                continue;
+            }
+            let placements: MarkingLayout =
+                serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            for name in placements.models.keys() {
+                let profile = MarkingProfile::from_machine(name, None, 0);
+                let decals = placements.decals(
+                    &profile,
+                    "Textured PEI Plate",
+                    Vec2::from(placements.reference_size),
+                );
+                assert_eq!(decals.len(), 2, "{name}");
+                for (file, _) in decals {
+                    assert!(root.join(&file).is_file(), "{name}: {file}");
+                }
+                count += 1;
+            }
+        }
+        assert_eq!(count, 16, "BambuStudio v02.09.02.62 BBL machine_model_list");
+        let regular: MarkingLayout =
+            serde_json::from_slice(&std::fs::read(root.join("bbl-3dp-X1.plate.json")).unwrap())
+                .unwrap();
+        let for_model = |name| {
+            regular.decals(
+                &MarkingProfile::from_machine(name, None, 0),
+                "Textured PEI Plate",
+                Vec2::splat(256.),
+            )
+        };
+        assert_eq!(for_model("Bambu Lab P1S")[1].0, "bbl_bed_pte_bottom.svg");
+        assert_eq!(for_model("Bambu Lab P2S")[1].0, "bbl_bed_pte_bottom_n.svg");
+        assert_eq!(
+            for_model("Bambu Lab X2D")[0],
+            ("bbl_bed_pte_middle.svg".into(), [13., 240., 236.12, 10.])
+        );
+        let overlay = serde_json::json!({"bottom_texture_end_name": "new_format"});
+        let changed = MarkingProfile::from_machine("Bambu Lab P1S", Some(&overlay), 1);
+        assert_eq!(
+            regular.decals(&changed, "Textured PEI Plate", Vec2::splat(256.))[1].0,
+            "bbl_bed_pte_bottom_new_format.svg"
+        );
     }
 
     #[test]
@@ -537,10 +964,11 @@ mod tests {
         ) {
             return;
         }
-        let files = resolve(
+        let files = resolve_for_profile(
             "PrusaResearch",
             Some("coreone_bed.stl"),
             Some("coreone.svg"),
+            None,
         );
         assert!(!files.is_empty(), "no PrusaResearch bed assets found");
         let texture = rasterize_svg(files.texture.as_deref().unwrap(), 256).unwrap();

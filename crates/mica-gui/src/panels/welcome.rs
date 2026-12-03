@@ -218,7 +218,7 @@ impl App {
                     } else {
                         "Add another printer"
                     },
-                    "Pick it from the printer gallery. Tested printers come first.",
+                    "Pick a printer model and nozzle from the gallery.",
                 ) {
                     start = Some(Start::AddPrinter);
                 }

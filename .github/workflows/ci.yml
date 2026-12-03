@@ -55,6 +55,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: |
+            upstream/bambustudio
             upstream/prusa-profiles
             upstream/orca
             upstream/snapmaker-orca
@@ -62,7 +63,7 @@ jobs:
       - name: Fetch pinned upstream data
         shell: bash
         run: |
-          scripts/fetch-upstream.sh --profiles prusa-profiles orca snapmaker-orca
+          scripts/fetch-upstream.sh --profiles prusa-profiles orca snapmaker-orca bambustudio
           for d in orca snapmaker-orca; do
             echo "$d sparse: $(git -C "upstream/$d" sparse-checkout list | tr '\n' ' ')- $(ls "upstream/$d/resources/profiles" | wc -l) entries in resources/profiles"
           done
