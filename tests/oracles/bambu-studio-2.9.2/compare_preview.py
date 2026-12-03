@@ -37,6 +37,7 @@ def compare(reference, candidate):
         'move_slider': (285, 890, 1137, 925),
         'toolpaths': box_a,
     }
+    grid = (152, 134, 785, 325)
     return {
         'size_px': a.size,
         'studio_sha256': hashlib.sha256(reference.read_bytes()).hexdigest(),
@@ -44,6 +45,10 @@ def compare(reference, candidate):
         'studio_part_xyxy_exclusive': box_a,
         'mica_part_xyxy_exclusive': box_b,
         'edge_difference_px': [b - a for a, b in zip(box_a, box_b)],
+        # Unobscured grid above all four registered parts. Includes thin and bold lines.
+        'unobscured_grid_xyxy': grid,
+        'unobscured_grid_exact_percent': pixels_within(diff.crop(grid), 0),
+        'unobscured_grid_identical': diff.crop(grid).getbbox() is None,
         'within_8_rgb_percent': {
             key: pixels_within(diff.crop(box), 8) for key, box in regions.items()
         },
@@ -54,7 +59,11 @@ if __name__ == '__main__':
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument('studio', type=Path)
     args.add_argument('mica', type=Path)
+    args.add_argument('--check-grid', action='store_true',
+                      help='require exact grid pixels in the registered top-view crop')
     pair = args.parse_args()
     result = compare(pair.studio, pair.mica)
     print(json.dumps(result, indent=2))
-    raise SystemExit(int(max(map(abs, result['edge_difference_px'])) > 1))
+    edges_ok = max(map(abs, result['edge_difference_px'])) <= 1
+    grid_ok = not pair.check_grid or result['unobscured_grid_identical']
+    raise SystemExit(int(not (edges_ok and grid_ok)))

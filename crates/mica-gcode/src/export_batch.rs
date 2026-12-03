@@ -251,10 +251,23 @@ impl Parameters<'_> {
             let outlines = self.source.layer_outlines(start + offset);
             if mica_core::rules::Rules::of(self.config).is_orca() {
                 let first = scheduled.layer.index == 0;
+                let print_z = scheduled.layer.print_z;
+                let flow_calibration = self
+                    .source
+                    .calibration_control(start + offset, 0)
+                    .is_some_and(|control| control.flow_ratio.is_some());
                 let assignments = &scheduled.assignments;
                 overhangs.process_orca(&mut scheduled.layer, outlines, |i, path| {
                     let (config, settings, tool) = self.path_settings(assignments, i);
-                    crate::orca_overhang::speeds(config, settings, path, tool, first)
+                    crate::orca_overhang::speeds(
+                        config,
+                        settings,
+                        path,
+                        tool,
+                        first,
+                        print_z,
+                        flow_calibration,
+                    )
                 });
             } else {
                 overhangs.process(&mut scheduled.layer, outlines, self.config);

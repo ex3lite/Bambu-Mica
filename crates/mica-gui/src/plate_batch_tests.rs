@@ -826,6 +826,85 @@ fn the_slice_button_s_menu_slices_all_plates() {
     assert!(app.plate_statuses().iter().all(sliced));
 }
 
+/// Studio's primary button and its mode selector on an empty plate, an imported model,
+/// a current result and a changed process. Click the real header throughout.
+#[test]
+fn studio_slice_plate_and_slice_all_follow_the_selected_action() {
+    let profiles = std::env::var_os("MICA_BAMBU_STUDIO_PROFILES")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| mica_testkit::upstream("bambustudio/resources/profiles"));
+    if !mica_testkit::require_fixture(profiles.join("BBL.json"), "official Bambu Studio profiles") {
+        return;
+    }
+    for printer in ["Bambu Lab P1S 0.4 nozzle", "Bambu Lab A1 mini 0.6 nozzle"] {
+        let ctx = egui::Context::default();
+        let mut app = App::create(
+            &ctx,
+            Options {
+                prefs_path: None,
+                store: Some(Store::open(temp_dir("studio-actions"))),
+                files: vec![],
+                headless: true,
+            },
+        );
+        let (vendor, name) = app
+            .profiles
+            .resolve_printer(&format!("Studio:BBL/{printer}"))
+            .unwrap();
+        app.switch_printer(vendor, &name);
+        app.prefs.auto_slice = false;
+        let click_header = |app: &mut App, label: &str| {
+            frame(&ctx, app, vec![]);
+            let at = crate::panels::topbar::probed(&ctx, label)
+                .expect(label)
+                .center();
+            click(&ctx, app, at);
+        };
+        click_header(&mut app, "slice action");
+        assert!(app.previewing(), "empty Preview on {printer}");
+        assert_eq!(app.slice_requests, 0);
+        assert!(app.finished().is_none());
+        app.preview = false;
+        click_header(&mut app, "slice action");
+        assert!(
+            app.previewing(),
+            "returning to Prepare leaves empty Slice active"
+        );
+        assert_eq!(app.slice_requests, 0);
+        app.preview = false;
+
+        let result =
+            crate::app::load_files(vec![model("cube20.stl")], &app.config, app.bed.center());
+        app.finish_load(result);
+        click_header(&mut app, "slice menu");
+        click_header(&mut app, "Slice all");
+        assert!(app.studio_slice_all && !app.previewing() && !app.busy());
+        click_header(&mut app, "slice menu");
+        click_header(&mut app, "Slice plate");
+        assert!(!app.studio_slice_all && !app.busy());
+        click_header(&mut app, "slice action");
+        assert!(app.previewing(), "entered Preview when slicing began");
+        wait(&mut app, &ctx);
+        assert!(app.finished().is_some(), "{printer}: {}", app.status);
+        let completed = app.slice_requests;
+        app.preview = false;
+        click_header(&mut app, "slice action");
+        assert_eq!(app.slice_requests, completed, "current result is disabled");
+        assert!(!app.previewing());
+        app.overlays
+            .print
+            .insert("fill_density".into(), "35%".into());
+        app.settings_changed();
+        click_header(&mut app, "slice menu");
+        click_header(&mut app, "Slice all");
+        assert_eq!(app.slice_requests, completed);
+        click_header(&mut app, "slice action");
+        assert_eq!(app.slice_requests, completed + 1);
+        wait(&mut app, &ctx);
+        assert!(app.finished().is_some(), "{printer}: {}", app.status);
+    }
+}
+
 #[test]
 fn shift_cmd_r_slices_all_plates_and_the_plate_list_shows_it() {
     let ctx = egui::Context::default();

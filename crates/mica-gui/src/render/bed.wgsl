@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: adapted
 // Source: bambustudio@23a3375893 src/slic3r/GUI/PartPlate.cpp :: PartPlateList::render_grid, PartPlateList::calc_gridlines
-// Changes: Calculates the two grid widths and printable border in the fragment shader.
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GLCanvas3D.cpp :: GLCanvas3D::init
+// Changes: Rasterizes the two GL line widths and printable border on the active plate.
 // The drawn (fallback) bed and flat bed geometry. params.z selects the pass:
 //   1 bed surface: color = plate colour, warning.rgb = minor grid colour, extra.xy = plate
 //     origin, extra.w = minor grid step in mm; color.a < 1 draws it see-through (from below).
@@ -30,14 +31,18 @@ fn grid_line(local: vec2<f32>, step: f32, aa: vec2<f32>) -> f32 {
     }
     let aa = max(fwidth(local), vec2(0.02));
     if u.params.z == 4u {
-        // Coverage of Studio's one-pixel minor and two-pixel major lines on the printable
-        // polygon. The transparent gaps reveal the geometry or the exclusion area below.
-        let pixel = aa * u.warning.z;
-        let minor = grid_line(local, u.extra.w, pixel);
-        let major = grid_line(local, u.extra.z, pixel * 2.0);
+        // GL_LINE_SMOOTH is off. GL_LINES covers an integral number of pixel rows
+        // or columns along the minor screen axis, even when the plate is tilted.
+        let pixel = max(max(abs(dpdx(local)), abs(dpdy(local))), vec2(0.000001));
+        let width = max(1.0, round(u.warning.z));
+        let bold_width = max(1.0, round(2.0 * u.warning.z));
+        let minor = (fract(local / u.extra.w + 0.5) - 0.5) * u.extra.w / pixel;
+        let major = (fract(local / u.extra.z + 0.5) - 0.5) * u.extra.z / pixel;
+        let on_minor = any((minor >= vec2(-0.5 * width)) & (minor < vec2(0.5 * width)));
+        let on_major = any((major >= vec2(-0.5 * bold_width)) & (major < vec2(0.5 * bold_width)));
         let edge = min(local, u.warning.xy - local) / pixel;
-        let border = 1.0 - smoothstep(0.0, 1.0, min(edge.x, edge.y));
-        return vec4(u.color.rgb, u.color.a * max(border, max(minor, major)));
+        let covered = on_minor || on_major || min(edge.x, edge.y) < 0.5 * width;
+        return vec4(u.color.rgb, select(0.0, u.color.a, covered));
     }
     let line = grid_line(local, u.extra.w, aa * 1.1);
     let c = mix(u.color.rgb, u.warning.rgb, line);

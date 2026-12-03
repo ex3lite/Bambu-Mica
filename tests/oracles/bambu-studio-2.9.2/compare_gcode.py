@@ -319,6 +319,29 @@ def compare_walls(studio_moves, mica_moves):
     return reports
 
 
+def final_top_lines(studio_moves, mica_moves):
+    """Linear top-surface depositions on the last printed layer, in file order."""
+    def face(moves):
+        top = max((entry.value['end_xyz_mm'][2] for entry in moves), default=None)
+        return [entry.value for entry in moves if entry.value['role'] == 'fill.top'
+                and entry.value['end_xyz_mm'][2] == top and 'arc' not in entry.value]
+
+    def endpoints(line):
+        return tuple(line['start_xyz_mm']), tuple(line['end_xyz_mm'])
+
+    left, right = face(studio_moves), face(mica_moves)
+    a, b = [endpoints(line) for line in left], [endpoints(line) for line in right]
+    undirected_a = Counter(tuple(sorted(segment)) for segment in a)
+    undirected_b = Counter(tuple(sorted(segment)) for segment in b)
+    return {
+        'studio_lines': len(left), 'mica_lines': len(right),
+        'same_endpoints_either_direction': sum((undirected_a & undirected_b).values()),
+        'same_direction_and_position_in_sequence': sum(x == y for x, y in zip(a, b)),
+        'studio_feedrates_mm_min': sorted({line['f_mm_min'] for line in left}),
+        'mica_feedrates_mm_min': sorted({line['f_mm_min'] for line in right}),
+    }
+
+
 def compare_timelapse_returns(studio, mica):
     """Compare commanded Z in mm, pairing each complete return by layer and occurrence."""
     def by_layer(entries):
@@ -369,6 +392,7 @@ def main():
             result["first_difference"] = first_difference(left, right)
         comparisons[name] = result
     print(json.dumps({"studio": studio, "mica": mica, "walls": compare_walls(a["model_moves"], b["model_moves"]),
+                      "final_layer_top_lines": final_top_lines(a["model_moves"], b["model_moves"]),
                       "sections": comparisons, "timelapse_return_z": {
                           "tagged_block_included": included, "tagged_block_skipped": skipped}}, indent=2))
 

@@ -134,7 +134,9 @@ const USAGE: &str = "Mica Slicer
   mica-gui --screenshot-3d out.png model.stl [--preview] [--xl] [--color tool|feature|speed|fan|width|height|layertime]
            [--view iso|top|…] [--select N] [--gizmo move|rotate|scale] [--plates N] [--light] [--ortho] [--layer N] [--size WxH]
            [--printer NAME] [--first-plate] [--bench DIR [--tag T] [--frames N] [--only orbit,hover,shots]]
-  mica-gui --monkey [--quick] [--seeds N] [--first S] [--steps N] [--jobs J] [--seed S] [--verbose] [--save-at STEP]";
+  mica-gui --monkey [--quick] [--seeds N] [--first S] [--steps N] [--jobs J] [--seed S] [--verbose] [--save-at STEP]
+
+Set MICA_DISABLE_MSAA=1 for a single-sample 3D viewport in the app or offscreen. The default is 4× MSAA.";
 
 /// Check the requested entry point before initializing any native window or system service.
 fn screenoff_entry_allowed(args: &[String]) -> bool {

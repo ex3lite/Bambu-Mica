@@ -145,6 +145,107 @@ fn a_gcode_file_opens_read_only_over_the_plate_and_closes_back_to_it() {
 }
 
 #[test]
+fn open_studio_exports_on_their_own_bed_over_the_active_project() {
+    use crate::preview::{BOTTOM_SURFACE, CUSTOM};
+    use mica_core::toolpath::Role;
+    use mica_profiles::orca::discovery::{STUDIO_BBL, studio_profiles};
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, vec![model("cube20.stl")]);
+    let catalog = studio_profiles().is_some();
+    for (folder, printer, width, count, first_z, first_wall_end) in [
+        (
+            "a1-mini",
+            "Bambu Lab A1 mini 0.6 nozzle",
+            180.,
+            67,
+            0.3,
+            [80.866, 99.134],
+        ),
+        // P1S prints Y135.143 with a 2 mm Y nozzle offset in its embedded profile.
+        (
+            "p1s",
+            "Bambu Lab P1S 0.4 nozzle",
+            256.,
+            100,
+            0.2,
+            [118.857, 137.143],
+        ),
+    ] {
+        if catalog && folder == "p1s" {
+            let (source, name) = app
+                .profiles
+                .resolve_printer(&format!("{STUDIO_BBL}/{printer}"))
+                .unwrap();
+            app.profiles.select_printer(source, &name);
+            app.profiles.bed = "High Temp Plate".into();
+            app.settings_changed();
+        }
+        let active = (
+            app.profiles.vendor,
+            app.profiles.printer.clone(),
+            app.bed.clone(),
+        );
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/preview/marlin")
+            .join(folder)
+            .join("studio.gcode");
+        app.load(vec![path], &ctx);
+        settle(&mut app, &ctx);
+        let doc = app
+            .gcode
+            .as_ref()
+            .expect("File > Open should enter read-only Preview");
+        let bed = doc.bed.as_ref().unwrap();
+        assert_eq!(bed.size().to_array(), [width; 2]);
+        assert_eq!(bed.bed_type, "Textured PEI Plate");
+        assert!(bed.is_bambu());
+        if catalog {
+            let (source, name) = doc
+                .printer
+                .preset
+                .as_ref()
+                .expect("resolve the Studio catalog");
+            assert_eq!(app.profiles.vendor_index(STUDIO_BBL), Some(*source));
+            assert_eq!(name, printer);
+        }
+        // The geometric fallback also works if this document travels without its preset.
+        let embedded = doc.embedded_bambu_bed().unwrap();
+        assert_eq!(embedded.size().to_array(), [width; 2]);
+        assert_eq!(embedded.exclusions.is_empty(), folder == "a1-mini");
+
+        let preview = &doc.finished.preview;
+        assert_eq!(preview.layers.len(), count);
+        let first = &preview.layers[0];
+        let mut segments = Vec::new();
+        preview
+            .read_batches(first.start..first.start + first.count, |s| {
+                segments.extend_from_slice(s)
+            })
+            .unwrap();
+        let startup = segments.iter().find(|s| s.role() == CUSTOM).unwrap();
+        assert_eq!([startup.a[2], startup.b[2]], [first_z; 2]);
+        let wall = segments
+            .iter()
+            .find(|s| s.role() == Role::Perimeter as u32)
+            .unwrap();
+        assert!((wall.b[0] - first_wall_end[0]).abs() < 0.001);
+        assert!((wall.b[1] - first_wall_end[1]).abs() < 0.001);
+        assert!(preview.stats.roles[BOTTOM_SURFACE as usize].count > 0);
+        assert!(preview.stats.roles[Role::TopSolidInfill as usize].count > 0);
+        assert!(app.menu_state(Action::Act(Act::Print), false).enabled);
+        let save = app.menu_state(Action::Act(Act::ExportGcode), false);
+        assert!(save.enabled && save.label.as_deref() == Some("Save copy…"));
+        assert!(!app.menu_state(Action::Act(Act::Slice), false).enabled);
+        app.close_gcode();
+        assert_eq!(
+            (app.profiles.vendor, &app.profiles.printer, &app.bed),
+            (active.0, &active.1, &active.2)
+        );
+        assert_eq!(app.plates.current().objects.len(), 1);
+    }
+}
+
+#[test]
 fn opening_a_model_closes_the_gcode_file_and_garbage_shows_an_error() {
     let ctx = egui::Context::default();
     let mut app = app(&ctx, vec![fixture("cube20_ps.bgcode")]);
@@ -379,7 +480,7 @@ fn the_files_printer_resolves_to_installed_presets() {
         return;
     }
     let ctx = egui::Context::default();
-    let app = app(&ctx, vec![]);
+    let mut app = app(&ctx, vec![]);
     assert!(
         !app.profiles.all_printers().is_empty(),
         "no printers loaded"

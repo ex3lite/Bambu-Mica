@@ -4,7 +4,7 @@
 //! The surface texture preview in Prepare: objects (or their texture-painted areas) drawn again
 //! with `surface_texture.wgsl`, which shades the texture's relief with the same projection the
 //! slicer uses. Height maps live on the GPU as single-channel textures, shared by key.
-use super::{DEPTH_FORMAT, FORMAT, SAMPLES, Uniform};
+use super::{DEPTH_FORMAT, FORMAT, Uniform};
 use crate::textures::SurfacePreview;
 use egui_wgpu::wgpu::{self, util::DeviceExt};
 use std::collections::HashMap;
@@ -27,6 +27,7 @@ fn pipeline(
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     area: bool,
+    samples: u32,
 ) -> wgpu::RenderPipeline {
     let positions = [Some(wgpu::VertexBufferLayout {
         array_stride: 12,
@@ -69,7 +70,7 @@ fn pipeline(
             },
         }),
         multisample: wgpu::MultisampleState {
-            count: SAMPLES,
+            count: samples,
             ..Default::default()
         },
         multiview_mask: None,
@@ -78,7 +79,7 @@ fn pipeline(
 }
 
 impl Surfaces {
-    pub(super) fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Self {
+    pub(super) fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, samples: u32) -> Self {
         let source = format!(
             "{}\n{}",
             include_str!("common.wgsl"),
@@ -101,8 +102,8 @@ impl Surfaces {
             ..Default::default()
         });
         Self {
-            pipeline: pipeline(device, &pl, &module, false),
-            area_pipeline: pipeline(device, &pl, &module, true),
+            pipeline: pipeline(device, &pl, &module, false, samples),
+            area_pipeline: pipeline(device, &pl, &module, true, samples),
             sampler,
             maps: HashMap::new(),
             areas: HashMap::new(),

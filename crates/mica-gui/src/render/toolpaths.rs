@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GCodeRenderer/AdvancedRenderer.cpp :: AdvancedRenderer::render_toolpaths
+// Changes: Studio draws seam/retraction markers before paths; GPU chunking, visibility and LOD are original.
 
 //! The G-code preview on the GPU (`segments.wgsl`):
 //! - **Resident records.** A slice result's records and attributes are uploaded once, in
@@ -463,6 +465,11 @@ impl Resident {
                     );
                 }
             }
+        }
+        if self.studio {
+            // AdvancedRenderer::render_toolpaths draws all markers before the opaque moves.
+            // Their shared depth test retains the first fragment at equal depth.
+            out.sort_by_key(|draw| draw.detail != Detail::StudioMarker);
         }
         out
     }

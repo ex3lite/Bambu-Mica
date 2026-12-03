@@ -58,7 +58,14 @@ impl App {
                         ui.spacing_mut().item_spacing.x = 8.;
                         let can_print = self.finished().is_some() && !self.busy();
                         let all = self.can_export_all();
-                        let (print, options) = widgets::split_button(ui, "Print plate", can_print);
+                        let studio = self
+                            .gcode
+                            .as_ref()
+                            .and_then(|d| d.bed.as_ref())
+                            .unwrap_or(&self.bed)
+                            .is_bambu();
+                        let (print, options) =
+                            widgets::split_button(ui, "Print plate", can_print, studio);
                         if print
                             .on_hover_text(if can_print {
                                 "Send the sliced plate to a printer".into()
@@ -96,7 +103,7 @@ impl App {
                                 self.export_all_dialog(&ctx);
                             }
                         });
-                        self.readout(ui, &ctx);
+                        self.readout(ui, &ctx, studio);
                     },
                 );
                 crate::tour::anchor(ui, crate::tour::Anchor::SliceExport, cluster.response.rect);
@@ -275,7 +282,7 @@ impl App {
             .menu_state(crate::menu::Action::Act(Act::SliceAll), false)
             .enabled;
         let needs_slice = can_slice && !fresh;
-        let (main, menu) = widgets::split_button(ui, "Slice plate", needs_slice);
+        let (main, menu) = widgets::split_button(ui, "Slice plate", needs_slice, false);
         probe(ui, "slice menu", menu.rect);
         open_requested(ui, "slice menu", &menu);
         if main
@@ -296,10 +303,50 @@ impl App {
         });
     }
 
+    /// Studio's arrow selects what the adjacent button will slice. It never starts a job.
+    fn studio_slice_button(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+        let all = self.studio_slice_all;
+        let label = if all { "Slice all" } else { "Slice plate" };
+        let empty = self.plates.current().objects.is_empty();
+        let enabled = !self.viewing_gcode()
+            && !self.busy()
+            && self.config.is_ok()
+            && (all || !self.slice_button_up_to_date(ctx));
+        let (main, menu) = widgets::split_button(ui, label, enabled, true);
+        probe(ui, "slice action", main.rect);
+        probe(ui, "slice menu", menu.rect);
+        open_requested(ui, "slice menu", &menu);
+        if main.clicked() && enabled {
+            if all {
+                self.slice_all(ctx);
+            } else if !empty {
+                self.slice_current(ctx);
+            }
+            // Studio selects Preview as soon as the command is accepted, even when the
+            // empty plate has no toolpaths. A refused worker start keeps its error in Prepare.
+            if empty || self.busy() || self.finished().is_some() {
+                self.preview = true;
+                self.preview_side.hold = true;
+            }
+        }
+        egui::Popup::menu(&menu).show(|ui| {
+            if menu_item(ui, "Slice all", None, true) {
+                self.studio_slice_all = true;
+            }
+            if menu_item(ui, "Slice plate", None, true) {
+                self.studio_slice_all = false;
+            }
+        });
+    }
+
     /// Replaces Slice with progress and Cancel while a worker is running.
-    fn readout(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
+    fn readout(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, studio: bool) {
         let p = theme::of(ui);
         if self.gcode_progress(ui) {
+            return;
+        }
+        if studio && self.viewing_gcode() {
+            self.studio_slice_button(ui, ctx);
             return;
         }
         if let Some(doc) = &self.gcode {
@@ -413,27 +460,31 @@ impl App {
         }
         let can_slice =
             !self.busy() && self.config.is_ok() && !self.plates.current().objects.is_empty();
-        let fresh = self.slice_button_up_to_date(ctx);
-        let hint = if let Some(none) = self.no_printer() {
-            none.reason()
-        } else if let Err(issue) = &self.config {
-            issue.clone()
-        } else if let Some(finished) = self.finished().filter(|_| fresh) {
-            format!(
-                "Plate sliced · {} · {:.1} g. Use the arrow menu or {} to slice again.",
-                short_duration(finished.summary.time_s),
-                finished.summary.grams,
-                crate::keymap::shortcut_text(Act::Slice)
-            )
-        } else if can_slice {
-            format!(
-                "Slice the current plate ({})",
-                crate::keymap::shortcut_text(Act::Slice)
-            )
+        if studio {
+            self.studio_slice_button(ui, ctx);
         } else {
-            "Add a model to slice this plate".to_owned()
-        };
-        self.slice_button(ui, ctx, can_slice, fresh, &hint);
+            let fresh = self.slice_button_up_to_date(ctx);
+            let hint = if let Some(none) = self.no_printer() {
+                none.reason()
+            } else if let Err(issue) = &self.config {
+                issue.clone()
+            } else if let Some(finished) = self.finished().filter(|_| fresh) {
+                format!(
+                    "Plate sliced · {} · {:.1} g. Use the arrow menu or {} to slice again.",
+                    short_duration(finished.summary.time_s),
+                    finished.summary.grams,
+                    crate::keymap::shortcut_text(Act::Slice)
+                )
+            } else if can_slice {
+                format!(
+                    "Slice the current plate ({})",
+                    crate::keymap::shortcut_text(Act::Slice)
+                )
+            } else {
+                "Add a model to slice this plate".to_owned()
+            };
+            self.slice_button(ui, ctx, can_slice, fresh, &hint);
+        }
         if let Some(error) = &self.plates.current().slice_error {
             if failed_pill(ui, &format!("Slice failed: {}", error.short))
                 .on_hover_text(&error.message)
@@ -514,6 +565,7 @@ impl App {
         crate::tour::anchor(ui, crate::tour::Anchor::Tabs, outer);
         let mut x = outer.left();
         let can_preview = self.finished().is_some();
+        let studio = self.bed.is_bambu();
         // Preview of an unsliced plate slices it first (as PrusaSlicer and Orca do).
         let can_slice =
             !self.busy() && self.config.is_ok() && !self.plates.current().objects.is_empty();
@@ -559,7 +611,7 @@ impl App {
                 crate::tour::anchor(ui, crate::tour::Anchor::MachineTab, r);
             }
             let active = i == current;
-            let enabled = (i != 1 || can_preview || can_slice) && !(doc && i == 0);
+            let enabled = (i != 1 || can_preview || can_slice || studio) && !(doc && i == 0);
             let response = ui.interact(
                 r,
                 ui.make_persistent_id(("mode", i)),
@@ -669,7 +721,7 @@ impl App {
                 "Watch and control your printers"
             } else if i == 3 {
                 "Find models, projects and G-code in your folders"
-            } else if can_preview {
+            } else if can_preview || (studio && !can_slice) {
                 "Show the sliced toolpaths (Tab)"
             } else if can_slice {
                 "Slice the plate, then show the toolpaths (Tab)"
@@ -687,7 +739,13 @@ impl App {
                 }
                 self.machine = i == 2;
                 if i == 1 && !can_preview {
-                    self.slice_current(&ctx);
+                    if can_slice {
+                        self.slice_current(&ctx);
+                    }
+                    if studio {
+                        self.preview = true;
+                        self.preview_side.hold = true;
+                    }
                 } else if i < 2 {
                     self.preview = i == 1;
                 }

@@ -2,7 +2,7 @@
 # Apple Silicon + Docker. The optional STL is used in slice mode.
 set -euo pipefail
 if (( $# < 2 || $# > 5 )); then
-  echo "Usage: $0 release.AppImage new-output-directory [p1s|a1-mini] [prepare|slice [model.stl]]" >&2
+  echo "Usage: $0 release.AppImage new-output-directory [p1s|a1-mini] [prepare|empty-slice|slice [model.stl]]" >&2
   exit 2
 fi
 case ${3:-p1s} in
@@ -13,7 +13,7 @@ esac
 srcdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 mode=${4:-prepare}
 case $mode in
-  prepare)
+  prepare|empty-slice)
     test "$#" -lt 5 || { echo 'A model requires slice mode' >&2; exit 2; }
     extra_mounts=()
     ;;
@@ -113,6 +113,35 @@ xdotool key ctrl+0
 sleep 2
 xdotool key ctrl+1
 capture_state prepare-top 1
+if test "$CAPTURE_MODE" = empty-slice; then
+  # Drive the normal button on an empty plate; record both the transition and return.
+  for action in slice return; do
+    if test "$action" = slice; then x=1240; else x=129; fi
+    xdotool mousemove "$x" 68 click 1 mousemove 1428 948
+    # The tab switches before GTK repaints its 3D canvas. Wait for both the tab and
+    # the empty plate thumbnail, then for it to disappear on returning to Prepare.
+    if test "$action" = slice; then
+      ready='p{260,59}.g-p{260,59}.r>0.5 && abs(p{560,179}.r-151/255)<0.02'
+    else
+      ready='p{80,59}.g-p{80,59}.r>0.5 && abs(p{560,179}.r-231/255)<0.02'
+    fi
+    seen=0
+    for i in {1..120}; do
+      import -window root /tmp/empty.png
+      seen=$(convert /tmp/empty.png -format "%[fx:($ready)?1:0]" info:)
+      if test "$seen" = 1; then break; fi
+      sleep 1
+    done
+    test "$seen" = 1
+    convert /tmp/empty.png -crop 1440x941+0+19 +repage "/out/after-$action.png"
+    if test "$action" = slice; then
+      # Studio's default non-FXAA canvas draws to the window back buffer. Preserve
+      # the GLX window visuals so its available sample buffers can be checked.
+      glxinfo -t | sed -n '/GLX Visuals/,/GLXFBConfigs/{ /GLXFBConfigs/!p; }' > /out/preview-glx-visuals.txt
+    fi
+  done
+  exit
+fi
 xdotool key ctrl+0
 capture_state prepare-topfront 0
 xdotool key ctrl+1

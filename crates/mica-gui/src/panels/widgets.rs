@@ -1570,10 +1570,11 @@ pub fn split_button(
     ui: &mut egui::Ui,
     text: &str,
     enabled: bool,
+    studio: bool,
 ) -> (egui::Response, egui::Response) {
     const ARROW: f32 = 24.;
     const GAP: f32 = 2.;
-    let font = theme::sans(16.);
+    let font = theme::sans(if studio { 14. } else { 16. });
     let galley = ui
         .painter()
         .layout_no_wrap(text.into(), font, Color32::PLACEHOLDER);

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/Plater.cpp :: Plater::load_gcode
+// Changes: Resolve the machine and surface of read-only Bambu documents over the open project.
 
 //! The app's side of an opened G-code file: opening (on a thread, with progress), showing it
 //! in Preview over the untouched scene, the validator, Save copy…, Print… and closing.
@@ -156,6 +158,19 @@ impl App {
                 .map_or(self.profiles.vendor, |(vi, _)| *vi);
             doc.bed = Some(self.profiles.vendor_bed(vendor, c));
         }
+        if doc.origin.vendor == Some("Bambu Lab") {
+            if (doc.printer.preset.is_none() || other) && doc.bed.is_none() {
+                doc.bed = doc.embedded_bambu_bed();
+            }
+            if let Some(surface) = doc
+                .scan
+                .values
+                .get("curr_bed_type")
+                .filter(|s| !s.is_empty())
+            {
+                doc.bed.get_or_insert_with(|| self.bed.clone()).bed_type = surface.clone();
+            }
+        }
         doc.check_rx = Some(super::start_check(
             doc.path.clone(),
             config.and_then(|c| mica_gcode::validate::Profile::from_config(&c)),
@@ -202,8 +217,38 @@ impl App {
     }
 
     /// The installed printer preset and model name the file's printer resolves to.
-    pub(crate) fn resolve_gcode_printer(&self, origin: &Origin) -> Printer {
-        let all = self.profiles.all_printers();
+    pub(crate) fn resolve_gcode_printer(&mut self, origin: &Origin) -> Printer {
+        // Bambu catalogs load on demand. Opening a document must find its machine even
+        // before the user has selected that catalog in Prepare.
+        let preferred = if origin.vendor == Some("Bambu Lab") {
+            let active = self.profiles.is_bambu()
+                && origin.preset.as_deref().is_some_and(|p| {
+                    mica_profiles::project::same_machine(p, &self.profiles.printer)
+                });
+            if active {
+                Some(self.profiles.vendor)
+            } else {
+                let studio = mica_profiles::orca::discovery::STUDIO_BBL;
+                let sources = if origin
+                    .generator
+                    .as_deref()
+                    .is_some_and(|g| g.starts_with("BambuStudio"))
+                {
+                    [studio, "BBL"]
+                } else {
+                    ["BBL", studio]
+                };
+                sources
+                    .into_iter()
+                    .find_map(|s| self.profiles.ensure_vendor(s).ok())
+            }
+        } else {
+            None
+        };
+        let mut all = self.profiles.all_printers();
+        if let Some(vi) = preferred {
+            all.sort_by_key(|(index, _, _)| *index != vi);
+        }
         let found = |name: &str| {
             all.iter()
                 .find(|(_, _, n)| n == name || *n == strip_copy(name))

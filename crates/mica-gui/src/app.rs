@@ -414,6 +414,8 @@ pub struct App {
     pub(crate) manual_slice: bool,
     pub(crate) loading: Option<mpsc::Receiver<LoadResult>>,
     pub(crate) preview: bool,
+    /// Target selected in the Bambu header's Slice menu.
+    pub(crate) studio_slice_all: bool,
     pub(crate) view: View,
     pub(crate) status: String,
     /// Overall progress of the running job, 0 ..= 1.
@@ -793,6 +795,7 @@ impl App {
             manual_slice: false,
             loading: None,
             preview: false,
+            studio_slice_all: false,
             view: View::default(),
             status: String::new(),
             progress: 0.,

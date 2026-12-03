@@ -449,6 +449,7 @@ fn protected_tail_emission_preserves_linear_and_arc_extrusion() {
                 crate::Flavor::PrusaBuddy,
             ),
             &mut None,
+            false,
         );
         let cooling = CoolingConfig {
             logic: SlowdownLogic::ConsistentSurface,

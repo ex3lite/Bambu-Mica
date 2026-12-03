@@ -55,7 +55,7 @@ fn fill_zag(
     layer_id: usize,
     zag: &ZagSettings,
 ) -> Vec<Polyline> {
-    super::super::fill_with_bounds(pattern, area, &params(layer_id), Some(object()), zag)
+    super::super::fill_with_bounds(pattern, area, &params(layer_id), Some(object()), zag, false)
         .into_iter()
         .flat_map(|f| f.polylines)
         .collect()
@@ -251,6 +251,7 @@ fn locked_zag(layer_id: usize, zag: &ZagSettings) -> Filled {
         &params(layer_id),
         Some(object()),
         zag,
+        false,
     );
     assert_eq!(filled.len(), 1);
     filled.remove(0)

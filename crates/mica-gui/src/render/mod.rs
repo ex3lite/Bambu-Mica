@@ -2,9 +2,11 @@
 // Provenance: adapted
 // Source: bambustudio@23a3375893 src/slic3r/GUI/PartPlate.cpp :: PartPlateList::render_instance, PartPlate::render_logo
 // Source: bambustudio@23a3375893 src/slic3r/GUI/3DBed.cpp :: Bed3D::render_model
-// Changes: The wgpu frame composes Studio-native sheets, printable grid, exclusions and decals.
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GLCanvas3D.cpp :: GLCanvas3D::init
+// Source: bambustudio@23a3375893 src/slic3r/GUI/OpenGLManager.cpp :: OpenGLManager::create_wxglcanvas
+// Changes: wgpu draws the Studio sheet, grid, exclusions and decals, with reversed depth and single/4x sampling.
 
-//! wgpu rendering of the 3D view: 4× MSAA colour + depth, a single-sample selection mask,
+//! wgpu rendering of the 3D view: colour and depth (4× MSAA by default), a single-sample selection mask,
 //! and a composite pass that blits into egui and draws outlines. Pipelines share one uniform
 //! layout; per-draw uniforms come from a reusable slot pool. The bed is either the printer's
 //! real sheet (model + texture from `scene::bed_assets`) or a drawn plate with a grid. The
@@ -34,7 +36,6 @@ use std::{collections::HashMap, sync::Arc};
 pub use tags::{TagDraw, TagImage};
 
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
-pub const SAMPLES: u32 = 4;
 const SEGMENTS_SHADER: &str = concat!(
     include_str!("segments.wgsl"),
     "\n",
@@ -474,7 +475,7 @@ impl Pool {
 }
 
 struct Targets {
-    msaa: wgpu::TextureView,
+    msaa: Option<wgpu::TextureView>,
     view: wgpu::TextureView,
     depth: wgpu::TextureView,
     mask: wgpu::TextureView,
@@ -521,6 +522,7 @@ struct Item {
 }
 
 pub struct Renderer {
+    samples: u32,
     uniform_layout: wgpu::BindGroupLayout,
     segment_layout: wgpu::BindGroupLayout,
     texture_layout: wgpu::BindGroupLayout,
@@ -709,6 +711,7 @@ fn targets(
     blit_uniform: &wgpu::Buffer,
     sampler: &wgpu::Sampler,
     size: [u32; 2],
+    samples: u32,
 ) -> Targets {
     let desc = wgpu::TextureDescriptor {
         label: Some("Mica viewport"),
@@ -727,17 +730,19 @@ fn targets(
     let view = device
         .create_texture(&desc)
         .create_view(&Default::default());
-    let msaa = device
-        .create_texture(&wgpu::TextureDescriptor {
-            sample_count: SAMPLES,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            ..desc
-        })
-        .create_view(&Default::default());
+    let msaa = (samples > 1).then(|| {
+        device
+            .create_texture(&wgpu::TextureDescriptor {
+                sample_count: samples,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                ..desc
+            })
+            .create_view(&Default::default())
+    });
     let depth = device
         .create_texture(&wgpu::TextureDescriptor {
             format: DEPTH_FORMAT,
-            sample_count: SAMPLES,
+            sample_count: samples,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             ..desc
         })
@@ -851,6 +856,13 @@ pub fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>
 
 impl Renderer {
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        // Studio uses a single-sample viewport when MSAA is disabled or its multisample
+        // visual is unavailable. Use the same setting for the app and offscreen captures.
+        let samples = if std::env::var_os("MICA_DISABLE_MSAA").is_some_and(|v| v == "1") {
+            1
+        } else {
+            4
+        };
         let uniform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("Mica uniforms"),
             entries: &[uniform_layout_entry(0)],
@@ -929,7 +941,7 @@ impl Renderer {
             layout: &uniform_pl,
             buffers,
             format: FORMAT,
-            samples: SAMPLES,
+            samples,
             depth,
             blend,
             topology,
@@ -1160,7 +1172,13 @@ impl Renderer {
             ),
         );
         // Toolpaths: no vertex buffers, the shader fetches records through the visible list.
-        let toolpath = |vertex, fragment, id: bool, sectioned: bool| {
+        let toolpath = |vertex: &'static str, fragment, id: bool, sectioned: bool| {
+            // The opaque Studio pass uses GL_LESS; Mica stores reversed depth.
+            let compare = if matches!(vertex, "vs_studio" | "vs_studio_id") {
+                wgpu::CompareFunction::Greater
+            } else {
+                wgpu::CompareFunction::GreaterEqual
+            };
             pipeline(
                 device,
                 PipelineDesc {
@@ -1168,11 +1186,11 @@ impl Renderer {
                     vertex,
                     constants: &[("sectioned", if sectioned { 1. } else { 0. })],
                     format: if id { ID_FORMAT } else { FORMAT },
-                    samples: if id { 1 } else { SAMPLES },
+                    samples: if id { 1 } else { samples },
                     ..base(
                         SEGMENTS_SHADER,
                         &[],
-                        Some((true, wgpu::CompareFunction::GreaterEqual)),
+                        Some((true, compare)),
                         None,
                         tri,
                         fragment,
@@ -1249,10 +1267,18 @@ impl Renderer {
             anisotropy_clamp: 4,
             ..Default::default()
         });
-        let targets = targets(device, &blit_layout, &blit_uniform, &sampler, [1, 1]);
-        let surfaces = surface::Surfaces::new(device, &texture_layout);
-        let tags = tags::Tags::new(device, &texture_layout);
+        let targets = targets(
+            device,
+            &blit_layout,
+            &blit_uniform,
+            &sampler,
+            [1, 1],
+            samples,
+        );
+        let surfaces = surface::Surfaces::new(device, &texture_layout, samples);
+        let tags = tags::Tags::new(device, &texture_layout, samples);
         Self {
+            samples,
             surfaces,
             tags,
             uniform_layout,
@@ -1757,6 +1783,7 @@ impl Renderer {
                 &self.blit_uniform,
                 &self.sampler,
                 frame.size,
+                self.samples,
             );
         }
         let studio_canvas = frame.bed.is_bambu();
@@ -2740,9 +2767,9 @@ impl Renderer {
         encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Mica 3D pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &self.targets.msaa,
+                view: self.targets.msaa.as_ref().unwrap_or(&self.targets.view),
                 depth_slice: None,
-                resolve_target: Some(&self.targets.view),
+                resolve_target: self.targets.msaa.as_ref().map(|_| &self.targets.view),
                 ops: wgpu::Operations {
                     load: if clear {
                         wgpu::LoadOp::Clear(wgpu::Color::BLACK)

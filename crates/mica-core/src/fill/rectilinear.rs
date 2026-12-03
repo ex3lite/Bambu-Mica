@@ -3,6 +3,7 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/Fill/FillRectilinear.cpp :: FillRectilinear::fill_surface_by_lines
 // Source: prusaslicer@b028299c77 src/libslic3r/Fill/FillRectilinear.cpp :: FillRectilinear::fill_surface_by_multilines
 // Source: prusaslicer@b028299c77 src/libslic3r/Fill/FillRectilinear.cpp :: chain_monotonic_regions
+// Source: bambustudio@23a3375893 src/libslic3r/Fill/FillRectilinear.cpp :: FillMonotonicLineWGapFill::fill_surface_by_lines, chain_monotonic_regions
 // Source: prusaslicer@b028299c77 src/libslic3r/Fill/FillRectilinear.hpp :: FillRectilinear
 // Source: prusaslicer@b028299c77 src/libslic3r/Fill/FillRectilinear.cpp :: FillSupportBase::fill_surface
 // Changes: Rust port. Intersection pointers become indices into their vertical line; the ant-colony
@@ -46,6 +47,7 @@ pub(crate) struct LineFillParams {
     /// Rotation of the pattern, radians (`_infill_direction().first`).
     pub angle: f64,
     pub dont_adjust: bool,
+    pub studio_monotonic_lines: bool,
     pub monotonic: bool,
     /// mm.
     pub anchor_length: f64,
@@ -1763,6 +1765,20 @@ impl Mt19937_64 {
             }
         }
     }
+
+    // The Studio Linux oracle uses libstdc++ uniform_int_distribution. Its
+    // multiply-high draw also consumes a random value for a one-region queue,
+    // before the following draw decides which end of the first line to start at.
+    fn libstdcxx_index(&mut self, count: usize) -> usize {
+        let range = count as u64;
+        loop {
+            let product = u128::from(self.next()) * u128::from(range);
+            let low = product as u64;
+            if low >= range || low >= range.wrapping_neg() % range {
+                return (product >> 64) as usize;
+            }
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1844,6 +1860,7 @@ fn chain_monotonic_regions(
     regions: &[MonotonicRegion],
     segs: &Segs,
     rng: &mut Mt19937_64,
+    studio_monotonic_lines: bool,
 ) -> Vec<MonotonicRegionLink> {
     // Number of unprocessed left neighbours + self.
     let mut lnu_initial = vec![1i32; regions.len()];
@@ -1952,7 +1969,11 @@ fn chain_monotonic_regions(
             path.clear();
             let mut queue = queue_initial.clone();
             let mut lnu = lnu_initial.clone();
-            let first_idx = rng.index(queue.len());
+            let first_idx = if studio_monotonic_lines {
+                rng.libstdcxx_index(queue.len())
+            } else {
+                rng.index(queue.len())
+            };
             let flipped = rng.next() > u64::MAX / 2;
             path.push(MonotonicRegionLink {
                 region: queue[first_idx],
@@ -2292,7 +2313,14 @@ pub(crate) fn fill_surface_by_lines(
     let mut spacing = params.spacing;
     let mut out = Vec::new();
     let angle = params.angle;
-    let mut line_spacing = (scale_f(spacing) / params.density) as Coord;
+    // Studio's Flow::scaled_spacing truncates the nominal bead spacing to
+    // its 10 nm coordinate grid before dividing by density.
+    let mut line_spacing = if params.studio_monotonic_lines {
+        let studio_spacing = (spacing / 0.00001) as Coord;
+        (studio_spacing as f64 / params.density) as Coord * 10
+    } else {
+        (scale_f(spacing) / params.density) as Coord
+    };
     let pwo = ExPolygonWithOffset::new(
         expolygon,
         -angle,
@@ -2351,7 +2379,8 @@ pub(crate) fn fill_surface_by_lines(
         connect_monotonic_regions(&mut regions, &pwo, &segs);
         if !regions.is_empty() {
             let mut rng = Mt19937_64::new();
-            let path = chain_monotonic_regions(&regions, &segs, &mut rng);
+            let path =
+                chain_monotonic_regions(&regions, &segs, &mut rng, params.studio_monotonic_lines);
             polylines_from_paths(&path, &regions, &pwo, &segs, &mut out);
         }
     } else {

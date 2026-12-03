@@ -20,6 +20,93 @@ fn cube() -> TriangleMesh {
     mesh.place_on_bed(125., 110.);
     mesh
 }
+
+#[test]
+fn studio_cube_top_monotonic_lines_match_spacing_phase_and_wall_clearance() {
+    use mica_core::geometry::SCALE;
+    use mica_core::settings::{FloatOrPercent, TopOnePerimeter};
+
+    // First directed deposition and pitch along the starting wall, measured in
+    // docs/preview/marlin/{p1s,a1-mini}/studio.gcode (Linux Studio 2.9.2).
+    for (width, height, nozzle, center, count, first, end, pitch) in [
+        (
+            0.42,
+            0.20,
+            0.4,
+            (128., 126.),
+            70,
+            (136.815, 135.583),
+            (137.583, 134.815),
+            0.53326,
+        ),
+        (
+            0.62,
+            0.30,
+            0.6,
+            (90., 90.),
+            46,
+            (99.384, 81.705),
+            (98.295, 80.616),
+            0.78575,
+        ),
+    ] {
+        let mut mesh = cube();
+        mesh.place_on_bed(center.0, center.1);
+        let mut s = PrintSettings::core_one_hf04_speed_pla();
+        s.adhesion.studio_bbl = true;
+        s.adhesion.orca = true;
+        s.perimeter_generator = PerimeterGenerator::Classic;
+        s.perimeters = 2;
+        s.top_one_perimeter = TopOnePerimeter::TopmostOnly;
+        s.top_fill_pattern = Pattern::MonotonicLines;
+        s.infill_overlap = FloatOrPercent::Percent(15.);
+        s.nozzle_diameter = nozzle;
+        s.first_layer_height = height;
+        s.layer_height = height;
+        s.complete_layer_heights = true;
+        s.external_perimeter_extrusion_width = width;
+        s.perimeter_extrusion_width = width;
+        s.solid_infill_extrusion_width = width;
+        s.top_infill_extrusion_width = width;
+        let object = prepare_object(&mesh, &s).unwrap();
+        let last = object.layer_count() - 1;
+        let layers = object.toolpaths(last..last + 1);
+        let lines: Vec<_> = layers[0]
+            .paths
+            .iter()
+            .filter(|p| p.role == Role::TopSolidInfill)
+            .collect();
+        assert_eq!(lines.len(), count);
+        assert!(lines.iter().all(|p| (p.flow.width - width).abs() < 1e-6));
+        let close = |p: Point, xy: (f64, f64)| {
+            assert!(
+                (p.x as f64 / SCALE - xy.0).abs() < 0.001,
+                "X {p:?}, expected {xy:?}"
+            );
+            assert!(
+                (p.y as f64 / SCALE - xy.1).abs() < 0.001,
+                "Y {p:?}, expected {xy:?}"
+            );
+        };
+        close(lines[0].points[0], first);
+        close(*lines[0].points.last().unwrap(), end);
+        let y_sign = if (end.0 - first.0) * (end.1 - first.1) < 0. {
+            1.
+        } else {
+            -1.
+        };
+        let intercept = |p: Point| (p.x as f64 + y_sign * p.y as f64) / SCALE;
+        let initial = intercept(lines[0].points[0]);
+        for (i, line) in lines.iter().enumerate() {
+            let expected = initial - i as f64 * pitch;
+            assert!(
+                line.points
+                    .iter()
+                    .all(|&p| (intercept(p) - expected).abs() < 0.001)
+            );
+        }
+    }
+}
 #[test]
 fn fuzzy_skin_statistics_and_boundary_selection() {
     let base = vec![

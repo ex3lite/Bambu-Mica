@@ -16,6 +16,7 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode.cpp :: GCode::process_layer
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/SeamPlacer.cpp :: Placer::init, Placer::place_seam
 // Source: orca@8500fcdcca src/libslic3r/Fill/Fill.cpp :: Layer::make_fills
+// Source: bambustudio@23a3375893 src/libslic3r/Fill/FillRectilinear.cpp :: FillMonotonicLineWGapFill::fill_surface_extrusion
 // Changes: Delegate optional narrow solid fill to fill/orca_solid, retaining Prusa defaults.
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/SmoothPath.cpp :: SmoothPathCache::resolve_or_fit_split_with_seam
 // Source: prusaslicer@b028299c77 src/libslic3r/Geometry/ArcWelder.cpp :: split_at
@@ -51,7 +52,7 @@ use rayon::prelude::*;
 
 use crate::fill::{FillParams, Pattern};
 use crate::flow::Flow;
-use crate::geometry::clip::{Join, intersection_ex, offset_ex, union_ex};
+use crate::geometry::clip::{Join, intersection_ex, intersection_ex_safety, offset_ex, union_ex};
 use crate::geometry::elephant_foot::elephant_foot_compensation;
 use crate::geometry::{BoundingBox, ExPolygon, Point, Polygon, Polyline, scale};
 use crate::mesh::TriangleMesh;
@@ -1831,6 +1832,15 @@ fn island_fill_toolpaths(
     // Solid fills don't limit their anchors.
     let solid = |flow: Flow| params(flow.spacing(), 1.0, 1000.0, 1000.0);
     let mut emit = |area: &[ExPolygon], pattern: Pattern, role: Role, flow: Flow, p: FillParams| {
+        // Studio lays monotonic lines against the actual inner wall boundary. The
+        // ordinary fill area includes the user-configured overlap with that wall.
+        let no_overlap;
+        let area = if s.adhesion.studio_bbl && pattern == Pattern::MonotonicLines {
+            no_overlap = intersection_ex_safety(&walls.infill_no_overlap, area);
+            &no_overlap
+        } else {
+            area
+        };
         if prusa_order {
             let rank = crate::extrusion_order::FillRank::surface(pattern, s, &p);
             for c in crate::fill::collections(pattern, area, &p, flow, role, s, Some(layer.infill))

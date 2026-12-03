@@ -267,6 +267,7 @@ impl LayerPlan {
         settings: impl Fn(usize) -> (&'a Config, &'a PrintSettings, usize),
         curves: LayerCurves,
         current_fan: &mut Option<f64>,
+        flow_calibration: bool,
     ) -> Self {
         let mut plan = Self {
             moves: Vec::new(),
@@ -281,7 +282,16 @@ impl LayerPlan {
             // Orca's CoolingBuffer slows every `;_EXTRUDE_SET_SPEED` block, bridges included.
             let orca = mica_core::rules::Rules::of(c).is_orca();
             let default = extrusion_speed::nominal_speed(c, s, path, layer.index == 0);
-            let reference = extrusion_speed::cap(c, s, path, s.external_perimeter_speed);
+            let limit = extrusion_speed::SpeedLimit::for_path(
+                c,
+                s,
+                path,
+                tool,
+                layer.print_z,
+                flow_calibration,
+            );
+            let nominal = limit.apply(default);
+            let reference = limit.apply(s.external_perimeter_speed);
             let mut sections = Vec::new();
             let mut curves = curves.into_iter();
             let mut append = |start, end, speed, fan| {
@@ -310,7 +320,7 @@ impl LayerPlan {
             // Supported fraction of the line width at each section's ends (ExtrusionProcessor's
             // `overlap`), from the distances to the lower layer.
             let mut overlaps = Vec::new();
-            for (range, attr, limit) in ranges(path) {
+            for (range, attr, segment_limit) in ranges(path) {
                 overlaps.push(attr.map_or((1., 1.), |a| {
                     let overlap = |d: f32| 1. - (d as f64 / path.flow.width).clamp(0., 1.);
                     (overlap(a.start_distance), overlap(a.end_distance))
@@ -319,7 +329,7 @@ impl LayerPlan {
                     // Orca's resolved segment speed; Orca's part fan follows its markers.
                     *current_fan = None;
                     requested_fan = None;
-                    let nominal = extrusion_speed::speed(c, s, path, layer.index == 0);
+
                     let speed = f64::from(attr.speed);
                     // The path's own speed, without the f32 rounding of the section.
                     if (speed - nominal).abs() < 1e-3 {
@@ -341,23 +351,23 @@ impl LayerPlan {
                         requested_fan = next_fan;
                     }
                     *current_fan = next_fan;
-                    extrusion_speed::cap(c, s, path, speed.unwrap_or(default))
+                    limit.apply(speed.unwrap_or(default))
                 } else {
                     *current_fan = None;
                     requested_fan = None;
-                    extrusion_speed::speed(c, s, path, layer.index == 0)
+                    nominal
                 };
                 append(
                     range.start,
                     range.end,
-                    speed.min(limit.unwrap_or(f64::INFINITY)),
+                    speed.min(segment_limit.unwrap_or(f64::INFINITY)),
                     requested_fan,
                 );
             }
             if orca {
                 // `_extrude` evaluates the fan markers once per path, or per segment of a path
                 // printed with variable overhang speeds.
-                let nominal = extrusion_speed::speed(c, s, path, layer.index == 0);
+
                 let variable = sections
                     .iter()
                     .any(|section| (plan.moves[section.cooling].speed - nominal).abs() > 1.);
@@ -376,12 +386,7 @@ impl LayerPlan {
             plan.orca.push(orca.then(|| {
                 let e_per_mm = path.mm3_per_mm() * s.extrusion_multiplier
                     / (std::f64::consts::PI * (s.filament_diameter / 2.).powi(2));
-                orca_phantoms(
-                    &mut plan.moves,
-                    &sections,
-                    extrusion_speed::speed(c, s, path, layer.index == 0),
-                    e_per_mm,
-                )
+                orca_phantoms(&mut plan.moves, &sections, nominal, e_per_mm)
             }));
             plan.paths.push(sections);
         }
@@ -569,7 +574,7 @@ mod scarf_tests {
             ArcFitting::Disabled,
             Flavor::PrusaBuddy,
         );
-        let plan = LayerPlan::new(&layer, |_| (&c, &s, 0), curves, &mut None);
+        let plan = LayerPlan::new(&layer, |_| (&c, &s, 0), curves, &mut None, false);
         assert_eq!(plan.moves.len(), 4);
         assert_eq!(plan.moves[0].speed, 30.);
         assert!(plan.moves[1].speed > 30.);
@@ -599,7 +604,8 @@ mod scarf_tests {
             overhang: None,
             brick: None,
         };
-        let nominal = extrusion_speed::speed(&c, &s, &path, false);
+        let nominal = extrusion_speed::SpeedLimit::for_path(&c, &s, &path, 0, 1., false)
+            .apply(extrusion_speed::nominal_speed(&c, &s, &path, false));
         path.overhang = Some(
             vec![section(1, nominal as f32), section(2, 30.), section(3, 10.)].into_boxed_slice(),
         );
@@ -617,7 +623,7 @@ mod scarf_tests {
             ArcFitting::Disabled,
             Flavor::PrusaBuddy,
         );
-        let plan = LayerPlan::new(&layer, |_| (&c, &s, 0), curves, &mut None);
+        let plan = LayerPlan::new(&layer, |_| (&c, &s, 0), curves, &mut None, false);
         let speeds: Vec<f64> = plan.moves.iter().map(|m| m.speed).collect();
         assert_eq!(speeds, [nominal, 30., 10.]);
     }
@@ -662,7 +668,7 @@ mod scarf_tests {
                 ArcFitting::Disabled,
                 Flavor::PrusaBuddy,
             );
-            let mut plan = LayerPlan::new(&layer, |_| (c, &s, 0), curves, &mut None);
+            let mut plan = LayerPlan::new(&layer, |_| (c, &s, 0), curves, &mut None, false);
             assert_eq!(plan.moves[0].adjustable, adjustable);
             let before = plan.moves[0].length_mm;
             // The starting `G1 F` line after a 0.8 mm deretraction.

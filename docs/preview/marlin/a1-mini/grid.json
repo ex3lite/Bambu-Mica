@@ -1,6 +1,6 @@
 {
   "studio_sha256": "8d592d754a1c48ccc452292de0f9cf8c8e36234401cc17beee1f02196d661c67",
-  "mica_sha256": "3c5a1da59ef5b69c8597270f247b5ededaa06aae2d289a95120067c2be7749d1",
+  "mica_sha256": "e89132854ba203dbf2d687a5948dcf18272bec738c81d3972b7a030f08ad9253",
   "sparse_layers": 61,
   "different_undirected_diagonals_at_z_mm": [],
   "shared_diagonals": {

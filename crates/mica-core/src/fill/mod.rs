@@ -223,7 +223,7 @@ fn translate(points: &mut [Point], dx: i64, dy: i64) {
 
 /// Fills each ExPolygon of `area` with `pattern`. Results come one per filled ExPolygon.
 pub fn fill(pattern: Pattern, area: &[ExPolygon], params: &FillParams) -> Vec<Filled> {
-    fill_with_bounds(pattern, area, params, None, &ZagSettings::default())
+    fill_with_bounds(pattern, area, params, None, &ZagSettings::default(), false)
 }
 
 /// `fill` with the object's bounding box (relative to `params.origin`) and the zig-zag settings.
@@ -233,6 +233,7 @@ fn fill_with_bounds(
     params: &FillParams,
     bounds: Option<crate::geometry::BoundingBox>,
     zag: &ZagSettings,
+    studio_bbl: bool,
 ) -> Vec<Filled> {
     if !params.density.is_finite()
         || !params.spacing.is_finite()
@@ -248,11 +249,13 @@ fn fill_with_bounds(
     let direction = f64::from(
         base_angle as f32 + pattern.layer_angle(params.layer_id) as f32 + FRAC_PI_2 as f32,
     );
+    let studio_monotonic_lines = studio_bbl && pattern == Pattern::MonotonicLines;
     let line_params = LineFillParams {
         spacing: params.spacing,
         density,
         angle: direction,
-        dont_adjust: params.dont_adjust,
+        dont_adjust: params.dont_adjust || studio_monotonic_lines,
+        studio_monotonic_lines,
         monotonic: matches!(pattern, Pattern::Monotonic | Pattern::MonotonicLines),
         anchor_length: params.anchor_length.min(params.anchor_length_max),
         anchor_length_max: if pattern == Pattern::MonotonicLines {

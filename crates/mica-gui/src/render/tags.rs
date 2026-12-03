@@ -6,7 +6,7 @@
 //! the objects, depth-tested without writing depth: an object between the camera and a tag
 //! hides it, a tag never covers an object. The texture holds coverage masks (`tag.wgsl`) and
 //! is shared by key, so only a changed text uploads a new one.
-use super::{DEPTH_FORMAT, FORMAT, SAMPLES, Uniform, mip_chain};
+use super::{DEPTH_FORMAT, FORMAT, Uniform, mip_chain};
 use egui_wgpu::wgpu::{self, util::DeviceExt};
 use glam::{Mat4, Vec3};
 use std::{collections::HashMap, sync::Arc};
@@ -73,7 +73,7 @@ pub(super) struct Tags {
 }
 
 impl Tags {
-    pub(super) fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> Self {
+    pub(super) fn new(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, samples: u32) -> Self {
         let source = format!(
             "{}\n{}",
             include_str!("common.wgsl"),
@@ -122,7 +122,7 @@ impl Tags {
                 bias: Default::default(),
             }),
             multisample: wgpu::MultisampleState {
-                count: SAMPLES,
+                count: samples,
                 ..Default::default()
             },
             multiview_mask: None,

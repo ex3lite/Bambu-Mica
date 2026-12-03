@@ -1215,6 +1215,8 @@ fn export(
                 },
                 prepared.curves,
                 &mut dynamic_fan,
+                obj.calibration_control(li, 0)
+                    .is_some_and(|control| control.flow_ratio.is_some()),
             );
             plan.calibrate(obj, li);
             let _emit_timer = mica_core::timing::Span::new(mica_core::timing::Stage::ExportEmit);

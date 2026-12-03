@@ -3086,6 +3086,9 @@ impl Viewport {
             let t = if scene.preview.is_some() {
                 "Drag the right slider to scrub layers · ↑ ↓ step one layer · hover a line for details"
             } else if scene.previewing && scene.progress.is_none() {
+                if scene.bed.is_bambu() && scene.objects.is_empty() {
+                    return;
+                }
                 if scene.plates.len() > 1 {
                     "No slice to show for this plate: slice it from the Preview page, or pick another plate"
                 } else {

@@ -1,7 +1,7 @@
 {
   "checked_layers": 33,
   "studio_sha256": "ccf1342c5ada48be59a288463d57d17fcd983dec833acd37f226f2b23f042f14",
-  "mica_sha256": "f4c3e2ba5839acacdb6171e4b6e43e19b0292bc5ac819e76ee8a474506a03a44",
+  "mica_sha256": "bb7044c0d0a4979f9cc647c4a90dcd10b87e9b0b0d8092c2f9734e0853528f1c",
   "span_x_mm": {
     "max_absolute_difference_mm": 0.004026,
     "at_z_mm": 2.7,

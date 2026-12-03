@@ -59,11 +59,11 @@
     }
   },
   "mica": {
-    "sha256": "3c5a1da59ef5b69c8597270f247b5ededaa06aae2d289a95120067c2be7749d1",
-    "bytes": 220144,
+    "sha256": "e89132854ba203dbf2d687a5948dcf18272bec738c81d3972b7a030f08ad9253",
+    "bytes": 220097,
     "declared_model_time": "9m 44s",
     "declared_total_time": "15m 38s",
-    "declared_filament_mm": 1446.76,
+    "declared_filament_mm": 1446.0,
     "declared_filament_g": 4.38,
     "command_count": 6785,
     "marked_layers": 67,
@@ -86,7 +86,7 @@
     ],
     "extrusion_moves": 1805,
     "arc_extrusion_moves": 6,
-    "summed_deposition_e_mm": 1423.02133,
+    "summed_deposition_e_mm": 1422.26074,
     "first_deposition": {
       "line": 1086,
       "text": "G1 X80.866 Y99.134 E1.2407",
@@ -129,6 +129,18 @@
       "same_ordered_geometry": 268,
       "max_abs_e_diff_mm_on_matching_segments": 0.0
     }
+  },
+  "final_layer_top_lines": {
+    "studio_lines": 46,
+    "mica_lines": 46,
+    "same_endpoints_either_direction": 46,
+    "same_direction_and_position_in_sequence": 46,
+    "studio_feedrates_mm_min": [
+      7559.13
+    ],
+    "mica_feedrates_mm_min": [
+      7559.13
+    ]
   },
   "sections": {
     "literal_commands": {
@@ -232,21 +244,23 @@
       "studio_count": 135,
       "mica_count": 132,
       "first_difference": {
-        "index": 2,
+        "index": 3,
         "studio": {
-          "line": 9543,
-          "text": "G1 F7559.13",
+          "line": 9544,
+          "text": "M204 S6000",
           "value": [
-            "G1",
-            "F7559.13"
+            "M204",
+            "S6000"
           ]
         },
         "mica": {
-          "line": 9572,
-          "text": "G1 F7659.504",
+          "line": 9573,
+          "text": "G1 X80.616 Y98.295 E-1.33",
           "value": [
             "G1",
-            "F7659.504"
+            "X80.616",
+            "Y98.295",
+            "E-1.33"
           ]
         }
       }

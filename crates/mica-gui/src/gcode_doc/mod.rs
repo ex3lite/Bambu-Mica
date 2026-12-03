@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/libslic3r/GCode/GCodeProcessor.cpp :: GCodeProcessor::process_file
+// Changes: Use the standalone file’s bed geometry and first-layer height in Preview.
 
 //! An opened G-code file (`.gcode` or `.bgcode`) as a read-only document: File › Open, drag
 //! and drop and the Library's Open load it on a thread ([`Loading`]) into the same disk-backed
@@ -253,7 +255,7 @@ pub struct Doc {
     pub filament_names: Vec<String>,
     pub check: Check,
     pub check_rx: Option<mpsc::Receiver<Check>>,
-    /// The bed of the file's printer when it is not the selected one (else the scene's).
+    /// The document's machine geometry or plate surface when it overrides the scene.
     pub bed: Option<crate::scene::bed::Bed>,
     /// What the window showed before, restored on close.
     pub restore: Restore,
@@ -282,6 +284,37 @@ pub struct Restore {
 }
 
 impl Doc {
+    /// Standalone Studio files contain their bed geometry even without a local catalog.
+    fn embedded_bambu_bed(&self) -> Option<crate::scene::bed::Bed> {
+        let values = &self.scan.values;
+        let mut config = Config::new();
+        config
+            .set_raw("bed_shape", values.get("printable_area")?)
+            .ok()?;
+        let points = config.points("bed_shape")?;
+        if points.len() < 3 || !points.iter().all(|(x, y)| x.is_finite() && y.is_finite()) {
+            return None;
+        }
+        config
+            .set_raw("max_print_height", values.get("printable_height")?)
+            .ok()?;
+        if !config
+            .float("max_print_height")
+            .is_some_and(|h| h.is_finite() && h > 0.)
+        {
+            return None;
+        }
+        config
+            .set_raw("printer_model", self.origin.model.as_deref()?)
+            .ok()?;
+        if let Some(area) = values.get("bed_exclude_area") {
+            let _ = config.set_raw("bed_exclude_area", area);
+        }
+        let mut bed = crate::scene::bed::Bed::from_config(&config);
+        bed.profile_vendor = "BBL".into();
+        Some(bed)
+    }
+
     /// The tools the file prints with (extrusion records), in order.
     pub fn used_tools(&self) -> Vec<usize> {
         let tools: Vec<usize> = (0..16)
@@ -649,6 +682,14 @@ pub fn load(
         .as_ref()
         .map(mica_gcode::time_estimate::Estimator::new);
     let config = embedded.as_ref().unwrap_or(config);
+    let mut preview_config = config.clone();
+    if scan.bambu_tags
+        && let Some(height) = scan.values.get("initial_layer_print_height")
+        && height.parse::<f64>().is_ok_and(|h| h.is_finite() && h > 0.)
+    {
+        // Studio draws start G-code at the file's first-layer height.
+        let _ = preview_config.set_raw("first_layer_height", height);
+    }
     let options = parse::Options {
         display_offsets,
         filament_diameter: scan
@@ -658,7 +699,7 @@ pub fn load(
             .filter(|d| *d > 0.5)
             .unwrap_or(1.75),
         machine: crate::preview::attrs::Machine::from_config(config),
-        config: config.clone(),
+        config: preview_config,
         unknown: if scan.bambu_tags {
             (crate::preview::UNKNOWN, "Unknown")
         } else {

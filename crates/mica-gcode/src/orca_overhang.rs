@@ -73,6 +73,8 @@ pub(crate) fn speeds(
     path: &ExtrusionPath,
     tool: usize,
     first_layer: bool,
+    print_z: f64,
+    flow_calibration: bool,
 ) -> Option<Speeds> {
     if first_layer
         || !matches!(
@@ -87,7 +89,9 @@ pub(crate) fn speeds(
     {
         return None;
     }
-    let original = crate::extrusion_speed::speed(c, s, path, false);
+    let limit =
+        crate::extrusion_speed::SpeedLimit::for_path(c, s, path, tool, print_z, flow_calibration);
+    let original = limit.apply(crate::extrusion_speed::nominal_speed(c, s, path, false));
     let external = path.role == Role::ExternalPerimeter;
     let base = if external {
         s.external_perimeter_speed
@@ -96,11 +100,13 @@ pub(crate) fn speeds(
     };
     // `ref_speed`: the wall speed, capped by the volumetric limit (0: the volumetric limit).
     let mm3 = path.mm3_per_mm();
-    let reference = if base == 0. && s.filament_max_volumetric_speed > 0. && mm3 > 0. {
-        s.filament_max_volumetric_speed / mm3
-    } else {
-        crate::extrusion_speed::cap(c, s, path, base)
-    };
+    let reference =
+        if !s.adhesion.studio_bbl && base == 0. && s.filament_max_volumetric_speed > 0. && mm3 > 0.
+        {
+            s.filament_max_volumetric_speed / mm3
+        } else {
+            limit.apply(base)
+        };
     if reference <= 0. {
         return None;
     }
@@ -533,11 +539,11 @@ mod tests {
         let mut s = PrintSettings::from_config(&c).unwrap();
         s.filament_max_volumetric_speed = 0.;
         let path = wall(&[(0., 0.), (50., 0.)]);
-        let t = speeds(&c, &s, &path, 0, false).unwrap();
+        let t = speeds(&c, &s, &path, 0, false, 1., false).unwrap();
         let v: Vec<f64> = t.sections.iter().map(|s| s.1).collect();
         assert_eq!(v, [200., 200., 50., 30., 10., 50.]);
-        assert!(speeds(&c, &s, &path, 0, true).is_none());
+        assert!(speeds(&c, &s, &path, 0, true, 0.2, false).is_none());
         c.set_raw("enable_overhang_speed", "0").unwrap();
-        assert!(speeds(&c, &s, &path, 0, false).is_none());
+        assert!(speeds(&c, &s, &path, 0, false, 1., false).is_none());
     }
 }

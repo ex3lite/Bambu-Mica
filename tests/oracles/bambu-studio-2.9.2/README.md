@@ -50,3 +50,9 @@ curl -fL --retry 3 --retry-all-errors -C - -o BambuStudio.AppImage \
 python3 tests/oracles/bambu-studio-2.9.2/compare_preview.py \
   docs/preview/marlin/p1s/studio.png docs/preview/marlin/p1s/mica.png
 ```
+
+Режим `empty-slice` повторяет выбор Slice plate на пустом столе, дожидается появления миниатюры, сохраняет `after-slice.png` и возвращается в Prepare. Параметры доступных оконных форматов X11 остаются в `preview-glx-visuals.txt`. Для проверенных кадров опция `--check-grid` у `compare_preview.py` требует полного равенства RGB на участке сетки. Финальный слой верхней заливки в `compare_gcode.py` сравнивается по печатным отрезкам и их заданным скоростям.
+
+```sh
+./capture.sh BambuStudio.AppImage ./empty-preview p1s empty-slice
+```

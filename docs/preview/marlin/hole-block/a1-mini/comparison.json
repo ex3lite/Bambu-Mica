@@ -60,13 +60,13 @@
     }
   },
   "mica": {
-    "sha256": "f4c3e2ba5839acacdb6171e4b6e43e19b0292bc5ac819e76ee8a474506a03a44",
-    "bytes": 174343,
+    "sha256": "bb7044c0d0a4979f9cc647c4a90dcd10b87e9b0b0d8092c2f9734e0853528f1c",
+    "bytes": 174314,
     "declared_model_time": "5m 26s",
     "declared_total_time": "11m 20s",
-    "declared_filament_mm": 888.11,
+    "declared_filament_mm": 887.12,
     "declared_filament_g": 2.69,
-    "command_count": 5145,
+    "command_count": 5144,
     "marked_layers": 33,
     "printed_z_count": 33,
     "first_z_mm": 0.3,
@@ -87,7 +87,7 @@
     ],
     "extrusion_moves": 1524,
     "arc_extrusion_moves": 203,
-    "summed_deposition_e_mm": 864.36696,
+    "summed_deposition_e_mm": 863.37961,
     "first_deposition": {
       "line": 1088,
       "text": "G3 X91.451 Y85.353 I-2.708 J4.042 E1.98136",
@@ -138,10 +138,22 @@
       "max_abs_e_diff_mm_on_matching_segments": null
     }
   },
+  "final_layer_top_lines": {
+    "studio_lines": 62,
+    "mica_lines": 62,
+    "same_endpoints_either_direction": 57,
+    "same_direction_and_position_in_sequence": 0,
+    "studio_feedrates_mm_min": [
+      7559.13
+    ],
+    "mica_feedrates_mm_min": [
+      7202.0
+    ]
+  },
   "sections": {
     "literal_commands": {
       "studio_count": 5294,
-      "mica_count": 5145,
+      "mica_count": 5144,
       "first_difference": {
         "index": 1,
         "studio": {
@@ -158,7 +170,7 @@
     },
     "executable_commands": {
       "studio_count": 5294,
-      "mica_count": 5145,
+      "mica_count": 5144,
       "first_difference": {
         "index": 1,
         "studio": {
@@ -240,21 +252,23 @@
       "studio_count": 135,
       "mica_count": 131,
       "first_difference": {
-        "index": 2,
+        "index": 3,
         "studio": {
-          "line": 7239,
-          "text": "G1 F7559.13",
+          "line": 7240,
+          "text": "M204 S6000",
           "value": [
-            "G1",
-            "F7559.13"
+            "M204",
+            "S6000"
           ]
         },
         "mica": {
           "line": 6972,
-          "text": "G1 F7659.504",
+          "text": "G1 X80.616 Y98.295 E-1.33",
           "value": [
             "G1",
-            "F7659.504"
+            "X80.616",
+            "Y98.295",
+            "E-1.33"
           ]
         }
       }
@@ -363,7 +377,7 @@
           ]
         },
         "mica": {
-          "line": 7083,
+          "line": 7082,
           "text": "M73 P99 R0",
           "value": [
             "M73",

@@ -1,0 +1,177 @@
+{
+  "studio_gcode_sha256": "774457d6cb6d9f80bb834c6377ebcf61e34abcc5ce701bcb280bf02499a299cb",
+  "mica_gcode_sha256": "d1d33bcff5dd626976a1420c23f84b60019b0af917408723c9d68bf4ca42b96b",
+  "own_slice_4x": {
+    "size_px": [
+      1440,
+      941
+    ],
+    "studio_sha256": "310749bb1669ef7ba505d3349460198445545c3295253c35d13995052e9f9e4c",
+    "mica_sha256": "44ff265c597eb10073fbe1fc7381b56e9f05e78c31624138ea350eb6f71ccfad",
+    "studio_part_xyxy_exclusive": [
+      369,
+      340,
+      701,
+      672
+    ],
+    "mica_part_xyxy_exclusive": [
+      369,
+      340,
+      701,
+      671
+    ],
+    "edge_difference_px": [
+      0,
+      0,
+      0,
+      -1
+    ],
+    "unobscured_grid_xyxy": [
+      152,
+      134,
+      785,
+      325
+    ],
+    "unobscured_grid_exact_percent": 100.0,
+    "unobscured_grid_identical": true,
+    "within_8_rgb_percent": {
+      "whole_client": 96.29,
+      "navigation": 92.79,
+      "plate_thumbnail": 93.38,
+      "slicing_result": 90.91,
+      "layer_slider": 98.4,
+      "move_slider": 99.06,
+      "toolpaths": 89.97
+    }
+  },
+  "own_slice_1x": {
+    "size_px": [
+      1440,
+      941
+    ],
+    "studio_sha256": "310749bb1669ef7ba505d3349460198445545c3295253c35d13995052e9f9e4c",
+    "mica_sha256": "65b1b45903ae8459ab8489691eb629a55a87d306a850f1cc63bcc0b4f20d1271",
+    "studio_part_xyxy_exclusive": [
+      369,
+      340,
+      701,
+      672
+    ],
+    "mica_part_xyxy_exclusive": [
+      369,
+      340,
+      701,
+      672
+    ],
+    "edge_difference_px": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "unobscured_grid_xyxy": [
+      152,
+      134,
+      785,
+      325
+    ],
+    "unobscured_grid_exact_percent": 100.0,
+    "unobscured_grid_identical": true,
+    "within_8_rgb_percent": {
+      "whole_client": 97.09,
+      "navigation": 92.79,
+      "plate_thumbnail": 93.38,
+      "slicing_result": 90.91,
+      "layer_slider": 98.4,
+      "move_slider": 99.06,
+      "toolpaths": 99.82
+    }
+  },
+  "open_studio_4x": {
+    "size_px": [
+      1440,
+      941
+    ],
+    "studio_sha256": "310749bb1669ef7ba505d3349460198445545c3295253c35d13995052e9f9e4c",
+    "mica_sha256": "c92ff661f74eded69364414d57f89c07784162c00811b9f9ecc7f7cdc75cc193",
+    "studio_part_xyxy_exclusive": [
+      369,
+      340,
+      701,
+      672
+    ],
+    "mica_part_xyxy_exclusive": [
+      369,
+      340,
+      701,
+      671
+    ],
+    "edge_difference_px": [
+      0,
+      0,
+      0,
+      -1
+    ],
+    "unobscured_grid_xyxy": [
+      152,
+      134,
+      785,
+      325
+    ],
+    "unobscured_grid_exact_percent": 100.0,
+    "unobscured_grid_identical": true,
+    "within_8_rgb_percent": {
+      "whole_client": 92.44,
+      "navigation": 92.26,
+      "plate_thumbnail": 0.79,
+      "slicing_result": 88.23,
+      "layer_slider": 98.4,
+      "move_slider": 91.91,
+      "toolpaths": 89.97
+    }
+  },
+  "open_studio_1x": {
+    "size_px": [
+      1440,
+      941
+    ],
+    "studio_sha256": "310749bb1669ef7ba505d3349460198445545c3295253c35d13995052e9f9e4c",
+    "mica_sha256": "29fce0089fd460f4dcf36f87b3357c6d0495f1af456aff8526e1174cb22ff483",
+    "studio_part_xyxy_exclusive": [
+      369,
+      340,
+      701,
+      672
+    ],
+    "mica_part_xyxy_exclusive": [
+      369,
+      340,
+      701,
+      672
+    ],
+    "edge_difference_px": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "unobscured_grid_xyxy": [
+      152,
+      134,
+      785,
+      325
+    ],
+    "unobscured_grid_exact_percent": 100.0,
+    "unobscured_grid_identical": true,
+    "within_8_rgb_percent": {
+      "whole_client": 93.24,
+      "navigation": 92.26,
+      "plate_thumbnail": 0.79,
+      "slicing_result": 88.23,
+      "layer_slider": 98.4,
+      "move_slider": 91.91,
+      "toolpaths": 99.82
+    }
+  },
+  "prior_open_studio_4x": 90.31
+}
