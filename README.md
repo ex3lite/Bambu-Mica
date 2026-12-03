@@ -1,4 +1,8 @@
-# Mica Slicer
+# Bambu Mica
+
+Bambu Mica is an independent fork of [Mica Slicer](https://github.com/steenfeldt/mica-slicer). We are exploring filament inventory and the P1S workflow with AMS. The first milestone is selecting a physical spool by its remaining weight in **My filaments**. P1S printing and AMS changes have yet to be validated on hardware.
+
+## Mica Slicer upstream
 
 A 3D-printing slicer written in Rust. It slices with the same rules as PrusaSlicer and
 OrcaSlicer, so your existing printer, print and filament profiles give the prints you know.
