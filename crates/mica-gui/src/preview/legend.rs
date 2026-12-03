@@ -2,6 +2,8 @@
 // Provenance: adapted
 // Source: prusaslicer@b028299c77 src/slic3r/GUI/GCodeViewer.cpp :: GCodeViewer::render_legend
 // Source: prusaslicer@b028299c77 src/libvgcode/include/Types.hpp :: EViewType
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GCodeRenderer/BaseRenderer.cpp :: BaseRenderer::Extrusion_Role_Colors, BaseRenderer::Range_Colors
+// Changes: Bambu legends and toolpaths share the same quantized role colours and range palette.
 // Changes: The feature table's columns (time, share, used filament, click to hide) and the gradient legend with linear / logarithmic layer-time ticks follow render_legend, the scheme menu follows EViewType's order (acceleration added after flow); filament per feature is the export's total split by extruded volume; the rows, ticks and colour print rows are drawn with egui in Mica's own layout inside the Preview sidebar; linear scales get round interior ticks and a mode with one value over the whole print shows a single swatch instead of a range.
 
 //! Preview legend, drawn in the Preview sidebar (`panels/preview_side.rs`): the "Color by"
@@ -14,7 +16,7 @@
 use super::{ColorMode, Preview, TRAVEL, View, stats::format_time};
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, Pos2, Rect, Sense, Stroke, Vec2};
-pub const NAMES: [&str; 16] = [
+pub const NAMES: [&str; super::KIND_COUNT] = [
     "Skirt",
     "Brim",
     "Outer wall",
@@ -31,8 +33,20 @@ pub const NAMES: [&str; 16] = [
     "Support interface",
     "Travel",
     "Prime tower",
+    "Bottom surface",
+    "Floating vertical shell",
+    "Support transition",
+    "Support ironing",
+    "Flush",
+    "Custom",
+    "Multiple",
+    "Unknown",
+    "Seams",
+    "Retract",
+    "Unretract",
+    "Wipe",
 ];
-pub const COLORS: [[u8; 3]; 16] = [
+pub const COLORS: [[u8; 3]; super::KIND_COUNT] = [
     [70, 190, 90],
     [70, 190, 90],
     [255, 125, 56],
@@ -49,7 +63,85 @@ pub const COLORS: [[u8; 3]; 16] = [
     [75, 210, 220],
     [110, 135, 160],
     [210, 170, 120],
+    [102, 92, 199],
+    [230, 179, 179],
+    [0, 64, 0],
+    [153, 255, 153],
+    [217, 166, 242],
+    [94, 209, 148],
+    [127, 127, 127],
+    [127, 127, 127],
+    [230, 230, 230],
+    [205, 34, 214],
+    [73, 173, 207],
+    [255, 255, 0],
 ];
+/// Bambu Studio's RGBA8 feature texture, indexed by Mica preview role.
+pub const STUDIO_ROLES: [[u8; 3]; 24] = [
+    [0, 135, 110],   // skirt
+    [0, 59, 110],    // brim
+    [255, 125, 56],  // outer wall
+    [31, 31, 255],   // overhang wall
+    [255, 230, 77],  // inner wall
+    [176, 48, 41],   // sparse infill
+    [150, 84, 204],  // internal solid infill
+    [77, 128, 186],  // bridge
+    [77, 128, 186],  // internal bridge (Studio uses the bridge colour)
+    [240, 64, 64],   // top surface
+    [255, 140, 105], // ironing
+    [255, 255, 255], // gap fill
+    [0, 255, 0],     // support
+    [0, 128, 0],     // support interface
+    [56, 72, 155],   // travel without extrusion
+    [179, 227, 171], // prime tower
+    [102, 92, 199],  // bottom surface
+    [230, 179, 179], // floating vertical shell
+    [0, 64, 0],      // support transition
+    [153, 255, 153], // support ironing
+    [217, 166, 242], // flush
+    [94, 209, 148],  // custom
+    [64, 64, 64],    // mixed
+    [230, 179, 179], // no extrusion role
+];
+
+pub fn studio_role_color(preview: &Preview, role: usize) -> [u8; 3] {
+    match role as u32 {
+        super::SEAM => return [230, 230, 230],
+        super::RETRACT => return [205, 34, 214],
+        super::UNRETRACT => return [73, 173, 207],
+        super::WIPE => return [255, 255, 0],
+        _ => {}
+    }
+    match preview.role_name(role) {
+        "Unknown" => STUDIO_ROLES[23],
+        "Custom" => STUDIO_ROLES[21],
+        _ => STUDIO_ROLES.get(role).copied().unwrap_or(STUDIO_ROLES[23]),
+    }
+}
+
+pub const STUDIO_RANGE: [[u8; 3]; 10] = [
+    [255, 0, 255],
+    [255, 85, 169],
+    [254, 135, 120],
+    [255, 184, 71],
+    [255, 217, 37],
+    [255, 255, 0],
+    [216, 255, 0],
+    [173, 255, 4],
+    [118, 255, 1],
+    [0, 255, 0],
+];
+
+/// Linear filtering of Studio's one-dimensional RGBA8 range texture, clamped at both edges.
+pub fn studio_gradient(t: f32) -> [f32; 3] {
+    let last = STUDIO_RANGE.len() - 1;
+    let x = (t * STUDIO_RANGE.len() as f32 - 0.5).clamp(0., last as f32);
+    let lo = x as usize;
+    let a = STUDIO_RANGE[lo];
+    let b = STUDIO_RANGE[(lo + 1).min(last)];
+    std::array::from_fn(|i| (a[i] as f32 + (b[i] as f32 - a[i] as f32) * x.fract()) / 255.)
+}
+
 pub const TOOLS: [[u8; 3]; 8] = [
     [255, 125, 56],
     [65, 180, 240],
@@ -545,7 +637,7 @@ pub fn body(
             ui.add_space(6.);
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 12.;
-                let extrusions: u32 = ((1u32 << 16) - 1) & !(1 << TRAVEL);
+                let extrusions: u32 = ((1u32 << super::ROLE_COUNT) - 1) & !(1 << TRAVEL);
                 if crate::panels::widgets::link(ui, "Show all").clicked() {
                     view.mask |= extrusions;
                     changed = true;

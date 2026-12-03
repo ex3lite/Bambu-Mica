@@ -4,7 +4,9 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/GCodeProcessor.cpp :: GCodeProcessor::process_tags
 // Source: prusaslicer@b028299c77 src/libslic3r/ExtrusionRole.cpp :: string_to_gcode_extrusion_role
 // Source: bambustudio@23a3375893 src/libslic3r/GCode/GCodeProcessor.cpp :: GCodeProcessor::process_tags, GCodeProcessor::run_post_process
-// Changes: Recognize Studio's explicit feature and layer tags and read the header before its CONFIG_BLOCK.
+// Source: bambustudio@23a3375893 src/libslic3r/GCode/GCodeProcessor.cpp :: process_G1, process_G2_G3, store_move_vertex
+// Changes: Read Studio's FEATURE roles, layer metadata, wipe, E-only retract/unretract and
+// closed exterior wall seam events into the same preview stream for generated and opened G-code.
 // Source: orca@8500fcdcca src/libslic3r/ExtrusionEntity.cpp :: ExtrusionEntity::string_to_role
 // Changes: The `;TYPE:` names of both slicers map onto Mica's preview roles (Orca's bottom surface, support transition and floating shells onto their nearest Mica role; Custom and untyped extrusions onto one free slot); the arc discretisation follows process_G2_G3's Marlin branch (segment length from the 0.02 mm chord deviation and 50 segments a second, clamped to 0.1–2 mm) with direct sin/cos per point; layer, width and height tags as GCodeProcessor reads them, with a Z-change fallback for files without layer tags. The streaming two-pass reader, the metadata scan, the bounded per-layer planning into Mica's 32-byte preview records and everything else are original.
 
@@ -19,7 +21,7 @@
 //! binary file is decoded block by block into the job folder first ([`decode_binary`]).
 
 use crate::preview::{
-    Builder, Preview, Segment, TOWER, TRAVEL,
+    self, Builder, Preview, Segment, TOWER, TRAVEL,
     attrs::{self, Attr, Machine, Move},
 };
 use crate::worker::TempJob;
@@ -87,11 +89,25 @@ impl Scan {
                 .or_else(|| l.strip_prefix("estimated printing time ="))?;
             parse_duration(rest.trim())
         });
-        let header = self.values.get("model printing time").and_then(|v| {
-            let (_, total) = v.split_once("; total estimated time: ")?;
-            parse_duration(total)
-        });
+        let header = self
+            .bambu_header_times()
+            .and_then(|(_, total)| parse_duration(total));
         footer.or(header).or(self.m73_minutes.map(|m| m * 60.))
+    }
+
+    fn bambu_header_times(&self) -> Option<(&str, &str)> {
+        self.values
+            .get("model printing time")?
+            .split_once("; total estimated time: ")
+    }
+
+    /// Preparation is the difference of the two durations reported in the Bambu header.
+    pub fn prepare_time_s(&self) -> Option<f64> {
+        let (model, total) = self.bambu_header_times()?;
+        let model = parse_duration(model)?;
+        let total = parse_duration(total)?;
+        (model.is_finite() && total.is_finite() && model >= 0. && model <= total)
+            .then_some(total - model)
     }
     /// The statistics footer as text (`worker::per_tool_filament` reads it).
     pub fn tail_text(&self) -> String {
@@ -226,6 +242,7 @@ pub fn scan(
                 .strip_prefix("TYPE:")
                 .or_else(|| t.strip_prefix("FEATURE:"))
             {
+                s.bambu_tags |= t.starts_with("FEATURE:");
                 if !s.types.contains(name.trim()) {
                     s.types.insert(name.trim().to_string());
                 }
@@ -505,8 +522,53 @@ pub fn unknown_slot(types: &BTreeSet<String>) -> (u32, &'static str) {
     (slot, label)
 }
 
+/// Bambu G-code addresses the nozzle in machine coordinates. Studio adds the physical
+/// extruder's XY offset when storing each displayed vertex. Its filament map is one-based.
+pub fn studio_offsets(
+    config: &Config,
+    header: Option<&BTreeMap<String, String>>,
+) -> [[f32; 2]; 16] {
+    let value = |key: &str| {
+        header
+            .and_then(|values| values.get(key))
+            .cloned()
+            .or_else(|| config.raw(key))
+            .or_else(|| config.native.options.get(key).cloned())
+    };
+    let mut embedded = Config::new();
+    let points = header
+        .and_then(|values| values.get("extruder_offset"))
+        .and_then(|raw| embedded.set_raw("extruder_offset", raw).ok())
+        .and_then(|()| embedded.points("extruder_offset"))
+        .or_else(|| config.points("extruder_offset"))
+        .unwrap_or_default();
+    let map: Vec<_> = value("filament_map")
+        .unwrap_or_default()
+        .split([',', ';'])
+        .map(|s| {
+            s.trim()
+                .parse::<usize>()
+                .ok()
+                .and_then(|n| n.checked_sub(1))
+        })
+        .collect();
+    let master = value("master_extruder_id")
+        .and_then(|s| s.trim().parse::<usize>().ok())
+        .and_then(|n| n.checked_sub(1));
+    std::array::from_fn(|tool| {
+        let extruder = map.get(tool).copied().flatten().or(master).unwrap_or(tool);
+        let (x, y) = points
+            .get(extruder)
+            .or_else(|| points.first())
+            .copied()
+            .unwrap_or_default();
+        [x as f32, y as f32]
+    })
+}
+
 /// What [`parse`] needs besides the file.
 pub struct Options {
+    pub display_offsets: [[f32; 2]; 16],
     pub filament_diameter: f64,
     /// Machine limits for the planned speeds (the matching profile's, else defaults).
     pub machine: Machine,
@@ -556,6 +618,13 @@ struct State<'a> {
     width: Option<f64>,
     height: Option<f64>,
     seen_layer_change: bool,
+    wiping: bool,
+    // Last displayed extrusion dimensions, inherited by Studio's point markers.
+    bead: [f64; 2],
+    seam_start: Option<glam::Vec3>,
+    arc_moves: Vec<std::ops::Range<u64>>,
+    pre_flush_role: Option<u32>,
+    startup_height: f32,
     previous_z: f32,
     extruded: Vec<f64>,
     filament_area: f64,
@@ -566,15 +635,23 @@ impl State<'_> {
         if self.layer.segments.is_empty() {
             return Ok(());
         }
-        let planned = attrs::plan(&self.layer.moves, &self.options.machine);
+        let mut planned = attrs::plan(&self.layer.moves, &self.options.machine).into_iter();
+        let mut moves = self.layer.moves.iter();
         let mut time = 0.;
         let attrs: Vec<Attr> = self
             .layer
             .segments
             .iter()
-            .zip(&planned)
-            .zip(self.layer.moves.iter().zip(&self.layer.temps))
-            .map(|((s, &actual), (m, &temp))| {
+            .zip(&self.layer.temps)
+            .map(|(s, &temp)| {
+                if matches!(
+                    s.role(),
+                    preview::SEAM | preview::RETRACT | preview::UNRETRACT
+                ) {
+                    return Attr::new(0., 0., temp, 0.);
+                }
+                let actual = planned.next().unwrap();
+                let m = moves.next().unwrap();
                 let length = glam::Vec3::from(s.a).distance(glam::Vec3::from(s.b)) as f64;
                 if actual > 0. {
                     time += length / actual;
@@ -586,6 +663,7 @@ impl State<'_> {
         self.builder.push_parsed(
             &self.layer.segments,
             &attrs,
+            &self.options.display_offsets,
             z,
             time as f32,
             !self.layer.written,
@@ -612,8 +690,31 @@ impl State<'_> {
         Ok(())
     }
     fn push(&mut self, segment: Segment, m: Move) -> io::Result<()> {
-        self.layer.segments.push(segment);
         self.layer.moves.push(m);
+        self.record(segment)
+    }
+    fn marker(&mut self, role: u32, position: [f32; 3]) -> io::Result<()> {
+        self.record(Segment::new(
+            position, position, self.bead, role, self.tool, 0., self.fan,
+        ))
+    }
+    fn end_seam(&mut self, end: [f32; 3]) -> io::Result<()> {
+        if let Some(start) = self.seam_start.take() {
+            let end = glam::Vec3::from(end);
+            if start.distance_squared(end) < 0.0625 {
+                self.marker(preview::SEAM, ((start + end) * 0.5).to_array())?;
+            }
+        }
+        Ok(())
+    }
+    fn record(&mut self, mut segment: Segment) -> io::Result<()> {
+        // Studio displays the machine start procedure at first-layer height.
+        if self.options.bambu_tags && !self.seen_layer_change && self.role == Some(preview::CUSTOM)
+        {
+            segment.a[2] = self.startup_height;
+            segment.b[2] = self.startup_height;
+        }
+        self.layer.segments.push(segment);
         self.layer.temps.push(self.temps[self.tool.min(15)]);
         if self.layer.segments.len() >= LAYER_CHUNK {
             self.flush()?;
@@ -631,11 +732,35 @@ impl State<'_> {
         self.pos[0] = to[0];
         self.pos[1] = to[1];
         self.pos[2] = to[2];
+        if length < 1e-5 && de.abs() < 1e-7 {
+            return Ok(());
+        }
+        let extruding =
+            !self.wiping && de > 1e-7 && (!self.options.bambu_tags || a[0] != b[0] || a[1] != b[1]);
+        if self.options.bambu_tags {
+            use mica_core::toolpath::Role;
+            if extruding && self.role == Some(Role::ExternalPerimeter as u32) {
+                let start = glam::Vec3::from(a);
+                if self.seam_start.is_none_or(|old| start.z > old.z) {
+                    self.seam_start = Some(start);
+                }
+            } else if !extruding || self.role != Some(Role::OverhangPerimeter as u32) {
+                self.end_seam(a)?;
+            }
+        }
         if length < 1e-5 {
+            if self.options.bambu_tags && !self.wiping {
+                let role = if de > 0. {
+                    preview::UNRETRACT
+                } else {
+                    preview::RETRACT
+                };
+                self.marker(role, a)?;
+            }
             return Ok(());
         }
         let speed = self.feed.max(0.);
-        if de > 1e-7 {
+        if extruding {
             // Layers without tags: a new one where extrusion changes height.
             if !self.options.layer_tags {
                 match self.layer.z {
@@ -660,6 +785,7 @@ impl State<'_> {
             });
             let width = width.clamp(0.05, 5.);
             let role = self.role.unwrap_or(self.options.unknown.0);
+            self.bead = [width, height];
             self.layer.extrusions += 1;
             let segment = Segment::new(a, b, [width, height], role, self.tool, speed, self.fan);
             let accel = self.accel_print;
@@ -674,7 +800,12 @@ impl State<'_> {
                 },
             )
         } else {
-            let segment = Segment::new(a, b, [0.08, 0.04], TRAVEL, self.tool, speed, 0.);
+            let (role, dimensions) = if self.options.bambu_tags && self.wiping {
+                (preview::WIPE, [0.05, 0.05])
+            } else {
+                (TRAVEL, [0.08, 0.04])
+            };
+            let segment = Segment::new(a, b, dimensions, role, self.tool, speed, 0.);
             let accel = self.accel_travel;
             self.push(
                 segment,
@@ -715,6 +846,18 @@ pub fn parse(
     cancel: &AtomicBool,
     progress: impl FnMut(u64),
 ) -> Result<Parsed, Invalid> {
+    parse_with_estimator(reader, job, options, file_time_s, cancel, progress, None)
+}
+
+pub(super) fn parse_with_estimator(
+    reader: impl BufRead,
+    job: &Arc<TempJob>,
+    options: &Options,
+    file_time_s: Option<f64>,
+    cancel: &AtomicBool,
+    progress: impl FnMut(u64),
+    mut estimator: Option<&mut mica_gcode::time_estimate::Estimator>,
+) -> Result<Parsed, Invalid> {
     let io_error = |e: io::Error| Invalid(format!("Mica could not write the preview: {e}"));
     let builder = Builder::new(job, &options.config, &[]).map_err(io_error)?;
     let mut s = State {
@@ -734,13 +877,29 @@ pub fn parse(
         width: None,
         height: None,
         seen_layer_change: false,
+        wiping: false,
+        bead: [0.4, 0.2],
+        seam_start: None,
+        arc_moves: vec![],
+        pre_flush_role: None,
+        startup_height: options
+            .config
+            .abs_value(
+                "first_layer_height",
+                options.config.float("layer_height").unwrap_or(0.2),
+            )
+            .unwrap_or(0.2) as f32,
         previous_z: 0.,
         extruded: vec![0.; 16],
         filament_area: std::f64::consts::PI * (options.filament_diameter / 2.).powi(2),
     };
     let mut io_failure: Option<io::Error> = None;
-    let mut wipe = false;
     each_line(reader, cancel, progress, |raw| {
+        if let Some(estimator) = estimator.as_deref_mut() {
+            estimator
+                .process_line(&String::from_utf8_lossy(raw), &mut io::sink())
+                .map_err(io_error)?;
+        }
         let l = trim(raw);
         let Some(&first) = l.first() else {
             return Ok(());
@@ -771,7 +930,11 @@ pub fn parse(
                 .or_else(|| c.strip_prefix(b"FEATURE:"))
             {
                 let name = String::from_utf8_lossy(v);
-                s.role = role_of(&name);
+                s.role = if options.bambu_tags {
+                    mica_gcode::time_estimate::bambu::role(name.trim()).map(|slot| slot as u32)
+                } else {
+                    role_of(&name)
+                };
                 Ok(())
             } else if let Some(v) = c
                 .strip_prefix(b"WIDTH:")
@@ -789,11 +952,18 @@ pub fn parse(
                     .ok()
                     .and_then(|v| v.trim().parse().ok());
                 Ok(())
+            } else if options.bambu_tags && matches!(c, b"FLUSH_START" | b"VFLUSH_START") {
+                s.pre_flush_role = s.role;
+                s.role = Some(preview::FLUSH);
+                Ok(())
+            } else if options.bambu_tags && matches!(c, b"FLUSH_END" | b"VFLUSH_END") {
+                s.role = s.pre_flush_role.take();
+                Ok(())
             } else if c == b"WIPE_START" {
-                wipe = true;
+                s.wiping = true;
                 Ok(())
             } else if c == b"WIPE_END" {
-                wipe = false;
+                s.wiping = false;
                 Ok(())
             } else {
                 Ok(())
@@ -816,8 +986,6 @@ pub fn parse(
                         *t += de;
                     }
                 }
-                // Wipes move with the nozzle retracting: travel, not extrusion.
-                let de = if wipe { de.min(0.) } else { de };
                 s.line(to, de)
             }
             (b'G', n @ (2 | 3)) => {
@@ -831,7 +999,6 @@ pub fn parse(
                         *t += de;
                     }
                 }
-                let de = if wipe { de.min(0.) } else { de };
                 arc(&mut s, l, to, de, n == 2)
             }
             (b'G', 90) => {
@@ -920,14 +1087,23 @@ pub fn parse(
         Some(io) => io_error(io),
         None => e,
     })?;
+    s.end_seam([s.pos[0] as f32, s.pos[1] as f32, s.pos[2] as f32])
+        .map_err(io_error)?;
     s.flush().map_err(io_error)?;
     let State {
-        builder, extruded, ..
+        builder,
+        extruded,
+        arc_moves,
+        ..
     } = s;
     let mut preview = builder
         .finish_with(job.clone(), file_time_s)
         .map_err(io_error)?;
-    if preview.count == 0 {
+    preview.arc_moves = arc_moves;
+    if preview.stats.roles[..preview::ROLE_COUNT]
+        .iter()
+        .all(|role| role.count == 0)
+    {
         return Err(Invalid(
             "This file has no toolpaths: there is nothing to preview".into(),
         ));
@@ -963,11 +1139,51 @@ fn arc(s: &mut State, l: &[u8], to: [f64; 3], de: f64, clockwise: bool) -> io::R
         if a < 0. { a + std::f64::consts::TAU } else { a }
     };
     if clockwise {
-        angle -= std::f64::consts::TAU;
+        angle = if full {
+            -std::f64::consts::TAU
+        } else {
+            angle - std::f64::consts::TAU
+        };
     }
     let radius = (i * i + j * j).sqrt();
     if !radius.is_finite() || radius < 1e-6 {
         return s.line(to, de);
+    }
+    if s.options.bambu_tags {
+        if radius <= 0.0125 || angle.abs() < f64::EPSILON {
+            return s.line(to, de);
+        }
+        use mica_core::toolpath::Role;
+        if s.wiping
+            || de <= 0.
+            || !matches!(s.role, Some(r) if r == Role::ExternalPerimeter as u32 || r == Role::OverhangPerimeter as u32)
+        {
+            s.end_seam(start.map(|v| v as f32))?;
+        }
+        let start_index = s.builder.count + s.layer.segments.len() as u64;
+        // Studio steps by the angular chord-error tolerance, then joins the exact endpoint.
+        // Bound subdivision on malformed coordinates as in the other G-code importer.
+        let step = (2. * (1. - 0.0125 / radius).acos()).max(angle.abs() / 4096.);
+        let steps = angle.abs() / step;
+        let start_angle = rs[1].atan2(rs[0]);
+        let mut previous_t = 0.;
+        for k in 1..steps.ceil() as usize {
+            let t = k as f64 / steps;
+            let a = start_angle + angle * t;
+            let point = [
+                center[0] + radius * a.cos(),
+                center[1] + radius * a.sin(),
+                start[2] + (to[2] - start[2]) * t,
+            ];
+            s.line(point, de * (t - previous_t))?;
+            previous_t = t;
+        }
+        s.line(to, de * (1. - previous_t))?;
+        let end_index = s.builder.count + s.layer.segments.len() as u64;
+        if end_index > start_index + 1 {
+            s.arc_moves.push(start_index..end_index);
+        }
+        return Ok(());
     }
     let segment = (8. * radius * 0.02)
         .sqrt()

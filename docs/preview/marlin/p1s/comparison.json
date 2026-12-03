@@ -59,8 +59,8 @@
     }
   },
   "mica": {
-    "sha256": "6077fd0f7aea82442a725af77ee36abe5573b91c831b553a94a228f07145a238",
-    "bytes": 251842,
+    "sha256": "d67722f08258e68849993d86c29a6d0ee5201af6c3db12ebb9f08b3491a64dd2",
+    "bytes": 251687,
     "declared_model_time": "9m 1s",
     "declared_total_time": "15m 15s",
     "declared_filament_mm": 1237.86,

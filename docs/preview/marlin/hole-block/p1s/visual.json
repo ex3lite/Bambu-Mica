@@ -1,0 +1,46 @@
+{
+  "size_px": [
+    1440,
+    941
+  ],
+  "studio_sha256": "01ab8820293b1673ede197bac229630bbee986961580f6a7f24b18d961b0cf15",
+  "mica_sha256": "3383afe331b12e89ee9dba5b9311ff3b26bdf813e915601540ec30cfcd61812c",
+  "studio_part_xyxy_exclusive": [
+    294,
+    340,
+    626,
+    672
+  ],
+  "mica_part_xyxy_exclusive": [
+    294,
+    340,
+    626,
+    671
+  ],
+  "edge_difference_px": [
+    0,
+    0,
+    0,
+    -1
+  ],
+  "within_8_rgb_percent": {
+    "whole_client": 91.14,
+    "navigation": 92.02,
+    "plate_thumbnail": 92.2,
+    "slicing_result": 89.31,
+    "layer_slider": 98.04,
+    "move_slider": 98.67,
+    "toolpaths": 51.02
+  },
+  "prior_commit": "8c002c67afc3e6aacfba4d73544586595c8ce525",
+  "prior_mica_sha256": "64cd0ffcee097eed222230feb64eba14ac29beadf176be94dc3df8704236e51d",
+  "prior_within_8_rgb_percent": {
+    "whole_client": 48.73,
+    "navigation": 85.39,
+    "plate_thumbnail": 1.49,
+    "slicing_result": 0.8,
+    "layer_slider": 15.56,
+    "move_slider": 23.84,
+    "toolpaths": 11.59
+  }
+}

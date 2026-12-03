@@ -23,7 +23,7 @@ use std::{
 };
 
 /// 32 bytes, directly consumed as an instanced GPU vertex. Width/height in micrometres.
-/// meta: role (4), tool (4), fan percent (8), speed mm/s (16).
+/// meta: role (5), tool (4), fan percent (7), speed mm/s (16).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
 pub struct Segment {
@@ -49,16 +49,19 @@ impl Segment {
             size: ((width * 1000.).clamp(1., 65535.) as u32)
                 | (((height * 1000.).clamp(1., 65535.) as u32) << 16),
             meta: role
-                | ((tool.min(15) as u32) << 4)
-                | ((fan.clamp(0., 100.) as u32) << 8)
+                | ((tool.min(15) as u32) << 5)
+                | ((fan.clamp(0., 100.) as u32) << 9)
                 | ((speed.round().clamp(0., 65535.) as u32) << 16),
         }
     }
     pub fn role(&self) -> u32 {
-        self.meta & 15
+        self.meta & 31
     }
     pub fn tool(&self) -> usize {
-        ((self.meta >> 4) & 15) as usize
+        ((self.meta >> 5) & 15) as usize
+    }
+    pub fn fan(&self) -> u32 {
+        (self.meta >> 9) & 127
     }
     pub fn speed(&self) -> f32 {
         (self.meta >> 16) as f32
@@ -66,6 +69,22 @@ impl Segment {
 }
 pub const TRAVEL: u32 = 14;
 pub const TOWER: u32 = 15;
+pub const BOTTOM_SURFACE: u32 = 16;
+pub const FLOATING_SHELL: u32 = 17;
+pub const SUPPORT_TRANSITION: u32 = 18;
+pub const SUPPORT_IRONING: u32 = 19;
+pub const FLUSH: u32 = 20;
+pub const CUSTOM: u32 = 21;
+pub const UNKNOWN: u32 = 23;
+pub const ROLE_COUNT: usize = mica_gcode::time_estimate::bambu::NAMES.len();
+pub const SEAM: u32 = 24;
+pub const RETRACT: u32 = 25;
+pub const UNRETRACT: u32 = 26;
+pub const WIPE: u32 = 27;
+pub const KIND_COUNT: usize = 28;
+pub const fn is_extrusion(role: u32) -> bool {
+    role != TRAVEL && role < ROLE_COUNT as u32
+}
 pub const BATCH: usize = 65536;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Layer {
@@ -76,6 +95,8 @@ pub struct Layer {
     pub time_s: f32,
 }
 pub struct Preview {
+    /// Record spans of tessellated Bambu arcs. The move slider steps by G-code command.
+    pub arc_moves: Vec<std::ops::Range<u64>>,
     pub job: Arc<TempJob>,
     pub layers: Vec<Layer>,
     pub count: u64,
@@ -93,7 +114,7 @@ impl Preview {
     pub fn role_name(&self, role: usize) -> &'static str {
         match self.relabel {
             Some((slot, name)) if slot == role => name,
-            _ => legend::NAMES[role.min(15)],
+            _ => legend::NAMES[role.min(KIND_COUNT - 1)],
         }
     }
     /// Print time to show: the exporter's when known, else the sum of segment times.
@@ -338,6 +359,7 @@ impl Builder {
         &mut self,
         segments: &[Segment],
         attrs: &[Attr],
+        display_offsets: &[[f32; 2]; 16],
         z: f32,
         time_s: f32,
         new_layer: bool,
@@ -352,7 +374,15 @@ impl Builder {
         }
         let index = self.layers.len() - 1;
         for (segment, attr) in segments.iter().zip(attrs) {
-            self.file.write_all(bytemuck::bytes_of(segment))?;
+            // Keep machine-space path lengths and statistics. Only the displayed copy
+            // gets the active nozzle's offset, including arc chords and point markers.
+            let mut display = *segment;
+            let [dx, dy] = display_offsets[segment.tool()];
+            display.a[0] += dx;
+            display.a[1] += dy;
+            display.b[0] += dx;
+            display.b[1] += dy;
+            self.file.write_all(bytemuck::bytes_of(&display))?;
             self.attrs.write_all(bytemuck::bytes_of(attr))?;
             self.count += 1;
             self.stats.add(segment, index);
@@ -429,6 +459,7 @@ impl Builder {
             }
         }
         Ok(Preview {
+            arc_moves: Vec::new(),
             job,
             layers: self.layers,
             count: self.count,
@@ -798,7 +829,7 @@ impl Default for View {
             low: 0,
             high: usize::MAX,
             moves: u64::MAX,
-            mask: ((1 << 16) - 1) & !(1 << TRAVEL),
+            mask: (((1 << ROLE_COUNT) - 1) & !(1 << TRAVEL)) | (1 << SEAM),
             tool_mask: u32::MAX,
             color: ColorMode::Feature,
             layer_ui: Default::default(),
@@ -937,7 +968,7 @@ mod tests {
         );
         // Two millimetres of path cannot reach the target time: speed clamps at the minimum.
         assert!((s.speed() as f64 - cfg.min_print_speed).abs() <= 1.);
-        assert_eq!((s.meta >> 8) & 255, cfg.max_fan_speed as u32);
+        assert_eq!(s.fan(), cfg.max_fan_speed as u32);
         assert!(p.layers[0].time_s > 0.);
         assert_eq!(p.stats.layer_time.min, p.layers[0].time_s);
     }

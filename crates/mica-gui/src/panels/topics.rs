@@ -633,9 +633,15 @@ impl App {
         };
         let mut actions = Actions::default();
         let mut topic_marks: Vec<(usize, usize)> = Vec::new();
+        let studio = !preview_rail && self.profiles.is_bambu();
+        let mut content_info = egui::UiStackInfo::default();
+        if studio {
+            content_info = content_info.with_tag(widgets::STUDIO_PROCESS);
+        }
         let content = ui.scope_builder(
             egui::UiBuilder::new()
                 .max_rect(content_rect)
+                .ui_stack_info(content_info)
                 .layout(egui::Layout::top_down(egui::Align::Min)),
             |ui| {
                 ui.set_width(content_rect.width());
@@ -711,7 +717,7 @@ impl App {
                     [rule.left_top(), rule.right_top()],
                     Stroke::new(1., p.border),
                 );
-                ui.add_space(4.);
+                ui.add_space(if studio { 8. } else { 4. });
                 if scroll_to_topic && title_row.top() < visible_top {
                     ui.scroll_to_rect(title_row, Some(egui::Align::Min));
                 }
@@ -892,7 +898,7 @@ impl App {
                         });
                     }
                     let expanded = self.prefs.expanded_sections.iter().any(|s| s == topic.name);
-                    if hidden > 0 || (expanded && !self.prefs.advanced) {
+                    if (!studio || row_count(&plan) == 0) && (hidden > 0 || (expanded && !self.prefs.advanced)) {
                         let text = if expanded {
                             "Show fewer settings".to_string()
                         } else {
@@ -992,80 +998,91 @@ impl App {
         let buttons_h = step * rail_names.len() as f32;
         let bbl_simple = !preview_rail && !self.prefs.advanced && self.profiles.is_bambu();
         if bbl_simple {
-            let mut x = full.left() + 5.;
-            let mut other = Vec::new();
+            let mut x = full.left();
+            let extra_topics: Vec<_> = topics
+                .iter()
+                .map(|t| t.name)
+                .filter(|name| !matches!(*name, "Quality" | "Strength" | "Support" | "Advanced"))
+                .collect();
             for topic in &topics {
                 let name = topic.name;
                 if !matches!(name, "Quality" | "Strength" | "Support" | "Advanced") {
-                    other.push(name);
                     continue;
                 }
-                let text = prepare_tab(name).unwrap_or(name);
-                let active = !probe.filtering && name == current_topic;
-                let width = if compact { 56. } else { 85. };
-                let rect = Rect::from_min_size(Pos2::new(x, top), Vec2::new(width, 29.));
+                let extra_active =
+                    name == "Advanced" && extra_topics.contains(&current_topic.as_str());
+                let text = if extra_active {
+                    short_name(&current_topic)
+                } else {
+                    prepare_tab(name).unwrap_or(name)
+                };
+                let active = !probe.filtering && (name == current_topic || extra_active);
+                let font = if active {
+                    theme::semibold(super::process_chrome::TEXT_SIZE)
+                } else {
+                    theme::sans(super::process_chrome::TEXT_SIZE)
+                };
+                let text_color = if active {
+                    p.text
+                } else if ui.visuals().dark_mode {
+                    p.label
+                } else {
+                    egui::Color32::from_gray(102)
+                };
+                let galley = ui.painter().layout_no_wrap(text.into(), font, text_color);
+                let width = if compact { 56. } else { galley.size().x + 31. };
+                let rect = Rect::from_min_size(Pos2::new(x, top), Vec2::new(width, 31.));
                 x += width;
                 let response =
                     ui.interact(rect, ui.make_persistent_id(("rail", name)), Sense::click());
+                let center = rect.center() + Vec2::new(0., 2.);
                 if active {
-                    ui.painter().line_segment(
-                        [
-                            rect.left_bottom() + Vec2::new(8., 0.),
-                            rect.right_bottom() - Vec2::new(8., 0.),
-                        ],
-                        Stroke::new(2., p.accent),
+                    let half = (galley.size().x * 0.5 + 3.).min(width * 0.5);
+                    let bar = Rect::from_center_size(
+                        Pos2::new(center.x, rect.bottom() - 0.5),
+                        Vec2::new(half * 2., 3.),
                     );
+                    ui.painter().rect_filled(bar, 1.5, p.accent);
                 }
-                ui.painter().text(
-                    rect.center(),
-                    Align2::CENTER_CENTER,
-                    text,
-                    if active {
-                        theme::semibold(13.)
-                    } else {
-                        theme::sans(13.)
-                    },
-                    p.text,
-                );
-                if response
-                    .on_hover_text(section_summary(name, &config))
-                    .clicked()
-                {
+                ui.painter()
+                    .galley(center - galley.size() * 0.5, galley, text_color);
+                if response.clicked() {
                     actions.pick = Some(name);
                 }
-                probe.rail.push((name.to_owned(), rect));
-            }
-            if !other.is_empty() {
-                let r = Rect::from_min_size(
-                    Pos2::new(x, top),
-                    Vec2::new((full.right() - x).clamp(23., 110.), 29.),
-                );
-                let response = ui.interact(
-                    r,
-                    ui.make_persistent_id("other-process-topics"),
-                    Sense::click(),
-                );
-                ui.painter().text(
-                    r.center(),
-                    Align2::CENTER_CENTER,
-                    if other.contains(&current_topic.as_str()) {
-                        short_name(&current_topic)
-                    } else {
-                        "…"
-                    },
-                    theme::sans(13.),
-                    p.label,
-                );
-                egui::Popup::menu(&response).show(|ui| {
-                    for name in other {
-                        let tab = ui.selectable_label(current_topic == name, display_name(name));
-                        probe.rail.push((name.to_owned(), tab.rect));
-                        if tab.clicked() {
-                            actions.pick = Some(name);
-                            ui.close();
+                response.context_menu(|ui| {
+                    if name == "Advanced" {
+                        for other in &extra_topics {
+                            let tab = ui.selectable_label(
+                                current_topic.as_str() == *other,
+                                display_name(other),
+                            );
+                            probe.rail.push((other.to_string(), tab.rect));
+                            if tab.clicked() {
+                                actions.pick = Some(*other);
+                                ui.close();
+                            }
                         }
+                        ui.separator();
+                    }
+                    let expanded = self.prefs.expanded_sections.iter().any(|t| t == name);
+                    if ui
+                        .button(if expanded {
+                            "Show fewer settings in this tab"
+                        } else {
+                            "Show advanced settings in this tab"
+                        })
+                        .clicked()
+                    {
+                        actions.more = Some(name);
+                        ui.close();
                     }
                 });
+                if name == "Advanced" {
+                    response.on_hover_text("Others · right-click for additional process pages");
+                } else {
+                    response.on_hover_text(section_summary(name, &config));
+                }
+                probe.rail.push((name.to_owned(), rect));
             }
         } else if !preview_rail {
             let extra = topics
@@ -1356,26 +1373,25 @@ fn draw_topic(ui: &mut egui::Ui, env: &Env<'_>, plan: &[PlanSection<'_>], st: &m
                 None | Some("0" | "false") => Some(false),
                 _ => None,
             };
-            if let Some(mut checked) = value {
+            if let Some(checked) = value {
                 let (r, response) =
                     ui.allocate_exact_size(Vec2::new(ui.available_width(), 32.), Sense::hover());
                 ui.painter().text(
                     Pos2::new(r.left() + r.width() * 0.07, r.center().y),
                     Align2::LEFT_CENTER,
                     "Mixed color sublayer",
-                    theme::sans(13.),
-                    theme::of(ui).muted,
+                    theme::sans(super::process_chrome::TEXT_SIZE),
+                    theme::of(ui).label,
                 );
-                let mut field =
-                    ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(
-                        Pos2::new(r.left() + r.width() * 0.585 + 8., r.center().y),
-                        Vec2::splat(18.),
-                    )));
-                field.add_enabled(false, egui::Checkbox::without_text(&mut checked));
+                let field = Rect::from_center_size(
+                    Pos2::new(r.left() + r.width() * 0.585 + 9., r.center().y),
+                    Vec2::splat(16.),
+                );
+                widgets::studio_checkbox(ui, field, checked, false);
                 response.on_hover_text("This Studio setting is read-only. Bambu Mica does not yet support mixed-color sublayer splitting.");
             }
         }
-        ui.add_space(6.);
+        ui.add_space(if widgets::studio_process(ui) { 14. } else { 6. });
         stick(ui, st, header.rect, id, &section.group.name);
     }
 }
@@ -1549,19 +1565,44 @@ pub(super) fn paint_section_header(
 ) {
     let p = theme::of(ui);
     let painter = ui.painter();
-    let y = rect.center().y + 3.;
-    let icon = Rect::from_center_size(Pos2::new(rect.left() + 16. + 8., y), Vec2::splat(16.));
-    let title_color = if hovered { p.accent_hi } else { p.text };
-    settings_icons::section(
-        painter,
-        icon,
-        name,
-        if hovered { p.accent_hi } else { p.muted_alt },
+    let studio = widgets::studio_process(ui);
+    let y = rect.center().y + if studio { 0. } else { 3. };
+    let icon = Rect::from_center_size(
+        Pos2::new(rect.left() + if studio { 20. } else { 24. }, y),
+        Vec2::splat(16.),
     );
-    let title = painter.layout_no_wrap(name.to_string(), theme::semibold(13.), title_color);
-    let title_x = icon.right() + 8.;
-    let mut right = rect.right() - MARGIN;
-    if let Some(folded) = collapsed {
+    let title_color = if hovered { p.accent_hi } else { p.text };
+    use super::process_chrome;
+    let artwork = match name {
+        "Layer height" => Some(process_chrome::Icon::Layer),
+        "Seam" => Some(process_chrome::Icon::Seam),
+        "Advanced" | "Walls and surfaces" => Some(process_chrome::Icon::Advanced),
+        _ => None,
+    };
+    if studio && let Some(artwork) = artwork {
+        process_chrome::icon(ui, icon.center(), 18., artwork);
+    } else {
+        settings_icons::section(
+            painter,
+            icon,
+            name,
+            if hovered { p.accent_hi } else { p.muted_alt },
+        );
+    }
+    let title = painter.layout_no_wrap(
+        name.to_string(),
+        theme::semibold(if studio {
+            process_chrome::TEXT_SIZE
+        } else {
+            13.
+        }),
+        title_color,
+    );
+    let title_x = icon.right() + if studio { 5. } else { 8. };
+    let mut right = rect.right() - if studio { 10. } else { MARGIN };
+    if let Some(folded) = collapsed
+        && (!studio || folded || hovered)
+    {
         widgets::chevron(
             painter,
             Pos2::new(right - 5., y),
@@ -1588,11 +1629,18 @@ pub(super) fn paint_section_header(
             title,
             title_color,
         );
-    let rule_left = title_x + title_w + 10.;
+    let rule_left = title_x + title_w + if studio { 4. } else { 10. };
     if rule_left + 8. < right {
         painter.line_segment(
             [Pos2::new(rule_left, y), Pos2::new(right, y)],
-            Stroke::new(1., p.border_raised),
+            Stroke::new(
+                1.,
+                if studio && !ui.visuals().dark_mode {
+                    egui::Color32::from_gray(238)
+                } else {
+                    p.border_raised
+                },
+            ),
         );
     }
 }

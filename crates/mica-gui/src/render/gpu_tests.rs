@@ -104,6 +104,7 @@ pub fn preview(layers: &[Vec<Segment>]) -> Arc<Preview> {
         start += l.len() as u64;
     }
     Arc::new(Preview {
+        arc_moves: Vec::new(),
         job,
         layers: out,
         count: start,

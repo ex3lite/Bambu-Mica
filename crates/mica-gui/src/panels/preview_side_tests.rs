@@ -38,6 +38,10 @@ fn collect(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
 impl Window {
     /// The CORE One with cube20 loaded, sliced and shown in Preview.
     fn sliced() -> Self {
+        Self::with_printer(None, CORE_ONE)
+    }
+
+    fn with_printer(source: Option<&str>, printer: &str) -> Self {
         let dir = std::env::temp_dir().join(format!(
             "mica-preview-side-{}-{}",
             std::process::id(),
@@ -55,11 +59,10 @@ impl Window {
                 headless: true,
             },
         );
-        let (vendor, _, name) = app
+        let qualified = source.map_or_else(|| printer.to_string(), |v| format!("{v}/{printer}"));
+        let (vendor, name) = app
             .profiles
-            .all_printers()
-            .into_iter()
-            .find(|(_, _, n)| n == CORE_ONE)
+            .resolve_printer(&qualified)
             .expect("printer preset");
         app.profiles.select_printer(vendor, &name);
         app.settings_changed();
@@ -160,6 +163,40 @@ impl Window {
     fn text_at(&self, text: &str) -> Option<Pos2> {
         self.texts.iter().find(|(t, _)| t == text).map(|(_, p)| *p)
     }
+}
+
+#[test]
+fn studio_preview_keeps_the_result_on_the_canvas_and_filters_the_current_slice() {
+    if mica_profiles::orca::discovery::studio_profiles().is_none() {
+        return;
+    }
+    let mut w = Window::with_printer(
+        Some(mica_profiles::orca::discovery::STUDIO_BBL),
+        "Bambu Lab P1S 0.4 nozzle",
+    );
+    let in_scene = |w: &Window, text: &str| {
+        let pos = w.text_at(text).unwrap_or_else(|| panic!("missing {text}"));
+        assert!(w.app.viewport_rect.contains(pos), "{text} at {pos:?}");
+        pos + egui::vec2(4., 5.)
+    };
+    let title = in_scene(&w, "Slicing Result");
+    let row = in_scene(&w, "Outer wall");
+    let mask = w.app.view.mask;
+    w.click(row);
+    assert_ne!(mask, w.app.view.mask);
+    w.click(row);
+    assert_eq!(mask, w.app.view.mask);
+    w.click(title);
+    assert!(w.text_at("Total Estimation").is_none());
+    w.click(title);
+    assert!(w.text_at("Total Estimation").is_some());
+    let left = w.app.viewport_rect.left_top();
+    w.click(left + egui::vec2(14., 14.));
+    assert!(w.app.keys.sidebar_hidden);
+    assert!(w.app.viewport_rect.left() < left.x - 100.);
+    in_scene(&w, "Slicing Result");
+    w.click(w.app.viewport_rect.left_top() + egui::vec2(14., 14.));
+    assert!(!w.app.keys.sidebar_hidden);
 }
 
 #[test]

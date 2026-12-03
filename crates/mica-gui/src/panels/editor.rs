@@ -446,6 +446,12 @@ fn row_layout(
         _ => text.map_or_else(|| key.to_string(), |t| t.label.clone()),
     });
     // A label longer than its room wraps to a second line instead of being cut (UX C6).
+    let studio_text = widgets::studio_process(ui);
+    let label_font = theme::sans(if studio_text {
+        super::process_chrome::TEXT_SIZE
+    } else {
+        13.
+    });
     let width = ui.available_width();
     let left = if studio {
         (width * 0.07).clamp(18., 36.)
@@ -468,7 +474,7 @@ fn row_layout(
     let two_lines = !is_multiline(key)
         && ui
             .painter()
-            .layout_no_wrap(name.clone(), theme::sans(13.), p.label)
+            .layout_no_wrap(name.clone(), label_font.clone(), p.label)
             .size()
             .x
             > room;
@@ -554,7 +560,7 @@ fn row_layout(
     let mut job = widgets::highlighted(
         &name,
         ctx.search,
-        theme::sans(13.),
+        label_font,
         label_color,
         p.mark_bg,
         p.mark_fg,
@@ -1209,7 +1215,17 @@ fn control_widget(
                 }
                 return;
             }
-            let (choices, label) = enum_choices(key, &raw, choices, ctx.config);
+            let (mut choices, mut label) = enum_choices(key, &raw, choices, ctx.config);
+            if widgets::studio_process(ui) && key == "top_one_perimeter_type" {
+                for (value, name) in &mut choices {
+                    if value == "top" {
+                        *name = "Top surfaces".to_owned();
+                        if value == &raw {
+                            label = name.clone();
+                        }
+                    }
+                }
+            }
             let icon_key = super::icons::has_icons(key).then_some(key);
             if let Some(v) = widgets::dropdown_with(
                 ui, id, rect, &raw, &label, icon_key, &choices, enabled, accent,

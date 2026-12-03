@@ -51,7 +51,7 @@ fn digest(path: &Path) -> Vec<u8> {
 
 /// The roles with records, by slot.
 fn roles(doc: &Doc) -> Vec<usize> {
-    (0..16)
+    (0..crate::preview::KIND_COUNT)
         .filter(|&r| doc.finished.preview.stats.roles[r].count > 0)
         .collect()
 }
@@ -188,6 +188,11 @@ G1 X10 Y10 E1
     );
     assert_eq!(doc.origin.vendor, Some("Bambu Lab"));
     assert_eq!(doc.scan.file_time_s(), Some(72.));
+    assert_eq!(doc.finished.stats.prepare_time_s, Some(32.));
+    assert!(
+        doc.finished.stats.bambu.is_none(),
+        "file omits machine limits"
+    );
     assert_eq!(doc.finished.summary.filament_mm, 3.);
     assert_eq!(doc.finished.summary.tools[0].tool, 0);
     assert_eq!(doc.finished.summary.tools[0].grams, 0.01);
@@ -197,6 +202,24 @@ G1 X10 Y10 E1
     assert!(r.contains(&(Role::ExternalPerimeter as usize)));
     assert!(r.contains(&(Role::TopSolidInfill as usize)));
     assert_eq!(digest(&path), gcode.as_bytes());
+
+    // Embedded limits enable an independent role calculation even when the active
+    // printer used by the test is a different machine. The header's total stays authoritative.
+    let full = gcode.replace("; CONFIG_BLOCK_END",
+        "; gcode_flavor = marlin\n; machine_max_speed_x = 500,200\n; machine_max_acceleration_x = 10000,5000\n; filament_diameter = 1.75\n; filament_density = 1.24\n; CONFIG_BLOCK_END");
+    let full_path = temp_file("studio-with-limits.gcode", full.as_bytes());
+    let full_doc = open(&full_path).unwrap();
+    let motion = full_doc
+        .finished
+        .stats
+        .bambu
+        .expect("embedded Bambu motion profile");
+    assert_eq!(full_doc.finished.summary.time_s, 72.);
+    for role in [crate::preview::legend::NAMES[2], "Top surface"] {
+        let slot = mica_gcode::time_estimate::bambu::role(role).unwrap();
+        assert_eq!(motion.material[slot].mm, 1.);
+        assert!(motion.seconds[slot] > 0.);
+    }
 }
 
 /// Mica's own U1 output (Klipper, Orca feature names, Snapmaker's compatibility header) and a
@@ -318,7 +341,7 @@ fn orca_u1_text_maps_orca_features_tools_and_arcs() {
     p.read_batches_with_attrs(0..p.count, |b, a| {
         for (s, a) in b.iter().zip(a) {
             if s.role() != TRAVEL {
-                fans.push((s.meta >> 8) & 255);
+                fans.push(s.fan());
                 temps.push(a.temp());
             }
         }
@@ -502,6 +525,106 @@ fn durations_and_footers_parse() {
         Some(Role::SolidInfill as u32)
     );
     assert_eq!(parse::role_of("Custom"), None);
+}
+
+const STUDIO_EVENTS: &str = "; BambuStudio 02.09.02.62
+M83
+; FEATURE: Custom
+G1 X1 Y2 Z0.2 F3000
+G1 X2 Y2 E0.05
+; CHANGE_LAYER
+; Z_HEIGHT: 0.2
+; LAYER_HEIGHT: 0.2
+; LINE_WIDTH: 0.45
+T15
+M106 S255
+; FEATURE: Outer wall
+G1 X5 Y5 F3000
+G1 X10 Y5 E0.2
+G1 X10 Y10 E0.2
+G1 X5 Y10 E0.2
+G1 X5 Y5.06 E0.2
+; WIPE_START
+G1 X5 Y6 E-0.7
+; WIPE_END
+G1 E-0.1
+G1 X7 Y7
+G1 E0.8
+; FEATURE: Bottom surface
+G1 X12 Y7 E0.2
+; FEATURE: Bridge
+G2 X12 Y7 I-2.5 J0 P1 E0.8
+";
+
+#[test]
+fn studio_feature_tags_and_command_markers_survive_the_preview_stream() {
+    use crate::preview::{BOTTOM_SURFACE, CUSTOM, RETRACT, SEAM, UNRETRACT, View, WIPE};
+    let doc = open(&temp_file("studio-events.gcode", STUDIO_EVENTS.as_bytes())).unwrap();
+    let preview = &doc.finished.preview;
+    let mut records = Vec::new();
+    preview
+        .read_batches(0..preview.count, |batch| records.extend_from_slice(batch))
+        .unwrap();
+    let bucket = |role: u32| preview.stats.roles[role as usize];
+    assert_eq!(bucket(CUSTOM).count, 1);
+    assert_eq!(bucket(BOTTOM_SURFACE).count, 1);
+    for role in [RETRACT, UNRETRACT, WIPE, SEAM] {
+        assert_eq!(bucket(role).count, 1, "{role}");
+        assert_eq!(bucket(role).volume_mm3, 0.);
+    }
+    let bottom = records.iter().find(|s| s.role() == BOTTOM_SURFACE).unwrap();
+    assert_eq!((bottom.tool(), bottom.fan()), (15, 100));
+    assert!(preview.stats.role_tool_volume[BOTTOM_SURFACE as usize][15] > 0.);
+    let seam = records.iter().find(|s| s.role() == SEAM).unwrap();
+    assert!((seam.b[1] - 5.03).abs() < 1e-4);
+    assert!(View::default().shows(seam));
+    assert!(!View::default().shows(records.iter().find(|s| s.role() == WIPE).unwrap()));
+    assert_eq!(preview.arc_moves.len(), 1);
+    let arc = preview.arc_moves[0].clone();
+    assert!(arc.end - arc.start > 8);
+    assert!(
+        records[arc.start as usize..arc.end as usize]
+            .iter()
+            .all(|s| s.role() == Role::BridgeInfill as u32)
+    );
+    assert_eq!(records[(arc.end - 1) as usize].b, [12., 7., 0.2]);
+}
+
+#[test]
+fn studio_nozzle_offsets_translate_all_display_vertices_only_once() {
+    // Tool 0 selects the second physical nozzle, tool 15 defaults to the master nozzle.
+    let header = "; extruder_offset = 0x2,-1.5x3.5\n; filament_map = 2\n; master_extruder_id = 1\n";
+    let moved = open(&temp_file(
+        "offset.gcode",
+        format!("{header}{STUDIO_EVENTS}").as_bytes(),
+    ))
+    .unwrap();
+    let plain = open(&temp_file("zero.gcode", STUDIO_EVENTS.as_bytes())).unwrap();
+    let records = |p: &crate::preview::Preview| {
+        let mut records = Vec::new();
+        p.read_batches(0..p.count, |batch| records.extend_from_slice(batch))
+            .unwrap();
+        records
+    };
+    let base = &plain.finished.preview;
+    let shifted = &moved.finished.preview;
+    assert_eq!(base.stats, shifted.stats);
+    assert_eq!(base.layers, shifted.layers);
+    assert_eq!(base.arc_moves, shifted.arc_moves);
+    for (a, b) in records(base).into_iter().zip(records(shifted)) {
+        let [dx, dy] = if a.tool() == 0 { [-1.5, 3.5] } else { [0., 2.] };
+        assert_eq!((a.meta, a.size), (b.meta, b.size));
+        assert_eq!(b.a, [a.a[0] + dx, a.a[1] + dy, a.a[2]]);
+        assert_eq!(b.b, [a.b[0] + dx, a.b[1] + dy, a.b[2]]);
+    }
+    // A native slice obtains the same offsets from its selected machine/material profile.
+    let mut profile = Config::defaults();
+    profile.set_raw("extruder_offset", "0x2,-1.5x3.5").unwrap();
+    profile.set_raw("filament_map", "2").unwrap();
+    profile.set_raw("master_extruder_id", "1").unwrap();
+    let offsets = parse::studio_offsets(&profile, None);
+    assert_eq!(offsets[0], [-1.5, 3.5]);
+    assert_eq!(offsets[15], [0., 2.]);
 }
 
 /// Printer detection: the file's printer against My printers (profile links and reported

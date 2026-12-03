@@ -65,12 +65,13 @@ impl Filament {
             .map(|t| if self.bambu { t.bambu_mm } else { t.used })
             .sum()
     }
-    pub fn bambu_extrude(&mut self, tool: usize, delta: f64) {
-        if self.bambu
-            && let Some(t) = self.tools.get_mut(tool)
-        {
-            t.bambu_mm += delta;
+    pub fn bambu_extrude(&mut self, tool: usize, delta: f64) -> Option<f64> {
+        if !self.bambu {
+            return None;
         }
+        let t = self.tools.get_mut(tool)?;
+        t.bambu_mm += delta;
+        Some(delta * t.area * t.density * 0.001)
     }
     pub fn replace(&self, line: &str) -> Option<String> {
         if !self.enabled {

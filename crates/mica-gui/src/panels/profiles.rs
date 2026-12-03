@@ -146,6 +146,7 @@ pub struct Profiles {
     tools: usize,
     /// Resolved when the preset changes; the sidebar reads its label every frame.
     nozzle_flow: Option<String>,
+    nozzle_flows: Vec<String>,
     pub bed: String,
     pub printers: Vec<String>,
     pub processes: Vec<String>,
@@ -242,6 +243,7 @@ impl Profiles {
             filaments: vec![String::new()],
             tools: 1,
             nozzle_flow: None,
+            nozzle_flows: Vec::new(),
             bed: "High Temp Plate".into(),
             printers: vec![],
             processes: vec![],
@@ -484,22 +486,64 @@ impl Profiles {
         self.nozzle_flow.as_deref()
     }
 
-    fn machine_flow(&self) -> Option<String> {
-        let (bundle, m) = self.orca_machine()?;
-        if bundle.primary_vendor() != "BBL" {
-            return None;
+    pub fn nozzle_flow_options(&self) -> &[String] {
+        &self.nozzle_flows
+    }
+
+    pub fn set_nozzle_flow(&mut self, flow: &str) -> bool {
+        if self.nozzle_flow_label() == Some(flow) || !self.nozzle_flows.iter().any(|f| f == flow) {
+            return false;
         }
-        let value = m
+        self.nozzle_flow = Some(flow.to_owned());
+        true
+    }
+
+    pub fn reset_nozzle_flow(&mut self) {
+        self.nozzle_flow = None;
+        self.refresh_nozzle_flow();
+    }
+
+    fn selected_flow(&self) -> Option<&str> {
+        self.nozzle_flow_label()
+            .filter(|_| !self.nozzle_flows.is_empty())
+    }
+
+    fn refresh_nozzle_flow(&mut self) {
+        let Some((bundle, machine)) = self
+            .orca_machine()
+            .filter(|(b, _)| b.primary_vendor() == "BBL")
+        else {
+            self.nozzle_flow = None;
+            self.nozzle_flows.clear();
+            return;
+        };
+        let options = if bundle.dialect == orca::Dialect::StudioBbl {
+            orca::studio_nozzle_flow_options(&machine)
+        } else {
+            Vec::new()
+        };
+        let default = machine
             .get("nozzle_volume_type")
-            .or_else(|| m.get("default_nozzle_volume_type"));
-        match value {
-            Some(serde_json::Value::Array(a)) => {
-                let values: Option<Vec<_>> = a.iter().map(|v| v.as_str()).collect();
-                values.filter(|v| !v.is_empty()).map(|v| v.join(" / "))
-            }
-            Some(v) => v.as_str().map(str::to_string),
-            None => Some("Standard".into()),
+            .or_else(|| machine.get("default_nozzle_volume_type"))
+            .and_then(|v| {
+                v.as_array()
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|s| s.as_str())
+                            .collect::<Vec<_>>()
+                            .join(" / ")
+                    })
+                    .or_else(|| v.as_str().map(str::to_owned))
+            })
+            .unwrap_or_else(|| "Standard".into());
+        if !self
+            .nozzle_flow
+            .as_ref()
+            .is_some_and(|s| options.contains(s))
+        {
+            self.nozzle_flow = Some(default);
         }
+        self.nozzle_flows = options;
     }
 
     /// Prepare uses the physical machine even when its process or filament cannot yet slice.
@@ -715,6 +759,7 @@ impl Profiles {
         {
             self.vendor = vi;
             self.printer = s.printer.clone();
+            self.nozzle_flow = s.nozzle_flow.clone();
             self.refresh();
             if self.processes.contains(&s.print) {
                 self.process = s.print.clone();
@@ -745,6 +790,7 @@ impl Profiles {
             print: self.process.clone(),
             filaments: self.filaments.clone(),
             bed: self.bed.clone(),
+            nozzle_flow: self.selected_flow().map(str::to_owned),
         };
     }
 
@@ -799,6 +845,7 @@ impl Profiles {
             self.filaments = vec![String::new()];
         }
         if changed_printer {
+            self.nozzle_flow = None;
             self.select_defaults("", "", !changed_vendor);
             // The app adds back any project colours beyond the physical tool count.
             self.filaments.truncate(self.tools.max(1));
@@ -939,10 +986,11 @@ impl Profiles {
             self.processes.clear();
             self.materials.clear();
             self.nozzle_flow = None;
+            self.nozzle_flows.clear();
             return;
         }
         ensure(&mut self.printer, &self.printers);
-        self.nozzle_flow = self.machine_flow();
+        self.refresh_nozzle_flow();
         self.processes = self.listed(PresetKind::Print);
         ensure(&mut self.process, &self.processes);
         self.materials = self.listed(PresetKind::Filament);
@@ -1199,11 +1247,14 @@ impl Profiles {
                 let flat = b.flatten(orca::Kind::Filament, name).ok()?;
                 ["default_filament_colour", "filament_colour"]
                     .iter()
-                    .find_map(|k| flat.get(*k))
-                    .and_then(|v| {
-                        v.as_str()
-                            .map(str::to_string)
-                            .or_else(|| v.as_array()?.first()?.as_str().map(str::to_string))
+                    .filter_map(|k| flat.get(*k))
+                    .find_map(|v| {
+                        let text = v.as_str().or_else(|| v.as_array()?.first()?.as_str())?;
+                        (!text.trim().is_empty()).then(|| text.to_owned())
+                    })
+                    .or_else(|| {
+                        (b.dialect == orca::Dialect::StudioBbl)
+                            .then(|| orca::STUDIO_FILAMENT_COLOUR.to_owned())
                     })
             }
         }?;
@@ -1252,13 +1303,14 @@ impl Profiles {
             .zip(&filaments)
             .map(|(name, u)| u.map_or(name.as_str(), |p| p.orca_base()))
             .collect();
-        let mut raw = match mica_profiles::project::selected_orca(
+        let mut raw = match mica_profiles::project::selected_orca_with_flow(
             b,
             printer.map_or(self.printer.as_str(), |p| p.orca_base()),
             process.map_or(self.process.as_str(), |p| p.orca_base()),
             &filament_names,
             &self.bed,
             colours,
+            self.selected_flow(),
         ) {
             Ok(raw) => raw,
             Err(e) => return Some(Err(e)),
@@ -1381,6 +1433,15 @@ impl Profiles {
     /// The configuration with another bed type (a plate's own, see `plate_settings`); only
     /// Snapmaker / Orca bundles have bed types, Prusa ones ignore it.
     pub fn config_for_bed(&self, bed: &str) -> Result<Config, String> {
+        self.config_for_bed_and_process(bed, &self.process)
+    }
+
+    /// Compose a second saved process against exactly the same printer, plate and filaments.
+    pub(super) fn config_for_bed_and_process(
+        &self,
+        bed: &str,
+        process: &str,
+    ) -> Result<Config, String> {
         let (_, v) = self
             .vendors
             .get(self.vendor)
@@ -1391,7 +1452,7 @@ impl Profiles {
         let resolve = |f: &str| -> Result<Config, String> {
             match v {
                 Vendor::Prusa(b) => b
-                    .full_config(&self.printer, &self.process, f)
+                    .full_config(&self.printer, process, f)
                     .map_err(|e| e.to_string()),
                 Vendor::Orca(b) => {
                     // The same composition as the CLI (`user::orca_config`).
@@ -1400,12 +1461,13 @@ impl Profiles {
                             .iter()
                             .find(|p| p.kind == kind && p.name == name)
                     };
-                    mica_profiles::user::orca_config(
+                    mica_profiles::user::orca_config_with_flow(
                         b,
                         (&self.printer, user(Kind::Printer, &self.printer)),
-                        (&self.process, user(Kind::Print, &self.process)),
+                        (process, user(Kind::Print, process)),
                         (f, user(Kind::Filament, f)),
                         Some(bed),
+                        self.selected_flow(),
                     )
                 }
             }
@@ -1522,6 +1584,7 @@ mod tests {
             filaments: vec!["A".into(), "B".into()],
             tools: 2,
             nozzle_flow: None,
+            nozzle_flows: Vec::new(),
             bed: String::new(),
             printers: vec![],
             processes: vec![],
@@ -1601,7 +1664,27 @@ mod tests {
                 ),
                 ("filament", json!({"name":filament, "instantiation":"true"})),
             ];
-            for (kind, preset) in presets {
+            for (kind, mut preset) in presets {
+                if model == "Bambu Lab P1S" {
+                    let variants = json!(["Direct Drive Standard", "Direct Drive High Flow"]);
+                    match kind {
+                        "machine" => {
+                            preset["extruder_variant_list"] =
+                                json!(["Direct Drive Standard,Direct Drive High Flow"]);
+                            preset["printer_extruder_variant"] = variants;
+                            preset["printer_extruder_id"] = json!(["1", "1"]);
+                        }
+                        "process" => {
+                            preset["print_extruder_variant"] = variants;
+                            preset["print_extruder_id"] = json!(["1", "1"]);
+                            preset["outer_wall_speed"] = json!(["200", "350"]);
+                        }
+                        "filament" => {
+                            preset["filament_extruder_variant"] = variants;
+                        }
+                        _ => {}
+                    }
+                }
                 let name = preset["name"].as_str().unwrap();
                 let file = format!("{name}.json");
                 if vendor.join(&file).exists() {
@@ -1654,6 +1737,23 @@ mod tests {
             assert_eq!(p.process, process);
             assert_eq!(p.filaments, [filament]);
             let editor = p.config().unwrap();
+            if model == "Bambu Lab P1S" {
+                assert_eq!(p.nozzle_flow_options(), ["Standard", "High Flow"]);
+                assert!(p.set_nozzle_flow("High Flow"));
+                let mapped = p.config().unwrap();
+                assert_eq!(mapped.float("external_perimeter_speed"), Some(350.));
+                let (raw, _) = p.orca_project_config(&[]).unwrap().unwrap();
+                assert_eq!(raw["nozzle_volume_type"], serde_json::json!(["High Flow"]));
+                let mut prefs = Prefs::default();
+                p.store_selection(&mut prefs);
+                assert!(p.set_nozzle_flow("Standard"));
+                assert!(p.restore(&prefs));
+                assert_eq!(p.nozzle_flow_label(), Some("High Flow"));
+                assert!(p.set_nozzle_flow("Standard"));
+            } else {
+                assert_eq!(p.nozzle_flow_options(), ["Standard"]);
+                assert!(!p.set_nozzle_flow("High Flow"));
+            }
             let expected_height = if nozzle == "0.6" { 0.3 } else { 0.2 };
             assert_eq!(editor.float("layer_height"), Some(expected_height));
             assert_eq!(editor.int("tree_support_wall_count"), Some(-1));

@@ -231,6 +231,7 @@ pub struct Selection {
     pub print: String,
     pub filaments: Vec<String>,
     pub bed: String,
+    pub nozzle_flow: Option<String>,
 }
 
 impl Default for Window {
@@ -497,6 +498,7 @@ mod tests {
                 print: "0.20mm SPEED @COREONE HF0.4".into(),
                 filaments: vec!["Prusament PLA @COREONE HF0.4".into()],
                 bed: String::new(),
+                nozzle_flow: None,
             },
             ..Default::default()
         };

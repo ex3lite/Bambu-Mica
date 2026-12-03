@@ -318,14 +318,29 @@ pub fn selected_orca(
     bed: &str,
     colours: &[String],
 ) -> Result<crate::orca::RawConfig, String> {
+    selected_orca_with_flow(bundle, printer, process, filaments, bed, colours, None)
+}
+
+pub fn selected_orca_with_flow(
+    bundle: &crate::orca::Bundle,
+    printer: &str,
+    process: &str,
+    filaments: &[&str],
+    bed: &str,
+    colours: &[String],
+    flow: Option<&str>,
+) -> Result<crate::orca::RawConfig, String> {
     use serde_json::Value;
-    let state = crate::orca::RawConfig::from([
+    let mut state = crate::orca::RawConfig::from([
         ("curr_bed_type".into(), Value::String(bed.into())),
         (
             "filament_colour".into(),
             Value::Array(colours.iter().cloned().map(Value::String).collect()),
         ),
     ]);
+    if let Some(flow) = flow {
+        state.insert("nozzle_volume_type".into(), serde_json::json!([flow]));
+    }
     let mut raw = bundle
         .full_config_with_project(printer, process, filaments, &state)
         .map_err(|e| e.to_string())?;

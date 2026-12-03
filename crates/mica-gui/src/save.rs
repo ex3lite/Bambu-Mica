@@ -43,6 +43,7 @@ pub struct Presets {
     pub process: String,
     pub filaments: Vec<String>,
     pub bed: String,
+    pub nozzle_flow: Option<String>,
 }
 
 /// What the window title and the unsaved-changes prompt describe: the project file, the
@@ -533,6 +534,7 @@ impl App {
             process: self.profiles.process.clone(),
             filaments: self.profiles.filaments.clone(),
             bed: self.profiles.bed.clone(),
+            nozzle_flow: self.profiles.nozzle_flow_label().map(str::to_owned),
         }
     }
 

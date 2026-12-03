@@ -121,7 +121,9 @@ fn bambu_marlin_bed_levelling_dwells_and_arc_feed() {
         ConfigValue::Scalar(Value::Float(29.)),
     );
     let loads = "T1000\nT0\nT0\nT255\n";
-    close(estimate(&mut Cursor::new(loads), &c).unwrap().normal, 29.);
+    let measured = estimate(&mut Cursor::new(loads), &c).unwrap();
+    close(measured.normal, 29.);
+    close(measured.bambu.unwrap().seconds[bambu::FLUSH], 29.);
     c.set("default_ams_type", ConfigValue::Scalar(Value::Int(2)));
     c.set(
         "ams_filament_load_time_ams_lite",
@@ -273,4 +275,27 @@ fn klipper_uses_orca_centripetal_corner_limit_and_vector_jerk() {
     orca_jerky.set_raw("gcode_flavor", "klipper").unwrap();
     let corner = "G1 X10 F600\nG1 X10 Y10\nG1 X20 Y10\n";
     assert!(t(&orca_jerky, corner).is_finite() && t(&jerky, corner).is_finite());
+}
+
+#[test]
+fn bambu_result_tracks_planned_roles_deposited_e_and_tagged_timelapse() {
+    let mut c = config();
+    c.set_raw("gcode_flavor", "marlin").unwrap();
+    c.set_raw("filament_diameter", "1.75").unwrap();
+    c.set_raw("filament_density", "1.24").unwrap();
+    std::sync::Arc::make_mut(&mut c.native).studio_bbl_machine = Some(true);
+    let gcode = "; FEATURE: Custom\nM83\nG1 X10 F600\nG1 X20 E2\nM400 S4\n; FEATURE: Inner wall\nG1 X30 E3\nG1 E-1\nG1 E1\n; SKIPPABLE_START\n; SKIPTYPE: timelapse\nG1 Y20\nM400 S1\n; SKIPTYPE: head_wrap_detect\nG1 X40\n; SKIPPABLE_END\nG1 X50 E1\n";
+    let measured = estimate(&mut Cursor::new(gcode), &c).unwrap();
+    let result = measured.bambu.unwrap();
+    let inner = bambu::role("Inner wall").unwrap();
+    close(result.material[bambu::CUSTOM].mm, 2.);
+    close(result.material[inner].mm, 4.);
+    close(
+        result.material[inner].grams,
+        4. * std::f64::consts::PI * 0.875_f64.powi(2) * 0.00124,
+    );
+    close(result.seconds[bambu::CUSTOM], measured.prepare);
+    assert!(result.timelapse_s > 1.99 && result.timelapse_s < 2.2);
+    assert!(result.seconds[bambu::TRAVEL] > result.timelapse_s + 1.);
+    close(result.seconds.iter().sum::<f64>(), measured.normal);
 }

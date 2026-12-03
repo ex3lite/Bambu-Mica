@@ -4,6 +4,8 @@
 // Source: prusaslicer@b028299c77 src/slic3r/GUI/Camera.cpp :: Camera::set_default_orientation, Camera::calc_zoom_to_bounding_box_factor
 // Source: prusaslicer@b028299c77 resources/shaders/110/gouraud_light.vs :: main
 // Source: orca@8500fcdcca src/slic3r/GUI/GLCanvas3D.cpp :: GLCanvas3D::render_thumbnail_internal
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GLCanvas3D.cpp :: _render_thumbnail_internal
+// Source: bambustudio@23a3375893 src/slic3r/GUI/Camera.cpp :: set_iso_orientation
 // Source: snapmaker-orca@b1831e5dcb src/slic3r/GUI/GLCanvas3D.cpp :: GLCanvas3D::render_thumbnail_internal
 // Changes: Original CPU z-buffer rasterizer; upstream ortho camera/framing and lighting, flat normals,
 // Changes: parallel viewing rays for specular, 2x supersampling, transparent background, one placed mesh;
@@ -28,11 +30,13 @@ use std::io;
 
 use crate::mesh::TriangleMesh;
 
-/// Both use the default 45-degree azimuth/zenith orthographic camera. Orca expands the model box.
+/// Orthographic thumbnail orientations and fit margins used by each slicer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Camera {
     Prusa,
     Orca,
+    /// Studio's plate thumbnail (Iso_3).
+    Bambu,
 }
 
 /// Top-to-bottom, straight (not premultiplied) RGBA8 pixels.
@@ -45,9 +49,15 @@ pub struct Image {
 
 const S: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
-// Rows of Rx(-45 degrees) * Rz(45 degrees), as in Camera::set_default_orientation.
-fn view([x, y, z]: [f32; 3]) -> [f32; 3] {
-    [S * (x - y), 0.5 * (x + y) + S * z, -0.5 * (x + y) + S * z]
+impl Camera {
+    pub(crate) fn view(self, [x, y, z]: [f32; 3]) -> [f32; 3] {
+        // Studio uses Rz(315°) for plate thumbnails; the other two use Rz(45°).
+        let (right, forward) = match self {
+            Self::Bambu => (x + y, y - x),
+            Self::Orca | Self::Prusa => (x - y, x + y),
+        };
+        [S * right, 0.5 * forward + S * z, -0.5 * forward + S * z]
+    }
 }
 
 /// Render a bed-positioned mesh. Sizes follow Prusa's thumbnail limit: 1..=999 pixels per side.
@@ -78,7 +88,7 @@ pub fn render(
         width,
         height,
         |_| color,
-        view,
+        |p| camera.view(p),
         frame.center,
         frame.zoom,
     )
@@ -252,10 +262,15 @@ impl Frame {
         height: u16,
         camera: Camera,
     ) -> io::Result<Self> {
-        if camera == Camera::Orca {
+        let padding = match camera {
+            Camera::Bambu => Some([0.1, 0.1, 0.2]),
+            Camera::Orca => Some([0.01, 0.01, 0.02]),
+            Camera::Prusa => None,
+        };
+        if let Some(padding) = padding {
             lo[2] = -0.0001; // BuildVolume::SceneEpsilon; thumbnail models are on the bed.
             for axis in 0..3 {
-                let margin = (hi[axis] - lo[axis]) * if axis == 2 { 0.02 } else { 0.01 };
+                let margin = (hi[axis] - lo[axis]) * padding[axis];
                 lo[axis] -= margin;
                 hi[axis] += margin;
             }
@@ -279,11 +294,6 @@ impl Frame {
             z * self.zoom,
         ]
     }
-}
-
-/// The rotation of [`render`]'s default camera.
-pub(crate) fn iso_view(v: [f32; 3]) -> [f32; 3] {
-    view(v)
 }
 
 /// A supersampled z-buffer holding one value per sample.

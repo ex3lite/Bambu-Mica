@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet};
 mod layer;
 mod save;
 pub use layer::{Difference, Layer, excluded, scope_of};
-pub use save::{SaveSettings, orca_absolutes, selected_orca};
+pub use save::{SaveSettings, orca_absolutes, selected_orca, selected_orca_with_flow};
 
 mod selection;
 mod tower;
@@ -218,6 +218,13 @@ pub enum Mode {
 }
 
 impl ProjectSettings {
+    /// The flow of a single physical nozzle stored in a Bambu project.
+    pub fn nozzle_flow(&self) -> Option<&str> {
+        let v = self.orca.as_ref()?.get("nozzle_volume_type")?;
+        let a = v.as_array()?;
+        (a.len() == 1).then(|| a[0].as_str()).flatten()
+    }
+
     /// Reads the embedded project settings; `None` for unknown or unreadable files.
     pub fn parse(raw: &RawConfig) -> Option<Self> {
         if raw.path.ends_with("project_settings.config") {
@@ -472,6 +479,18 @@ impl ProjectSettings {
         dialect: Option<Dialect>,
         mode: Mode,
     ) -> (Layer, Vec<String>) {
+        self.layer_with_nozzle_selection(base, dialect, mode, false)
+    }
+
+    /// The editor has applied an independent nozzle selector. Its value has already
+    /// resolved the preset rows and must not be reintroduced as an opaque override.
+    pub fn layer_with_nozzle_selection(
+        &self,
+        base: &Config,
+        dialect: Option<Dialect>,
+        mode: Mode,
+        nozzle_selected: bool,
+    ) -> (Layer, Vec<String>) {
         // An Orca project on a PrusaSlicer printer (`dialect` is `None`) goes through the
         // lossy dialect translation: only the changes it lists are taken, as before.
         let mode = if self.orca.is_some() && dialect.is_none() {
@@ -485,8 +504,9 @@ impl ProjectSettings {
             .as_ref()
             .map(|_| dialect.unwrap_or(Dialect::Orca242));
         let tools = base.vector_len("nozzle_diameter").max(1);
+        let keep = |key: &str| !nozzle_selected || key != "nozzle_volume_type";
         let layer = match mode {
-            Mode::Embedded => Layer::between(&source, base, tools, dialect, |_, _, _| true),
+            Mode::Embedded => Layer::between(&source, base, tools, dialect, |_, _, key| keep(key)),
             Mode::Listed => {
                 let targets = self.listed_targets(dialect.unwrap_or(Dialect::Orca242));
                 let printer = self.tool_count() + 1;
@@ -496,7 +516,7 @@ impl ProjectSettings {
                         None => vec![targets.first(), targets.get(printer)],
                     };
                     lists.retain(Option::is_some);
-                    lists.into_iter().flatten().any(|l| l.contains(key))
+                    keep(key) && lists.into_iter().flatten().any(|l| l.contains(key))
                 })
             }
         };

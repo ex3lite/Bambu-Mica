@@ -107,7 +107,7 @@
 ; extruder_clearance_height_to_lid = 180
 ; extruder_clearance_height_to_rod = 25
 ; extruder_clearance_max_radius = 73
-; extruder_colour = #F2754E
+; extruder_colour = #018001
 ; extruder_max_nozzle_count = 1
 ; extruder_offset = 0x0
 ; extruder_printable_area = 
@@ -123,7 +123,7 @@
 ; filament_bridge_speed = 25
 ; filament_change_length = 5
 ; filament_change_length_nc = 10
-; filament_colour = #F2754E
+; filament_colour = #00AE42
 ; filament_cooling_before_tower = 0
 ; filament_cost = 15.99
 ; filament_density = 1.26

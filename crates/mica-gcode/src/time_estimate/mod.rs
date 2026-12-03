@@ -22,6 +22,7 @@
 //! Heating, homing macros and dwell have no invented durations: the pinned Prusa processor ignores
 //! G4/M140/M190, and M104/M109 only affect preview temperatures. Klipper macros are opaque too.
 
+pub mod bambu;
 mod breakdown;
 mod filament;
 mod planner;
@@ -48,6 +49,7 @@ pub struct Estimate {
     pub normal: f64,
     /// Motion under the initial Bambu Custom feature before printing the first object.
     pub prepare: f64,
+    pub bambu: Option<bambu::Statistics>,
     pub silent: Option<f64>,
     pub first_layer_normal: f64,
     pub first_layer_silent: Option<f64>,
@@ -56,6 +58,8 @@ pub struct Estimate {
 impl Estimate {
     pub fn update_stats(self, stats: &mut MoveStats) {
         stats.time_s = self.normal;
+        stats.bambu = self.bambu;
+        stats.prepare_time_s = self.bambu.map(|_| self.prepare);
         stats.silent_time_s = self.silent;
         stats.first_layer_time_s = self.first_layer_normal;
         stats.silent_first_layer_time_s = self.first_layer_silent;
@@ -196,6 +200,9 @@ pub struct Estimator {
     klipper: bool,
     bambu: bool,
     measure_g29: bool,
+    feature: usize,
+    material: [bambu::Material; bambu::NAMES.len()],
+    skippable: bool,
     prepare_compensation: f32,
     xl: bool,
     tool: usize,
@@ -259,6 +266,9 @@ impl Estimator {
             klipper,
             bambu,
             measure_g29: false,
+            feature: bambu::UNKNOWN,
+            material: Default::default(),
+            skippable: false,
             prepare_compensation: config
                 .float("machine_prepare_compensation_time")
                 .unwrap_or(260.) as f32,
@@ -325,8 +335,18 @@ impl Estimator {
     }
 
     fn flush(&mut self, keep: usize, additional: f32, sink: &mut dyn Write) -> io::Result<()> {
-        let normal = self.machines[0].calculate(keep, additional);
-        let silent = self.machines[1].calculate(keep, additional);
+        self.flush_for_role(keep, additional, None, sink)
+    }
+
+    fn flush_for_role(
+        &mut self,
+        keep: usize,
+        additional: f32,
+        role: Option<usize>,
+        sink: &mut dyn Write,
+    ) -> io::Result<()> {
+        let normal = self.machines[0].calculate(keep, additional, role);
+        let silent = self.machines[1].calculate(keep, additional, role);
         if !self.stops.is_empty() {
             // Each stop keeps the time of the last block at or before it.
             for (mode, records) in [&normal, &silent].into_iter().enumerate() {
@@ -355,10 +375,19 @@ impl Estimator {
             && delta[3] > 0.
             && (delta[0] != 0. || delta[1] != 0. || self.flushing && delta[2] == 0.)
         {
-            self.filament.bambu_extrude(self.tool, delta[3]);
+            if let Some(grams) = self.filament.bambu_extrude(self.tool, delta[3]) {
+                let role = if self.flushing {
+                    bambu::FLUSH
+                } else {
+                    self.feature
+                };
+                self.material[role].mm += delta[3];
+                self.material[role].grams += grams;
+            }
         }
         self.position = target;
         for machine in &mut self.machines {
+            machine.tool = self.tool;
             machine.push(delta, self.feed, self.g1, self.layer <= 1, self.wiping);
         }
         if self.machines[0].len() > REFRESH {
@@ -378,14 +407,31 @@ impl Estimator {
             self.layer += 1;
         }
         if let Some(role) = tag.strip_prefix("; FEATURE: ") {
+            self.feature = bambu::role(role).unwrap_or(bambu::UNKNOWN);
             for machine in &mut self.machines {
+                machine.feature = self.feature;
                 machine.preparing = role == "Custom" && self.g1 == 0;
             }
         }
-        if tag == "; FLUSH_START" {
-            self.flushing = true;
-        } else if tag == "; FLUSH_END" {
-            self.flushing = false;
+        if tag == "; SKIPPABLE_START" {
+            self.skippable = true;
+        } else if tag == "; SKIPPABLE_END" || tag.starts_with("; SKIPTYPE: ") {
+            if tag == "; SKIPPABLE_END" {
+                self.skippable = false;
+            }
+            for machine in &mut self.machines {
+                machine.timelapse = self.skippable && tag == "; SKIPTYPE: timelapse";
+            }
+        }
+        if tag == "; FLUSH_START" || tag == "; FLUSH_END" {
+            self.flushing = tag == "; FLUSH_START";
+            for machine in &mut self.machines {
+                machine.feature = if self.flushing {
+                    bambu::FLUSH
+                } else {
+                    self.feature
+                };
+            }
         }
         if matches!(tag, ";WIPE_START" | "; WIPE_START") {
             self.wiping = true;
@@ -620,7 +666,12 @@ impl Estimator {
                     self.tool_selected = true;
                     self.tool = tool;
                     self.unloaded = false;
-                    self.flush(0, unload + load + change_time, sink)?;
+                    self.flush_for_role(
+                        0,
+                        unload + load + change_time,
+                        self.bambu.then_some(bambu::FLUSH),
+                        sink,
+                    )?;
                 }
             }
             // G4 and heater waits contribute no time in pinned PrusaSlicer. Unknown macros stay opaque.
@@ -732,6 +783,12 @@ impl Estimator {
         Ok(Estimate {
             normal: self.machines[0].time,
             prepare: self.machines[0].prepare,
+            bambu: self.bambu.then(|| bambu::Statistics {
+                seconds: self.machines[0].role_seconds,
+                material: self.material,
+                tool_seconds: self.machines[0].tool_seconds,
+                timelapse_s: self.machines[0].timelapse_s,
+            }),
             silent: self.machines[1].enabled.then_some(self.machines[1].time),
             first_layer_normal: f64::from(self.machines[0].first_layer),
             first_layer_silent: self.machines[1]

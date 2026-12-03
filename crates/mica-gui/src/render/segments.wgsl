@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 resources/shaders/140/gcode.vs :: main
+// Source: bambustudio@23a3375893 resources/shaders/140/gcode.fs :: main
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GCodeRenderer/AdvancedRenderer.cpp :: AdvancedRenderer::initialize_triangular_prism
+// Changes: WGSL Studio path for Bambu profiles with capped four-sided extrusions, corner
+// joins and per-fragment camera-space lighting. Colours and visibility come from the preview.
 // G-code preview. The 32-byte records and their 8-byte attribute records (actual speed, flow,
 // temperature, acceleration as u16 fixed point) stay on the GPU in chunks (group 1); a draw
 // walks a chunk's list of visible record indices, so hidden roles and tools cost nothing.
@@ -35,7 +40,7 @@ struct Record {
 @group(1) @binding(1) var<storage, read> attrs: array<vec2<u32>>;
 // The chunk's visible records (indices into `records`), in record order.
 @group(1) @binding(2) var<storage, read> visible: array<u32>;
-// x: record index of the chunk's first record.
+// x: global index of the chunk's first move; y: chunk length (also the offset of its predecessor).
 @group(1) @binding(3) var<uniform> chunk: vec4<u32>;
 // Everything a vertex can produce; each pipeline passes on only what its fragments read
 // (`Tube`, `Ribbon`, `Pick`), which keeps the per-vertex output small.
@@ -132,22 +137,23 @@ fn fetch(instance: u32) -> Move {
     m.index = chunk.x + local;
     return m;
 }
-fn color_of(m: Move) -> vec3<f32> {
-    let role = m.attributes & 15u;
-    let tool = (m.attributes >> 4u) & 15u;
+fn color_of(m: Move, studio: bool) -> vec3<f32> {
+    let role = m.attributes & 31u;
+    let tool = (m.attributes >> 5u) & 15u;
     let mode = u.params.y;
     var color = roles[min(role, 15u)] / 255.0;
+    if studio && mode == 0u { color = u.tools[min(role, 23u)].rgb; }
     if mode == 1u { color = u.tools[tool].rgb; }
     if mode == 12u {
         let packed = u32(layer_values[layer_of(m.index)]);
         let k = select(0u, (packed >> (4u * tool)) & 15u, tool < 6u);
         color = select(u.tools[tool].rgb, u.tools[k].rgb, k != 0u);
-        if role == 14u { color = roles[14] / 255.0; }
+        if !studio && role == 14u { color = roles[14] / 255.0; }
     }
     if mode >= 2u && mode != 12u {
         var value = m.width;
         if mode == 2u { value = f32(m.attributes >> 16u); }
-        if mode == 3u { value = f32((m.attributes >> 8u) & 255u); }
+        if mode == 3u { value = f32((m.attributes >> 9u) & 127u); }
         if mode == 5u { value = m.height; }
         if mode == 6u { value = layer_values[layer_of(m.index)]; }
         if mode == 7u { value = f32(m.extra.x) / 10.0; }
@@ -156,9 +162,19 @@ fn color_of(m: Move) -> vec3<f32> {
         if mode == 10u { value = f32(m.extra.w); }
         if mode == 11u { value = log(max(layer_values[layer_of(m.index)], 0.1)); }
         let range = max(u.extra.y - u.extra.x, 0.0001);
-        color = gradient((value - u.extra.x) / range);
-        if role == 14u { color = roles[14] / 255.0; }
+        let t = (value - u.extra.x) / range;
+        if studio {
+            // GL_LINEAR with clamp-to-edge and ten texels, sampled at normalized t.
+            let x = clamp(t * 10.0 - 0.5, 0.0, 9.0);
+            let i = u32(x);
+            color = mix(u.tools[i].rgb, u.tools[min(i + 1u, 9u)].rgb, fract(x));
+        } else {
+            color = gradient(t);
+        }
+        if !studio && role == 14u { color = roles[14] / 255.0; }
     }
+    if studio && role == 14u && mode != 2u && u.color.a == 0.0 { color = u.color.rgb; }
+    if studio && role == 27u { color = vec3(1.0, 1.0, 0.0); }
     return color;
 }
 // The normal of the surface a move builds, seen from afar: walls (outer, overhang, inner)
@@ -228,11 +244,85 @@ fn tube(vertex: u32, instance: u32) -> Output {
     o.clip = u.vp * vec4(p, 1.0);
     o.world = p;
     o.normal = normalize(side * (ca / max(rx, 0.001)) + up * (sa / max(rz, 0.001)));
-    let wall = is_wall(m.attributes & 15u);
+    let wall = is_wall(m.attributes & 31u);
     o.thickness = pixels(stripe(side, width, height, wall, p), p) * select(1.0, -1.0, wall);
     o.id = m.index;
-    o.color = color_of(m);
+    o.color = color_of(m, false);
     return o;
+}
+// Two four-point rings (top, right, bottom, left). The two extra vertices
+// close the outside of a corner against the preceding segment's left/right endpoints.
+const studio_indices = array<u32, 48>(
+    0, 2, 1, 0, 3, 2, 0, 1, 5, 0, 5, 4,
+    1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6,
+    3, 0, 4, 3, 4, 7, 4, 5, 6, 4, 6, 7,
+    0, 3, 8, 8, 3, 2, 0, 9, 1, 1, 9, 2,
+);
+struct StudioBasis {
+    right: vec3<f32>,
+    up: vec3<f32>,
+}
+fn studio_basis(line: vec3<f32>) -> StudioBasis {
+    let dir = line / max(length(line), 1e-6);
+    let xy = vec3(dir.y, -dir.x, 0.0);
+    if length(xy) < 1e-4 {
+        let up = vec3(1.0, 0.0, 0.0);
+        return StudioBasis(cross(dir, up), up);
+    }
+    let right = normalize(xy);
+    return StudioBasis(right, cross(right, dir));
+}
+fn studio_tube(vertex: u32, instance: u32, m: Move) -> Tube {
+    let role = m.attributes & 31u;
+    if role >= 24u && role <= 26u { return studio_marker(vertex, m); }
+    let id = studio_indices[vertex];
+    var basis = studio_basis(m.b - m.a);
+    // Studio draws travel at 0.1 by 0.1 mm, independent of the last extrusion.
+    let half_width = 0.5 * select(m.width, 0.1, role == 14u);
+    let half_height = 0.5 * select(m.height, 0.1, role == 14u);
+    var axis = select(m.a, m.b, id >= 4u && id < 8u);
+    if role == 27u { axis.z += half_height; }
+    var ring = id % 4u;
+    if id >= 8u {
+        // With no visible adjoining move the corner triangles collapse onto the cap.
+        ring = select(3u, 1u, id == 9u);
+        if m.index > u.params.z {
+            let local = visible[instance];
+            let prev = records[select(chunk.y, local - 1u, local > 0u)];
+            let prev_end = vec3(prev.bx, prev.by, prev.bz);
+            let prev_role = prev.kind & 31u;
+            let prev_tool = (prev.kind >> 5u) & 15u;
+            if all(prev_end == m.a) && (u.params.x & (1u << prev_role)) != 0u
+                    && (u.params.w & (1u << prev_tool)) != 0u {
+                let previous = prev_end - vec3(prev.ax, prev.ay, prev.az);
+                if dot(previous, previous) > 1e-12 { basis = studio_basis(previous); }
+            }
+        }
+    }
+    let normals = array<vec3<f32>, 4>(basis.up, basis.right, -basis.up, -basis.right);
+    let normal = normals[ring];
+    let radius = select(half_height, half_width, (ring & 1u) != 0u);
+    let world = (u.model * vec4(axis - half_height * basis.up + radius * normal, 1.0)).xyz;
+    return Tube(u.vp * vec4(world, 1.0), normal, color_of(m, true), world, 0.0);
+}
+@vertex fn vs_studio(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Tube {
+    return studio_tube(vertex, instance, fetch(instance));
+}
+@vertex fn vs_studio_id(@builtin(vertex_index) vertex: u32, @builtin(instance_index) instance: u32) -> Pick {
+    let m = fetch(instance);
+    let result = studio_tube(vertex, instance, m);
+    return Pick(result.clip, result.world, m.index);
+}
+@fragment fn fs_studio(o: Tube) -> @location(0) vec4<f32> {
+    if cut(o.world) { discard; }
+    let normal = normalize(o.normal);
+    let top = u.light.xyz;
+    let diffuse = 0.3 + 0.48 * max(dot(normal, top), 0.0)
+                      + 0.18 * max(dot(normal, u.warning.xyz), 0.0);
+    let view = normalize(u.eye.xyz - o.world);
+    let specular = 0.075 * pow(max(dot(view, reflect(-top, normal)), 0.0), 20.0);
+    // Both Studio's GL viewport and Mica's offscreen target store these RGB values in UNORM.
+    return vec4(o.color * (diffuse + o.thickness) + vec3(specular), 1.0);
 }
 fn ribbon(vertex: u32, instance: u32) -> Output {
     var o: Output;
@@ -258,11 +348,11 @@ fn ribbon(vertex: u32, instance: u32) -> Output {
     if dot(o.toward, u.eye.xyz - centre) < 0.0 { o.toward = -o.toward; }
     o.s = s;
     o.normal = o.toward;
-    o.face = macro_normal(m.attributes & 15u, side, p);
-    let wall = is_wall(m.attributes & 15u);
+    o.face = macro_normal(m.attributes & 31u, side, p);
+    let wall = is_wall(m.attributes & 31u);
     o.thickness = pixels(stripe(side, m.width, m.height, wall, centre), centre);
     o.id = m.index;
-    o.color = color_of(m);
+    o.color = color_of(m, false);
     // Thin ribbons shade flat: once per vertex.
     o.flat = shade(o.face, p, o.color);
     return o;

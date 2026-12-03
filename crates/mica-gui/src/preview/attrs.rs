@@ -60,13 +60,13 @@ pub fn role_of(index: u32) -> Option<Role> {
         3 => OverhangPerimeter,
         4 => Perimeter,
         5 => InternalInfill,
-        6 => SolidInfill,
+        6 | super::BOTTOM_SURFACE | super::FLOATING_SHELL => SolidInfill,
         7 => BridgeInfill,
         8 => InternalBridgeInfill,
         9 => TopSolidInfill,
-        10 => Ironing,
+        10 | super::SUPPORT_IRONING => Ironing,
         11 => GapFill,
-        12 => SupportMaterial,
+        12 | super::SUPPORT_TRANSITION => SupportMaterial,
         13 => SupportMaterialInterface,
         _ => return None,
     })
@@ -75,7 +75,7 @@ pub fn role_of(index: u32) -> Option<Role> {
 /// Cross-section area × speed: what the hot end melts, in mm³/s (the rounded-rectangle model of
 /// `mica_core::flow::Flow::mm3_per_mm`). Travel has none.
 pub fn volumetric(s: &Segment) -> f64 {
-    if s.role() == TRAVEL {
+    if !super::is_extrusion(s.role()) {
         return 0.;
     }
     let w = (s.size & 65535) as f64 / 1000.;

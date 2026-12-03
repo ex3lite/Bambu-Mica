@@ -653,11 +653,17 @@ pub fn slice_with_custom_gcode(
         .collect::<Result<Vec<_>, _>>()?;
     // The exporter's settings, as the CLI passes them.
     let export_settings = PrintSettings::from_config(&config).map_err(|e| e.to_string())?;
+    // Studio previews the finalized Bambu G-code, including actual seams, wipes and arcs.
+    let from_gcode =
+        mica_gcode::Flavor::from_config_value(&config, config.string("gcode_flavor").unwrap_or(""))
+            == Some(mica_gcode::Flavor::BambuMarlin);
     let source = Capture {
         source: print,
-        builder: Mutex::new(Some(
-            Builder::new(&job, &config, &settings).map_err(|e| e.to_string())?,
-        )),
+        builder: Mutex::new(if from_gcode {
+            None
+        } else {
+            Some(Builder::new(&job, &config, &settings).map_err(|e| e.to_string())?)
+        }),
         error: Mutex::new(None),
         settings,
         pending: Mutex::new(BTreeMap::new()),
@@ -840,14 +846,40 @@ fn finish<S: LayerSource>(
             .map_err(|e| e.to_string())?;
     }
     source.flush_pending();
-    let mut preview = source
-        .builder
-        .lock()
-        .unwrap()
-        .take()
-        .unwrap()
-        .finish_with(job.clone(), Some(stats.time_s))
-        .map_err(|e| e.to_string())?;
+    let captured = source.builder.lock().unwrap().take();
+    let mut preview = if let Some(builder) = captured {
+        builder
+            .finish_with(job.clone(), Some(stats.time_s))
+            .map_err(|e| e.to_string())?
+    } else {
+        let options = crate::gcode_doc::parse::Options {
+            display_offsets: crate::gcode_doc::parse::studio_offsets(config, None),
+            filament_diameter: settings.filament_diameter,
+            machine: crate::preview::attrs::Machine::from_config(config),
+            config: config.clone(),
+            unknown: (crate::preview::UNKNOWN, "Unknown"),
+            layer_tags: true,
+            bambu_tags: true,
+        };
+        let file = File::open(&text_path).map_err(|e| e.to_string())?;
+        let bytes = file.metadata().map_or(1, |m| m.len().max(1));
+        crate::gcode_doc::parse::parse(
+            BufReader::new(file),
+            job,
+            &options,
+            Some(stats.time_s),
+            cancel,
+            |read| {
+                report(Progress::plain(
+                    0.94 + 0.05 * read as f32 / bytes as f32,
+                    "Preview",
+                    "Reading Bambu toolpaths…",
+                ));
+            },
+        )
+        .map_err(|e| e.to_string())?
+        .preview
+    };
     if let Some(info) = source.custom_gcode() {
         let tools = config.vector_len("nozzle_diameter").max(1);
         let object_tools = source
@@ -868,9 +900,15 @@ fn finish<S: LayerSource>(
     let per_tool = per_tool_filament(&tail, stats.filament_mm);
     let mut summary = Summary::compute(stats, preview.layers.len(), &per_tool, config);
     summary.add_tower(&tower_filament(&tail), config);
-    summary.features = (0..preview.stats.roles.len())
+    summary.features = (0..crate::preview::ROLE_COUNT)
         .filter(|&r| preview.stats.roles[r].count > 0)
-        .map(|r| (r, crate::preview::legend::feature_time(&preview, r).0))
+        .map(|r| {
+            let time = stats.bambu.as_ref().map_or_else(
+                || crate::preview::legend::feature_time(&preview, r).0,
+                |bambu| bambu.seconds[r],
+            );
+            (r, time)
+        })
         .collect();
     let tower = source
         .source
@@ -989,6 +1027,8 @@ impl<S: LayerSource> LayerSource for Capture<'_, S> {
             .get_mut(&layer)
         {
             *pending = scheduled.clone();
+        } else {
+            return;
         }
         self.spirals
             .lock()
@@ -1041,6 +1081,9 @@ impl<S: LayerSource> LayerSource for Capture<'_, S> {
         // Anything still pending from the previous batch was never reported: keep it.
         self.flush_pending();
         let layers = self.source.scheduled_toolpaths(range.clone());
+        if self.builder.lock().unwrap().is_none() {
+            return layers;
+        }
         let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
         // Keyed by job layer: a sequential object's layers count from its own first layer.
         for (i, l) in range.zip(&layers) {

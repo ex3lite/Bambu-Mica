@@ -186,6 +186,7 @@ pub struct Snapshot {
     /// The filaments' presets and the process preset: a preset switch is an undo step (UX C3).
     filaments: Vec<String>,
     process: String,
+    nozzle_flow: Option<String>,
 }
 
 impl crate::state::undo::Retained for Snapshot {
@@ -257,6 +258,12 @@ impl Snapshot {
         }
         if self.tower_selected != other.tower_selected {
             out.push("tower selection".into());
+        }
+        if self.nozzle_flow != other.nozzle_flow {
+            out.push(format!(
+                "nozzle flow {:?} → {:?}",
+                self.nozzle_flow, other.nozzle_flow
+            ));
         }
         if self.process != other.process || self.filaments != other.filaments {
             out.push(format!(
@@ -1042,6 +1049,7 @@ impl App {
             mixes: self.mixes.list.clone(),
             filaments: self.profiles.filaments.clone(),
             process: self.profiles.process.clone(),
+            nozzle_flow: self.profiles.nozzle_flow_label().map(str::to_owned),
         }
     }
 
@@ -1064,7 +1072,11 @@ impl App {
             self.profiles.refresh();
         }
         self.editor.preset_switch = None;
-        let filaments_changed = filaments_changed || presets_changed;
+        let flow_changed = s
+            .nozzle_flow
+            .as_deref()
+            .is_some_and(|flow| self.profiles.set_nozzle_flow(flow));
+        let filaments_changed = filaments_changed || presets_changed || flow_changed;
         let overlays_changed = s.overlays != self.overlays || filaments_changed;
         // Colours alone do not change toolpaths: slices and a running job stay. Mixed colors do.
         let settings_changed = !s.overlays.same_but_colours(&self.overlays)
@@ -1480,6 +1492,23 @@ impl App {
         })
     }
 
+    /// The project selects a nozzle installed on the current printer. The process,
+    /// filament and printer preset names and the user's overrides stay attached.
+    pub(crate) fn change_nozzle_flow(&mut self, flow: &str) {
+        if self.profiles.nozzle_flow_label() == Some(flow)
+            || !self
+                .profiles
+                .nozzle_flow_options()
+                .iter()
+                .any(|v| v == flow)
+        {
+            return;
+        }
+        self.record("Change nozzle flow");
+        self.profiles.set_nozzle_flow(flow);
+        self.settings_changed();
+    }
+
     /// A global setting or preset changed: every plate's slice is stale.
     pub(crate) fn settings_changed(&mut self) {
         self.recompute_config();
@@ -1696,7 +1725,7 @@ impl App {
             .map(|p| (p.id, p.objects.as_slice()))
             .collect();
         self.plate_thumbs
-            .update(ctx, &plates, colours, self.headless);
+            .update(ctx, &plates, colours, self.headless, self.bed.is_bambu());
     }
 
     pub(crate) fn tool_colours_rgba(&self) -> Vec<[u8; 4]> {
@@ -2901,6 +2930,7 @@ impl App {
             process: self.profiles.process.clone(),
             filaments: self.profiles.filaments.clone(),
             bed: self.profiles.bed.clone(),
+            nozzle_flow: self.profiles.nozzle_flow_label().map(str::to_owned),
             overlays: self.overlays.clone(),
         }
     }
@@ -2917,6 +2947,9 @@ impl App {
             }
         }
         self.profiles.bed = s.bed;
+        if let Some(flow) = s.nozzle_flow {
+            self.profiles.set_nozzle_flow(&flow);
+        }
         self.profiles.refresh();
         self.overlays = s.overlays;
     }
@@ -2972,6 +3005,28 @@ impl App {
                 )),
             }
         }
+        if prompt.settings.dialect == mica_profiles::project::ProjectDialect::Orca
+            && !self.profiles.nozzle_flow_options().is_empty()
+        {
+            self.profiles.reset_nozzle_flow();
+        }
+        if let Some(flow) = prompt.settings.nozzle_flow()
+            && !self.profiles.nozzle_flow_options().is_empty()
+        {
+            if self
+                .profiles
+                .nozzle_flow_options()
+                .iter()
+                .any(|f| f == flow)
+            {
+                self.profiles.set_nozzle_flow(flow);
+            } else {
+                notes.push(format!(
+                    "nozzle flow {flow} is unavailable on {}",
+                    self.profiles.printer
+                ));
+            }
+        }
         // The plate type the project was set up for (bed temperatures follow it).
         if let Some(bed) = &prompt.settings.bed
             && self.profiles.orca_dialect().is_some()
@@ -2984,10 +3039,11 @@ impl App {
             .profiles
             .config()
             .unwrap_or_else(|_| Config::defaults());
-        let (layer, rejected) = prompt.settings.layer(
+        let (layer, rejected) = prompt.settings.layer_with_nozzle_selection(
             &base,
             self.profiles.orca_dialect(),
             mica_profiles::project::Mode::Embedded,
+            !self.profiles.nozzle_flow_options().is_empty(),
         );
         let mut overlays = Overlays::new(self.profiles.filament_count());
         crate::project::colour_overlay(&mut overlays, &prompt.settings.colours);
@@ -3039,10 +3095,11 @@ impl App {
             .profiles
             .config()
             .unwrap_or_else(|_| Config::defaults());
-        let (mut layer, _) = prompt.settings.layer(
+        let (mut layer, _) = prompt.settings.layer_with_nozzle_selection(
             &base,
             self.profiles.orca_dialect(),
             mica_profiles::project::Mode::Listed,
+            !self.profiles.nozzle_flow_options().is_empty(),
         );
         // Scopes whose preset was switched since stay without the project's values.
         if self.overlays.project.process == Config::new() {
@@ -3930,7 +3987,7 @@ impl App {
                 let tool_colors = self.scene_colours_f32();
                 let tool_alphas = self.scene_alphas();
                 let tool_rgba = self.tool_colours_rgba();
-                if !doc && self.plates.len() > 1 {
+                if !doc && (self.plates.len() > 1 || (self.bed.is_bambu() && self.previewing())) {
                     self.update_plate_thumbs(ui.ctx(), &tool_rgba);
                 }
                 let project_name = self.document_name();
@@ -4731,6 +4788,13 @@ impl App {
         // (`preview_side.rs`). Both share the panel, so its width and collapse carry over.
         self.sync_preview_side();
         let previewing = self.previewing();
+        let studio_bed = self
+            .gcode
+            .as_ref()
+            .and_then(|d| d.bed.as_ref())
+            .unwrap_or(&self.bed)
+            .is_bambu();
+        let studio_preview = previewing && studio_bed;
         if !self.keys.sidebar_hidden {
             let width = self.prefs.window.sidebar_width;
             let p = theme::of(ui);
@@ -4748,7 +4812,18 @@ impl App {
                         .stroke(egui::Stroke::new(1., p.border)),
                 )
                 .show(ui, |ui| {
-                    if previewing {
+                    if studio_preview && self.gcode.is_none() {
+                        let generation = self.config_generation;
+                        let view = self.view.clone();
+                        self.sidebar(ui);
+                        if self.config_generation != generation {
+                            self.preview = true;
+                            self.preview_side.hold = true;
+                            self.keep_view = Some(view);
+                        }
+                    } else if studio_preview {
+                        egui::ScrollArea::vertical().show(ui, |ui| self.gcode_card(ui));
+                    } else if previewing {
                         self.preview_sidebar(ui);
                     } else {
                         self.sidebar(ui);
@@ -4761,12 +4836,14 @@ impl App {
             }
         }
         self.viewport(ui);
-        if !previewing && self.bed.is_bambu() {
+        if studio_bed {
             self.prepare_sidebar_toggle(&ctx);
         }
         self.mcp_indicator(&ctx);
         self.preview_side.probe.chip = None;
-        if previewing && self.finished().is_some() && self.keys.sidebar_hidden {
+        if studio_preview {
+            self.studio_result(&ctx, self.viewport_rect);
+        } else if previewing && self.finished().is_some() && self.keys.sidebar_hidden {
             self.preview_legend_chip(&ctx);
         }
         if !self.preview {

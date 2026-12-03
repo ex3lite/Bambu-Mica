@@ -1249,8 +1249,13 @@ impl Viewport {
         let ctx = ui.ctx().clone();
         let aspect = rect.width() / rect.height().max(1.);
         let keys = std::mem::take(&mut self.keys);
+        let studio = scene.bed.is_bambu();
         if let Some((preview, view)) = scene.preview.as_mut()
-            && crate::keymap::preview_keys(&keys, &preview.layers, view, &mut self.one_layer)
+            && if studio {
+                slider::studio::preview_keys(ui, &keys, preview, view, &mut self.one_layer)
+            } else {
+                crate::keymap::preview_keys(&keys, &preview.layers, view, &mut self.one_layer)
+            }
         {
             actions.push(Action::ViewChanged);
             ctx.request_repaint();
@@ -2588,7 +2593,9 @@ impl Viewport {
                 p.muted_alt,
             );
         }
-        self.hint(ui, rect, &scene);
+        if !studio || scene.preview.is_none() || scene.status.is_some() {
+            self.hint(ui, rect, &scene);
+        }
         if let Some(pivot) = studio_pivot {
             if navigator::show(ui, rect, &mut self.camera, pivot) {
                 self.camera.top_front();
@@ -2609,7 +2616,8 @@ impl Viewport {
             }
         }
         // Preview with several plates: the plate list at the left edge replaces the plate bar.
-        let plate_list = (scene.preview.is_some() || scene.previewing) && scene.plates.len() > 1;
+        let plate_list = (scene.preview.is_some() || scene.previewing)
+            && (scene.plates.len() > 1 || (studio && !scene.plate_thumbs.is_empty()));
         if scene.preview.is_none() {
             // Preview without a slice to show (`previewing`): the models, but no editing tools.
             if !scene.previewing {
@@ -2625,7 +2633,7 @@ impl Viewport {
                 self.plate_probe = Default::default();
             }
             self.totals_card(ui, rect, &scene);
-        } else {
+        } else if !studio {
             self.preview_toolbar(ui, rect);
         }
         if plate_list {
@@ -2663,6 +2671,7 @@ impl Viewport {
                 pointer,
                 section_eq,
                 scene.layer_gcode.as_ref(),
+                studio,
                 &mut actions,
             );
         }
@@ -3575,6 +3584,7 @@ impl Viewport {
         pointer: Option<Pos2>,
         clip: Option<[f32; 4]>,
         layer_gcode: Option<&crate::preview::layer_gcode::LayerGCode<'_>>,
+        studio: bool,
         actions: &mut Vec<Action>,
     ) {
         let p = theme::of(ui);
@@ -3589,34 +3599,49 @@ impl Viewport {
                 n.dot(world(s.a)) <= c[3] || n.dot(world(s.b)) <= c[3]
             })
         };
-        // Layer slider on the right (34 px in from the edge), move slider along the bottom.
-        let slider_rect = Rect::from_min_max(
-            Pos2::new(rect.right() - 160., rect.top() + 70.),
-            Pos2::new(rect.right() - 14., rect.bottom() - 90.),
-        );
         let mut edits = Vec::new();
-        changed |= slider::layer_slider(
-            ui,
-            slider_rect,
-            rect,
-            preview,
-            view,
-            layer_gcode,
-            &mut edits,
-        );
+        let (slider_rect, move_rect) = if studio {
+            let layer = slider::studio::layer_rect(rect);
+            let moves = slider::studio::move_rect(rect);
+            changed |= slider::studio::layer_slider(
+                ui,
+                layer,
+                rect,
+                preview,
+                view,
+                &mut self.one_layer,
+                layer_gcode,
+                &mut edits,
+            );
+            changed |= slider::studio::move_slider(ui, moves, rect, preview, view);
+            (layer, moves)
+        } else {
+            let layer = Rect::from_min_max(
+                Pos2::new(rect.right() - 160., rect.top() + 70.),
+                Pos2::new(rect.right() - 14., rect.bottom() - 90.),
+            );
+            let moves = Rect::from_min_max(
+                Pos2::new(rect.left() + 110., rect.bottom() - 58.),
+                Pos2::new(rect.right() - 180., rect.bottom() - 30.),
+            );
+            changed |=
+                slider::layer_slider(ui, layer, rect, preview, view, layer_gcode, &mut edits);
+            changed |= slider::move_slider(ui, moves, rect, preview, view);
+            (layer, moves)
+        };
         actions.extend(edits.into_iter().map(Action::LayerGCode));
-        let move_rect = Rect::from_min_max(
-            Pos2::new(rect.left() + 110., rect.bottom() - 58.),
-            Pos2::new(rect.right() - 180., rect.bottom() - 30.),
-        );
-        changed |= slider::move_slider(ui, move_rect, rect, preview, view);
         let gp = gizmo::Painter {
             painter: &ui.painter_at(rect),
             rect,
             camera: &self.camera,
         };
         // Tool head marker at the last visible move.
-        if let Some(index) = view.head_index(preview)
+        if (!studio
+            || preview
+                .layers
+                .get(view.high)
+                .is_some_and(|layer| view.moves < layer.count))
+            && let Some(index) = view.head_index(preview)
             && let Ok(s) = preview.segment_at(index)
             && let Some(q) = gp.project(world(s.b))
         {
@@ -3685,7 +3710,7 @@ impl Viewport {
                         s.speed(),
                         (s.size & 65535) as f32 / 1000.,
                         (s.size >> 16) as f32 / 1000.,
-                        (s.meta >> 8) & 255
+                        s.fan()
                     ),
                     &if role as u32 == crate::preview::TRAVEL {
                         format!("Z {:.2} mm · tool {}", s.b[2], s.tool() + 1)

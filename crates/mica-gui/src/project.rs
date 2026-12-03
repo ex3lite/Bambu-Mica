@@ -38,6 +38,7 @@ pub struct Selection {
     pub process: String,
     pub filaments: Vec<String>,
     pub bed: String,
+    pub nozzle_flow: Option<String>,
     pub overlays: Overlays,
 }
 

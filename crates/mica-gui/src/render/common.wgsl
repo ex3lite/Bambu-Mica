@@ -18,7 +18,8 @@ struct Uniforms {
     ground: vec4<f32>,
     // Warning tint for objects outside the volume (prepare) / secondary colour (blit).
     warning: vec4<f32>,
-    tools: array<vec4<f32>, 16>,
+    // Filament colours, or the feature / range palette for a Studio preview.
+    tools: array<vec4<f32>, 24>,
     // Section plane: fragments with dot(xyz, world) > w are cut away (xyz = 0 keeps everything).
     clip: vec4<f32>,
     // Printable volume for the outside-part test (objects, mask): xy the plate's origin

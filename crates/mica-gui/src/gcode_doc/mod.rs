@@ -316,13 +316,18 @@ pub fn file_colours(scan: &Scan) -> Vec<[u8; 3]> {
     let extruder = get("extruder_colour");
     let filament = get("filament_colour");
     let default = get("default_filament_colour");
+    let (primary, secondary) = if scan.bambu_tags {
+        (&filament, &extruder)
+    } else {
+        (&extruder, &filament)
+    };
     (0..16)
         .map(|t| {
-            extruder
+            primary
                 .get(t)
                 .copied()
                 .flatten()
-                .or_else(|| filament.get(t).copied().flatten())
+                .or_else(|| secondary.get(t).copied().flatten())
                 .or_else(|| default.get(t).copied().flatten())
                 .unwrap_or(legend::TOOLS[t % legend::TOOLS.len()])
         })
@@ -395,6 +400,7 @@ pub fn summary(scan: &Scan, parsed: &parse::Parsed, layers: usize, time_s: f64) 
     }
     let value_list = |k: &str| scan.values.get(k).map(|v| numbers(v)).unwrap_or_default();
     let density = value_list("filament_density");
+    let prices = value_list("filament_cost");
     let diameter = value_list("filament_diameter");
     let grams_listed = scan
         .footer("filament used [g]")
@@ -423,19 +429,20 @@ pub fn summary(scan: &Scan, parsed: &parse::Parsed, layers: usize, time_s: f64) 
                 let rho = density.get(tool).or(density.first()).copied().unwrap_or(0.);
                 mm * std::f64::consts::PI * (d / 2.).powi(2) / 1000. * rho
             };
+            let grams = exact
+                .or(listed)
+                .or_else(|| {
+                    header_grams
+                        .iter()
+                        .find(|(slot, _)| *slot == tool)
+                        .map(|(_, grams)| *grams)
+                })
+                .unwrap_or_else(estimated);
             ToolUsage {
                 tool,
                 filament_mm: mm,
-                grams: exact
-                    .or(listed)
-                    .or_else(|| {
-                        header_grams
-                            .iter()
-                            .find(|(slot, _)| *slot == tool)
-                            .map(|(_, grams)| *grams)
-                    })
-                    .unwrap_or_else(estimated),
-                cost: 0.,
+                grams,
+                cost: grams * 0.001 * prices.get(tool).or(prices.first()).copied().unwrap_or(0.),
                 filament: names.get(tool).cloned().unwrap_or_default(),
                 ..Default::default()
             }
@@ -450,7 +457,7 @@ pub fn summary(scan: &Scan, parsed: &parse::Parsed, layers: usize, time_s: f64) 
         .footer("total filament cost")
         .or_else(|| scan.footer("filament cost"))
         .map(|v| numbers(v).iter().sum())
-        .unwrap_or(0.);
+        .unwrap_or_else(|| tools.iter().map(|t| t.cost).sum());
     Summary {
         time_s,
         silent_time_s: None,
@@ -469,6 +476,7 @@ pub struct Loaded {
     pub binary: bool,
     pub scan: Scan,
     pub parsed: parse::Parsed,
+    pub motion: Option<mica_gcode::time_estimate::Estimate>,
 }
 
 pub enum Event {
@@ -519,6 +527,58 @@ pub fn start(path: PathBuf, config: Config, wake: impl Fn() + Send + 'static) ->
         stage: "Opening".into(),
         started: std::time::Instant::now(),
     }
+}
+
+/// Recover motion limits from the opened file, including Studio's machine_max_speed aliases.
+/// An incomplete or foreign header cannot identify the original printer's motion profile.
+fn embedded_bambu_machine(scan: &Scan) -> Option<Config> {
+    use mica_profiles::orca::{Dialect, mapping};
+    let has = |k: &str| scan.values.contains_key(k);
+    if !scan.bambu_tags
+        || scan.values.get("gcode_flavor")?.trim() != "marlin"
+        || ![
+            "machine_max_acceleration_x",
+            "machine_max_speed_x",
+            "filament_diameter",
+            "filament_density",
+            "nozzle_diameter",
+        ]
+        .into_iter()
+        .all(has)
+    {
+        return None;
+    }
+    let raw = scan
+        .values
+        .iter()
+        .filter(|(k, _)| {
+            let k = k.as_str();
+            k.starts_with("machine_max_")
+                || k.starts_with("machine_min_")
+                || k.starts_with("ams_filament_")
+                || matches!(
+                    k,
+                    "gcode_flavor"
+                        | "default_ams_type"
+                        | "nozzle_diameter"
+                        | "filament_diameter"
+                        | "filament_density"
+                        | "machine_load_filament_time"
+                        | "machine_unload_filament_time"
+                        | "machine_prepare_compensation_time"
+                        | "machine_limits_usage"
+                        | "silent_mode"
+                        | "use_volumetric_e"
+                )
+        })
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let mut config = Config::defaults();
+    config.apply(&mapping::map_metadata(&raw, Dialect::StudioBbl).config);
+    // Keep Studio's explicit marlin selector (the cross-dialect profile map can canonicalize flavors).
+    config.set_raw("gcode_flavor", "marlin").ok()?;
+    Arc::make_mut(&mut config.native).studio_bbl_machine = Some(true);
+    Some(config)
 }
 
 /// Opens a G-code file into a new preview job folder (the work of [`start`]'s thread).
@@ -579,7 +639,18 @@ pub fn load(
     for (k, v) in metadata {
         scan.values.entry(k).or_insert(v);
     }
+    let display_offsets = if scan.bambu_tags {
+        parse::studio_offsets(config, Some(&scan.values))
+    } else {
+        [[0.; 2]; 16]
+    };
+    let embedded = embedded_bambu_machine(&scan);
+    let mut motion = embedded
+        .as_ref()
+        .map(mica_gcode::time_estimate::Estimator::new);
+    let config = embedded.as_ref().unwrap_or(config);
     let options = parse::Options {
+        display_offsets,
         filament_diameter: scan
             .values
             .get("filament_diameter")
@@ -588,13 +659,20 @@ pub fn load(
             .unwrap_or(1.75),
         machine: crate::preview::attrs::Machine::from_config(config),
         config: config.clone(),
-        unknown: parse::unknown_slot(&scan.types),
+        unknown: if scan.bambu_tags {
+            (crate::preview::UNKNOWN, "Unknown")
+        } else {
+            parse::unknown_slot(&scan.types)
+        },
         layer_tags: scan.layer_tags > 0,
         bambu_tags: scan.bambu_tags,
     };
     let start = span + (1. - span) * scan_share;
     // The file's own estimate (footer, M73), else Mica's time estimator over it.
     let time = scan.file_time_s().or_else(|| {
+        if motion.is_some() {
+            return None;
+        }
         report(start, "Estimating the print time");
         let mut reader = open().ok()?;
         mica_gcode::time_estimate::estimate(&mut reader, config)
@@ -602,19 +680,38 @@ pub fn load(
             .map(|e| e.normal)
             .filter(|t| t.is_finite() && *t > 0.)
     });
-    let parsed = parse::parse(open()?, &job, &options, time, cancel, |read| {
-        report(
-            start + (1. - start) * read as f32 / text_size as f32,
-            "Building the preview",
-        )
-    })
+    let mut parsed = parse::parse_with_estimator(
+        open()?,
+        &job,
+        &options,
+        time,
+        cancel,
+        |read| {
+            report(
+                start + (1. - start) * read as f32 / text_size as f32,
+                "Building the preview",
+            )
+        },
+        motion.as_mut(),
+    )
     .map_err(text)?;
+    let motion = motion
+        .map(|m| m.finish(&mut std::io::sink()))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    if time.is_none()
+        && let Some(motion) = &motion
+    {
+        parsed.preview.total_time_s = Some(motion.normal);
+    }
+
     report(1., "Done");
     Ok(Loaded {
         path: path.to_path_buf(),
         binary,
         scan,
         parsed,
+        motion,
     })
 }
 
@@ -626,6 +723,7 @@ impl Loaded {
             binary,
             scan,
             parsed,
+            motion,
         } = self;
         let preview = &parsed.preview;
         let time = preview.total_time();
@@ -634,6 +732,10 @@ impl Loaded {
         let stats = mica_gcode::writer::MoveStats {
             filament_mm: summary.filament_mm,
             time_s: time,
+            prepare_time_s: scan
+                .prepare_time_s()
+                .or_else(|| motion.as_ref().map(|e| e.prepare)),
+            bambu: motion.and_then(|m| m.bambu),
             ..Default::default()
         };
         let origin = Origin::detect(&scan);

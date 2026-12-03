@@ -8,6 +8,8 @@
 //! With a plate's custom G-code the upper handle gets a "+" and the track its markers
 //! (`layer_gcode`).
 
+pub mod studio;
+
 use super::{Preview, View};
 use crate::theme;
 use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
@@ -193,7 +195,7 @@ pub fn layer_slider(
         let before = view.layer_ui.clone();
         let mut state = before.clone();
         if super::layer_gcode::ui(
-            ui, bounds, track_x, &zs, &y_of, &mut high, &mut state, g, edits,
+            ui, bounds, track_x, &zs, &y_of, &mut high, &mut state, g, edits, None,
         ) {
             view.high = high.max(view.low);
             view.moves = u64::MAX;

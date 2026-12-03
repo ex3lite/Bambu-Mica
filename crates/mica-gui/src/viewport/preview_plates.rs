@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Provenance: original
+// Provenance: adapted
+// Source: bambustudio@23a3375893 src/slic3r/GUI/GLCanvas3D.cpp :: _render_imgui_select_plate_toolbar
+// Changes: Studio plate selector and slice-state overlays drawn with egui; Mica owns
+// selection, slice status, the summary and the scrollable list.
 
-//! Preview's plate list: with two or more plates, a column at the 3D view's left edge with one
+//! Bambu Preview shows Studio’s numbered plate thumbnails under the sidebar toggle.
+//! Other profiles keep the plate list: with two or more plates, a column at the 3D view's left edge with one
 //! row per plate (its picture, its number and name, its slice status as a mark and a few words,
 //! a warning marker) under a header with how many are sliced and what the sliced plates add up
 //! to ("all 15 sliced", "72 h 10 min · 2.31 kg"). Clicking the header opens the project
@@ -16,7 +20,9 @@ use crate::plate_thumbs::Thumb;
 use crate::project_summary::ProjectSummary;
 use crate::scene::plates::Plate;
 use crate::theme;
-use eframe::egui::{self, Align2, Pos2, Rect, Sense, Vec2 as EVec2};
+use eframe::egui::{
+    self, Align2, Color32, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2 as EVec2, vec2,
+};
 
 /// Where the list was drawn last frame (UI tests click its rows).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -100,6 +106,10 @@ impl Viewport {
         scene: &Scene<'_>,
         actions: &mut Vec<Action>,
     ) {
+        if scene.bed.is_bambu() {
+            self.studio_preview_plates(ui, rect, scene, actions);
+            return;
+        }
         let own = ui.scope_id().with("preview plates");
         let width = (rect.width() * 0.3).clamp(150., MAX_WIDTH);
         // Below any card hanging from the top-left corner (the collapsed sidebar's legend
@@ -202,6 +212,217 @@ impl Viewport {
         let list = area.response.rect;
         self.preview_plates_probe = probe;
         self.project_summary(ui, list, rect, scene, &summary, actions);
+    }
+}
+
+const STUDIO_BUTTON: f32 = 110.;
+const STUDIO_IMAGE: f32 = 100.;
+
+impl Viewport {
+    fn studio_preview_plates(
+        &mut self,
+        ui: &mut egui::Ui,
+        view: Rect,
+        scene: &Scene<'_>,
+        actions: &mut Vec<Action>,
+    ) {
+        let summary = ProjectSummary::of(scene.plates);
+        let show_stats = summary.plates > 1;
+        let item_count = scene.plates.len() + usize::from(show_stats);
+        // Space below the collapse button and above the 3D navigator.
+        let top = view.top() + 33.;
+        let room = (view.bottom() - top - 133.).max(40.);
+        let content_height = item_count as f32 * (STUDIO_BUTTON + 1.) - 1.;
+        let height = (content_height + 28.).min(room);
+        let width = if height < content_height + 28. {
+            136.
+        } else {
+            128.
+        };
+        let current = scene.plates.iter().position(|p| p.current);
+        let scroll_to_current = self.preview_plates_shown != current;
+        self.preview_plates_shown = current;
+        let mut probe = PreviewPlatesProbe::default();
+        let area = egui::Area::new(ui.scope_id().with("Studio preview plates"))
+            .fixed_pos(egui::pos2(view.left(), top))
+            .order(egui::Order::Middle)
+            .movable(false)
+            .show(ui.ctx(), |ui| {
+                ui.set_min_size(vec2(width, height));
+                let panel = Rect::from_min_size(ui.min_rect().min, vec2(width, height));
+                ui.painter().rect_filled(
+                    panel,
+                    4.,
+                    Color32::from_rgba_unmultiplied(209, 209, 209, 128),
+                );
+                let body = Rect::from_min_max(panel.min + vec2(8., 8.), panel.max - vec2(8., 8.));
+                let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(body));
+                inner.spacing_mut().item_spacing.y = 1.;
+                egui::ScrollArea::vertical()
+                    .id_salt("Studio plate scroll")
+                    .max_height(body.height())
+                    .auto_shrink([false, false])
+                    .show(&mut inner, |ui| {
+                        if show_stats {
+                            let (row, response) =
+                                ui.allocate_exact_size(EVec2::splat(STUDIO_BUTTON), Sense::click());
+                            let open = super::summary_panel::is_open(ui.ctx());
+                            studio_summary(ui.painter(), row, &summary, open, response.hovered());
+                            probe.header = Some(row);
+                            if response.on_hover_text("Show project summary").clicked() {
+                                super::summary_panel::set_open(ui.ctx(), !open);
+                            }
+                        }
+                        for plate in scene.plates {
+                            let (row, response) =
+                                ui.allocate_exact_size(EVec2::splat(STUDIO_BUTTON), Sense::click());
+                            if plate.current && scroll_to_current {
+                                ui.scroll_to_rect(row, None);
+                            }
+                            if !ui.is_rect_visible(row) {
+                                continue;
+                            }
+                            let selected = plate.current
+                                && (!show_stats || !super::summary_panel::is_open(ui.ctx()));
+                            let thumb = scene.plate_thumbs.get(plate.index);
+                            studio_plate(
+                                ui.painter(),
+                                row,
+                                plate,
+                                thumb,
+                                selected,
+                                response.hovered(),
+                            );
+                            probe.rows.push((plate.index, row));
+                            let tip = format!("{}\n{}", row_text(plate).0, row_tooltip(plate));
+                            if response.on_hover_text(tip).clicked() {
+                                super::summary_panel::set_open(ui.ctx(), false);
+                                if !plate.current {
+                                    actions.push(Action::SelectPlate(plate.index));
+                                }
+                            }
+                        }
+                    });
+            });
+        probe.list = Some(area.response.rect);
+        self.preview_plates_probe = probe;
+        if !show_stats {
+            super::summary_panel::set_open(ui.ctx(), false);
+        }
+        self.project_summary(ui, area.response.rect, view, scene, &summary, actions);
+    }
+}
+
+fn studio_plate(
+    painter: &egui::Painter,
+    button: Rect,
+    plate: &Plate,
+    thumb: Option<&Thumb>,
+    selected: bool,
+    hovered: bool,
+) {
+    if selected || hovered {
+        let edge = if selected {
+            Color32::from_rgb(31, 143, 235)
+        } else {
+            Color32::from_gray(171)
+        };
+        painter.rect_stroke(button, 3., Stroke::new(2., edge), StrokeKind::Middle);
+    }
+    let image = Rect::from_min_size(button.min + vec2(4., 4.), EVec2::splat(STUDIO_IMAGE));
+    if let Some(texture) = thumb.and_then(Thumb::texture) {
+        painter.image(
+            texture.id(),
+            image,
+            egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+            Color32::WHITE,
+        );
+    }
+    let overlay = image.translate(vec2(1., 1.));
+    let mut number = Color32::WHITE;
+    match &plate.status {
+        PlateStatus::Sliced { .. } => {
+            painter.rect_filled(overlay, 0., Color32::from_black_alpha(10));
+        }
+        PlateStatus::Slicing { progress } => {
+            painter.rect_filled(overlay, 0., Color32::from_black_alpha(10));
+            let remaining = Rect::from_min_max(
+                egui::pos2(
+                    overlay.left(),
+                    overlay.top() + overlay.height() * progress.clamp(0., 1.),
+                ),
+                overlay.max,
+            );
+            painter.rect_filled(remaining, 0., Color32::from_black_alpha(73));
+        }
+        PlateStatus::Failed { .. } => {
+            painter.rect_filled(overlay, 0., Color32::from_rgba_unmultiplied(250, 0, 0, 64));
+            painter.rect_stroke(
+                overlay,
+                0.,
+                Stroke::new(1., Color32::from_rgb(208, 27, 27)),
+                StrokeKind::Inside,
+            );
+            number = Color32::RED;
+        }
+        _ => {
+            painter.rect_filled(overlay, 0., Color32::from_black_alpha(80));
+        }
+    }
+    painter.text(
+        overlay.min + vec2(10., 8.),
+        Align2::LEFT_TOP,
+        (plate.index + 1).to_string(),
+        theme::sans(18.),
+        number,
+    );
+}
+
+fn studio_summary(
+    painter: &egui::Painter,
+    button: Rect,
+    summary: &ProjectSummary,
+    selected: bool,
+    hovered: bool,
+) {
+    if selected || hovered {
+        let fill = if selected {
+            Color32::from_rgb(31, 143, 235)
+        } else {
+            Color32::from_gray(171)
+        };
+        painter.rect_filled(button, 3., fill);
+    }
+    let image = Rect::from_min_size(button.min + vec2(5., 5.), EVec2::splat(STUDIO_IMAGE));
+    let green =
+        Color32::from_rgba_unmultiplied(0, 174, 66, if summary.complete() { 255 } else { 51 });
+    let (name, svg): (_, &[u8]) = if summary.complete() {
+        (
+            "im_all_plates_stats",
+            include_bytes!("../../assets/studio-ui/im_all_plates_stats.svg"),
+        )
+    } else {
+        (
+            "im_all_plates_stats_transparent",
+            include_bytes!("../../assets/studio-ui/im_all_plates_stats_transparent.svg"),
+        )
+    };
+    super::icons::studio_icon(painter, image, name, svg, None, true);
+    let completed = summary.sliced as f32 / summary.plates as f32;
+    painter.rect_filled(image, 0., Color32::from_black_alpha(10));
+    if completed < 1. {
+        let remainder =
+            Rect::from_min_max(image.min + vec2(0., STUDIO_IMAGE * completed), image.max);
+        painter.rect_filled(remainder, 0., Color32::from_black_alpha(73));
+    }
+    for (label, y) in [("All Plates", 60.), ("Stats", 76.)] {
+        painter.text(
+            image.center_top() + vec2(0., y),
+            Align2::CENTER_TOP,
+            label,
+            theme::sans(15.),
+            green,
+        );
     }
 }
 

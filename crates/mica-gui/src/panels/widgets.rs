@@ -75,7 +75,35 @@ fn number_font() -> FontId {
 pub fn frame(ui: &egui::Ui, rect: Rect, hot: bool, enabled: bool) {
     frame_with(ui, rect, hot, enabled, false);
 }
+pub(super) const STUDIO_PROCESS: &str = "Bambu process fields";
+
+pub(super) fn studio_process(ui: &egui::Ui) -> bool {
+    ui.stack()
+        .iter()
+        .any(|node| node.tags().contains(STUDIO_PROCESS))
+}
+
+pub(super) fn studio_frame(ui: &egui::Ui, rect: Rect, active: bool) {
+    let p = theme::of(ui);
+    let dark = ui.visuals().dark_mode;
+    let fill = if dark { p.field } else { Color32::WHITE };
+    let border = if active {
+        p.accent
+    } else if dark {
+        p.field_border
+    } else {
+        Color32::from_gray(218)
+    };
+    ui.painter().rect_filled(rect, 0., fill);
+    ui.painter()
+        .rect_stroke(rect, 0., Stroke::new(1., border), egui::StrokeKind::Inside);
+}
+
 pub fn frame_with(ui: &egui::Ui, rect: Rect, hot: bool, enabled: bool, accent: bool) {
+    if studio_process(ui) {
+        studio_frame(ui, rect, hot || accent);
+        return;
+    }
     let p = theme::of(ui);
     let painter = ui.painter();
     let mut fill = p.field;
@@ -158,6 +186,24 @@ fn paint_value(ui: &egui::Ui, rect: Rect, value: &str, unit: &str, enabled: bool
             p.muted,
         );
         x -= galley.size().x + 6.;
+    }
+    if studio_process(ui) {
+        let value = if value.contains('.') && !value.contains('/') {
+            value.trim_end_matches('0').trim_end_matches('.')
+        } else {
+            value
+        };
+        let left = rect.left() + 5.;
+        painter
+            .with_clip_rect(Rect::from_min_max(rect.min, Pos2::new(x, rect.bottom())))
+            .text(
+                Pos2::new(left, rect.center().y),
+                Align2::LEFT_CENTER,
+                value,
+                theme::sans(super::process_chrome::TEXT_SIZE),
+                text_color,
+            );
+        return left;
     }
     let galley = painter.layout_no_wrap(value.to_string(), number_font(), text_color);
     painter.galley(
@@ -393,9 +439,61 @@ pub fn pair_number(
     None
 }
 
+pub(super) fn studio_checkbox(ui: &egui::Ui, rect: Rect, on: bool, hover: bool) {
+    let p = theme::of(ui);
+    let border = if on || hover {
+        p.accent
+    } else if ui.visuals().dark_mode {
+        p.field_border
+    } else {
+        Color32::from_gray(171)
+    };
+    ui.painter().rect_filled(
+        rect,
+        1.,
+        if on {
+            p.accent
+        } else if ui.visuals().dark_mode {
+            p.field
+        } else {
+            Color32::WHITE
+        },
+    );
+    ui.painter()
+        .rect_stroke(rect, 1., Stroke::new(1., border), egui::StrokeKind::Inside);
+    if on {
+        let c = rect.center();
+        ui.painter().add(egui::Shape::line(
+            vec![
+                c + Vec2::new(-4., 0.),
+                c + Vec2::new(-1., 3.),
+                c + Vec2::new(5., -4.),
+            ],
+            Stroke::new(1.7, Color32::WHITE),
+        ));
+    }
+}
+
 /// A toggle switch (34 × 20) at the left edge of `rect`, as the mockup places it in the
 /// control column. Returns the new state when clicked.
 pub fn toggle(ui: &mut egui::Ui, id: Id, rect: Rect, on: bool, enabled: bool) -> Option<bool> {
+    if studio_process(ui) {
+        let r = Rect::from_center_size(
+            Pos2::new(rect.left() + 9., rect.center().y),
+            Vec2::splat(16.),
+        );
+        let response = ui.interact(
+            r,
+            id,
+            if enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        studio_checkbox(ui, r, on, enabled && response.hovered());
+        return (enabled && response.clicked()).then_some(!on);
+    }
     let size = Vec2::new(34., 20.);
     let r = Rect::from_min_size(Pos2::new(rect.left(), rect.center().y - size.y / 2.), size);
     toggle_at(ui, id, r, on, enabled)
@@ -572,20 +670,25 @@ fn dropdown_icons(
         accent,
     );
     let text_color = if enabled { p.text } else { p.muted };
-    let mut left = rect.left() + PAD;
-    if let Some(icon) = icon {
+    let studio = studio_process(ui);
+    let mut left = rect.left() + if studio { 23. } else { PAD };
+    if !studio && let Some(icon) = icon {
         let icon_rect =
             Rect::from_center_size(Pos2::new(left + 7., rect.center().y), Vec2::splat(14.));
         if icon(ui, icon_rect, current_value) {
             left += 20.;
         }
     }
-    let right = rect.right() - PAD - 12.;
+    let right = rect.right() - if studio { 4. } else { PAD + 12. };
     let painter = ui.painter();
     // One line, elided with "…" (UX C6), not wrapped and clipped mid-word.
     let galley = painter.layout_job(elided_job(
         current_label,
-        body_font(),
+        if studio {
+            theme::sans(super::process_chrome::TEXT_SIZE)
+        } else {
+            body_font()
+        },
         text_color,
         (right - left).max(10.),
     ));
@@ -598,12 +701,21 @@ fn dropdown_icons(
         galley,
         text_color,
     );
-    chevron(
-        painter,
-        Pos2::new(rect.right() - PAD - 4., rect.center().y),
-        true,
-        p.muted,
-    );
+    if studio {
+        super::process_chrome::icon(
+            ui,
+            Pos2::new(rect.left() + 12., rect.center().y),
+            16.,
+            super::process_chrome::Icon::Arrow,
+        );
+    } else {
+        chevron(
+            painter,
+            Pos2::new(rect.right() - PAD - 4., rect.center().y),
+            true,
+            p.muted,
+        );
+    }
     if !enabled {
         return None;
     }
@@ -1452,95 +1564,89 @@ pub fn styled_button(
     response
 }
 
-/// A split button: the main part does the usual thing (Slice the current plate), the narrow
-/// chevron part on its left opens a menu of alternatives (Slice all plates). Returns the
-/// main part's response and the chevron's (open a `Popup::menu` on it). The menu can be open
-/// while the main part is disabled (Export all plates before the current plate is sliced).
+/// Studio's plate actions use a 24 px menu arrow, a 2 px gap and a separate main action.
+/// The menu stays available when the plate action is disabled.
 pub fn split_button(
     ui: &mut egui::Ui,
     text: &str,
     enabled: bool,
-    menu_enabled: bool,
-    primary: bool,
 ) -> (egui::Response, egui::Response) {
-    let p = theme::of(ui);
-    let font = if primary {
-        theme::semibold(13.)
-    } else {
-        theme::sans(13.)
-    };
-    // Placeholder color: the color passed to `painter.galley` is the one drawn.
+    const ARROW: f32 = 24.;
+    const GAP: f32 = 2.;
+    let font = theme::sans(16.);
     let galley = ui
         .painter()
-        .layout_no_wrap(text.to_string(), font, Color32::PLACEHOLDER);
-    const CHEVRON: f32 = 24.;
-    let size = Vec2::new(galley.size().x + 32. + CHEVRON, 26.);
-    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let menu_rect = Rect::from_min_max(rect.min, Pos2::new(rect.left() + CHEVRON, rect.bottom()));
-    let main_rect = Rect::from_min_max(Pos2::new(menu_rect.right(), rect.top()), rect.max);
-    let sense = |on: bool| if on { Sense::click() } else { Sense::hover() };
+        .layout_no_wrap(text.into(), font, Color32::PLACEHOLDER);
+    let main_width = (galley.size().x + 38.).round().max(107.);
+    let (rect, _) =
+        ui.allocate_exact_size(Vec2::new(ARROW + GAP + main_width, 24.), Sense::hover());
+    let arrow_rect = Rect::from_min_size(rect.min, Vec2::new(ARROW, rect.height()));
+    let main_rect = Rect::from_min_max(Pos2::new(arrow_rect.right() + GAP, rect.top()), rect.max);
     let id = ui.make_persistent_id(("split button", text));
-    let main = ui.interact(main_rect, id.with("main"), sense(enabled));
-    let menu = ui.interact(menu_rect, id.with("menu"), sense(menu_enabled));
+    let main = ui.interact(
+        main_rect,
+        id.with("main"),
+        if enabled {
+            Sense::click()
+        } else {
+            Sense::hover()
+        },
+    );
+    let menu = ui.interact(arrow_rect, id.with("menu"), Sense::click());
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&menu));
-    let (fill, hover_fill, stroke, color) = if primary {
-        (p.accent, p.accent_bright, p.accent, p.on_accent)
-    } else {
-        (p.raised, p.hover, p.border_raised, p.text)
+    let fill = |enabled: bool, response: &egui::Response, open: bool| {
+        if !enabled {
+            Color32::from_gray(107)
+        } else if response.is_pointer_button_down_on() {
+            Color32::from_rgb(27, 136, 68)
+        } else if response.hovered() || open {
+            Color32::from_rgb(48, 221, 112)
+        } else {
+            theme::ACCENT
+        }
     };
     let painter = ui.painter();
-    let disabled_fill = p.border_soft;
-    for (part, available, hot) in [
-        (main_rect, enabled, main.hovered()),
-        (menu_rect, menu_enabled, menu.hovered() || open),
-    ] {
-        let corner = if part == menu_rect {
-            egui::CornerRadius {
-                nw: 12,
-                sw: 12,
-                ne: 0,
-                se: 0,
-            }
-        } else {
-            egui::CornerRadius {
-                nw: 0,
-                sw: 0,
-                ne: 12,
-                se: 12,
-            }
-        };
-        let face = if !available {
-            disabled_fill
-        } else if hot {
-            hover_fill
-        } else {
-            fill
-        };
-        painter.rect_filled(part.shrink2(Vec2::new(0.5, 0.)), corner, face);
-        if !primary {
-            painter.rect_stroke(
-                part,
-                corner,
-                Stroke::new(1., stroke),
-                egui::StrokeKind::Inside,
-            );
-        }
-    }
+    painter.rect_filled(
+        arrow_rect,
+        egui::CornerRadius {
+            nw: 12,
+            sw: 12,
+            ne: 0,
+            se: 0,
+        },
+        fill(true, &menu, open),
+    );
+    painter.rect_filled(
+        main_rect,
+        egui::CornerRadius {
+            nw: 0,
+            sw: 0,
+            ne: 12,
+            se: 12,
+        },
+        fill(enabled, &main, false),
+    );
     painter.galley(
         Pos2::new(
-            main_rect.center().x - galley.size().x / 2.,
+            main_rect.left() + 15.,
             main_rect.center().y - galley.size().y / 2.,
         ),
         galley,
-        if enabled { color } else { p.muted },
+        if enabled {
+            Color32::WHITE
+        } else {
+            Color32::from_gray(172)
+        },
     );
-    chevron(
+    crate::viewport::icons::studio_icon(
         painter,
-        menu_rect.center(),
+        Rect::from_center_size(arrow_rect.center(), Vec2::splat(14.)),
+        "sidebutton_dropdown",
+        include_bytes!("../../assets/studio-ui/sidebutton_dropdown.svg"),
+        None,
         true,
-        if menu_enabled { color } else { p.muted },
     );
-    if (enabled && main.hovered()) || (menu_enabled && menu.hovered()) {
+    if (enabled && main.hovered()) || menu.hovered() {
         ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
     }
     (main, menu)

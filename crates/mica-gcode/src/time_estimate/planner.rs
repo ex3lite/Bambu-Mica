@@ -9,6 +9,7 @@
 // Source: orca@8500fcdcca src/libslic3r/GCode/GCodeProcessor.cpp :: GCodeProcessor::process_G1, GCodeProcessor::get_xyz_max_jerk
 // Changes: Klipper (Orca) planning adds BBS's centripetal cruise limit at shallow corners, one XYZ jerk vector and the axis-limited previous feedrate.
 
+use super::bambu;
 use mica_core::config::Config;
 
 pub(super) const QUEUE: usize = 64;
@@ -28,6 +29,10 @@ struct Block {
     line: u64,
     first_layer: bool,
     preparing: bool,
+    feature: usize,
+    tool: usize,
+    travel: bool,
+    timelapse: bool,
     distance: f32,
     acceleration: f32,
     cruise: f32,
@@ -87,6 +92,12 @@ pub(super) struct Machine {
     pub time: f64,
     pub first_layer: f32,
     pub preparing: bool,
+    pub feature: usize,
+    pub tool: usize,
+    pub tool_seconds: [f64; 16],
+    pub role_seconds: [f64; bambu::NAMES.len()],
+    pub timelapse: bool,
+    pub timelapse_s: f64,
     pub prepare: f64,
     /// Orca's (BBS) planner for Klipper: centripetal corner limit and XYZ vector jerk.
     orca: bool,
@@ -144,6 +155,12 @@ impl Machine {
             time: 0.0,
             first_layer: 0.0,
             preparing: false,
+            feature: bambu::UNKNOWN,
+            tool: 0,
+            tool_seconds: Default::default(),
+            role_seconds: Default::default(),
+            timelapse: false,
+            timelapse_s: 0.,
             prepare: 0.,
             orca: klipper,
             prev: State::default(),
@@ -362,6 +379,10 @@ impl Machine {
             line,
             first_layer,
             preparing: self.preparing,
+            feature: self.feature,
+            tool: self.tool,
+            travel: travel && !wiping,
+            timelapse: self.timelapse,
             distance,
             acceleration: accel,
             cruise,
@@ -378,13 +399,22 @@ impl Machine {
         self.prev = curr;
     }
 
-    pub fn calculate(&mut self, keep: usize, additional: f32) -> Vec<(u64, f64)> {
+    pub fn calculate(
+        &mut self,
+        keep: usize,
+        additional: f32,
+        additional_role: Option<usize>,
+    ) -> Vec<(u64, f64)> {
         if !self.enabled {
             return Vec::new();
         }
         // Upstream leaves a lone block queued. At EOF Mica also accounts for one-block programs.
         if self.blocks.is_empty() {
             self.time += f64::from(additional);
+            self.role_seconds[additional_role.unwrap_or(self.feature)] += f64::from(additional);
+            if let Some(t) = self.tool_seconds.get_mut(self.tool) {
+                *t += f64::from(additional);
+            }
             return Vec::new();
         }
         for i in (1..self.blocks.len()).rev() {
@@ -426,10 +456,34 @@ impl Machine {
             }
         }
         let n = self.blocks.len() - keep;
+        // A Bambu tool change has a distinct Flush duration, even when the last motion that
+        // synchronizes the queue belongs to the startup Custom feature.
+        if let Some(role) = additional_role {
+            self.role_seconds[role] += f64::from(additional);
+        }
         let mut records = Vec::with_capacity(n);
         for (i, b) in self.blocks.drain(..n).enumerate() {
             let time = b.time + if i + 1 == n { additional } else { 0.0 };
             self.time += f64::from(time);
+            // Studio charges standalone retracts, unretracts and wipes to their feature.
+            // Startup travel belongs to Custom. Later travel has its own move-time row.
+            let role_time = if additional_role.is_some() {
+                b.time
+            } else {
+                time
+            };
+            if !b.travel || b.feature == bambu::CUSTOM {
+                self.role_seconds[b.feature] += f64::from(role_time);
+            }
+            if b.travel && !b.preparing {
+                self.role_seconds[bambu::TRAVEL] += f64::from(role_time);
+            }
+            if let Some(t) = self.tool_seconds.get_mut(b.tool) {
+                *t += f64::from(time);
+            }
+            if b.timelapse {
+                self.timelapse_s += f64::from(b.time);
+            }
             if b.preparing {
                 self.prepare += f64::from(time);
             }

@@ -4,7 +4,9 @@
 //! Legend statistics accumulated while the preview file is written: per-feature and per-tool
 //! time and length, value ranges for the gradient colour modes, and tool-change layers.
 
-use super::{Attr, Segment, TRAVEL, attrs};
+#[cfg(test)]
+use super::TRAVEL;
+use super::{Attr, Segment, attrs};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Bucket {
@@ -49,7 +51,9 @@ impl Range {
 }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Stats {
-    pub roles: [Bucket; 16],
+    pub roles: [Bucket; super::KIND_COUNT],
+    /// Extruded volume in each role, split by filament slot for multi-material usage.
+    pub role_tool_volume: [[f64; 16]; super::ROLE_COUNT],
     pub tools: [Bucket; 16],
     pub speed: Range,
     pub fan: Range,
@@ -82,18 +86,19 @@ impl Stats {
         bucket.length_mm += length;
         bucket.count += 1;
         self.layer_seconds += time;
-        if role as u32 == TRAVEL {
+        if !super::is_extrusion(role as u32) {
             return;
         }
         let volume = extruded_volume(s);
         bucket.volume_mm3 += volume;
+        self.role_tool_volume[role][tool] += volume;
         let t = &mut self.tools[tool];
         t.time_s += time;
         t.length_mm += length;
         t.count += 1;
         t.volume_mm3 += volume;
         self.speed.add(speed);
-        self.fan.add(((s.meta >> 8) & 255) as f32);
+        self.fan.add(s.fan() as f32);
         self.width.add((s.size & 65535) as f32 / 1000.);
         self.height.add((s.size >> 16) as f32 / 1000.);
         if self.last_tool.is_some_and(|t| t != tool) && self.tool_changes.last() != Some(&layer) {
@@ -103,7 +108,7 @@ impl Stats {
     }
     /// Adds a record's attributes to their ranges (travel is left out, as for speeds).
     pub fn add_attr(&mut self, s: &Segment, a: &Attr) {
-        if s.role() == TRAVEL {
+        if !super::is_extrusion(s.role()) {
             return;
         }
         self.actual.add(a.actual());

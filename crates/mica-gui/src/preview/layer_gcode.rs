@@ -163,6 +163,7 @@ pub fn ui(
     state: &mut LayerUi,
     g: &LayerGCode<'_>,
     edits: &mut Vec<Edit>,
+    studio_handle: Option<(Rect, &egui::Response)>,
 ) -> bool {
     let p = theme::of(ui);
     let painter = ui.painter_at(bounds);
@@ -237,15 +238,34 @@ pub fn ui(
         .iter()
         .position(|i| layer_for_z(zs, i.print_z) == *high);
     // The "+" (or "×" on a layer that has an item) left of the upper handle.
-    let center = Pos2::new(track_x - 30., y);
-    let button = Rect::from_center_size(center, Vec2::splat(20.));
-    let response = ui
-        .interact(
+    let (button, response) = if let Some((button, response)) = studio_handle {
+        (button, response.clone())
+    } else {
+        let center = Pos2::new(track_x - 30., y);
+        let button = Rect::from_center_size(center, Vec2::splat(20.));
+        let response = ui.interact(
             button,
             ui.scope_id().with("layer gcode add"),
             Sense::click(),
-        )
-        .on_hover_text(match existing {
+        );
+        let hot = response.hovered() || state.menu;
+        painter.circle_filled(center, 10., if hot { p.accent_bright } else { p.accent });
+        let sign = if existing.is_some() { "×" } else { "+" };
+        painter.text(
+            center + Vec2::new(0., -0.5),
+            Align2::CENTER_CENTER,
+            sign,
+            theme::semibold(17.),
+            Color32::WHITE,
+        );
+        (button, response)
+    };
+    let on_button = studio_handle.is_none()
+        || response
+            .interact_pointer_pos()
+            .is_some_and(|p| button.contains(p));
+    if studio_handle.is_none() {
+        response.clone().on_hover_text(match existing {
             Some(i) => format!(
                 "{} at this layer\nClick to remove it · right-click for more",
                 g.info.items[i].describe()
@@ -255,17 +275,8 @@ pub fn ui(
                 g.default_item(z).1
             ),
         });
-    let hot = response.hovered() || state.menu;
-    painter.circle_filled(center, 10., if hot { p.accent_bright } else { p.accent });
-    let sign = if existing.is_some() { "×" } else { "+" };
-    painter.text(
-        center + Vec2::new(0., -0.5),
-        Align2::CENTER_CENTER,
-        sign,
-        theme::semibold(17.),
-        Color32::WHITE,
-    );
-    if response.hovered() {
+    }
+    if response.hovered() && ui.rect_contains_pointer(button) {
         ui.output_mut(|o| o.cursor_icon = egui::CursorIcon::PointingHand);
     }
     // The `+` key adds like a click on "+"; `−` removes the layer's item.
@@ -277,7 +288,8 @@ pub fn ui(
             print_z: g.info.items[i].print_z,
         });
     }
-    if response.clicked() || (key == Some(true) && existing.is_none()) {
+    if (studio_handle.is_none() && response.clicked()) || (key == Some(true) && existing.is_none())
+    {
         state.menu = false;
         match existing {
             Some(i) => edits.push(Edit::Remove {
@@ -293,7 +305,7 @@ pub fn ui(
             }
         }
     }
-    if response.secondary_clicked() {
+    if on_button && response.secondary_clicked() {
         state.menu = !state.menu;
     }
     if state.menu {

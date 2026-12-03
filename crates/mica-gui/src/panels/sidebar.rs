@@ -7,6 +7,9 @@
 //! Prepare's printer, filament and process controls, plus the viewport control that collapses
 //! and restores them. The Process tab switches between the project profile and its object tree.
 
+#[path = "studio_presets.rs"]
+mod studio;
+
 use super::{
     editor::{self, FieldContext},
     import::{MenuPick, preset_row},
@@ -84,71 +87,89 @@ fn preset_tile(
 ) -> egui::Response {
     let p = theme::of(ui);
     let (rect, response) = ui.allocate_exact_size(Vec2::new(width, 98.), Sense::click());
-    ui.painter().rect_filled(rect, 6., p.panel);
-    ui.painter().rect_stroke(
-        rect,
-        6.,
-        Stroke::new(
-            1.,
-            if response.hovered() {
-                p.accent
-            } else {
-                p.border
-            },
-        ),
-        egui::StrokeKind::Inside,
-    );
-    let image_box = Rect::from_min_max(rect.min + Vec2::new(4., 8.), rect.max - Vec2::new(4., 30.));
+    ui.painter().rect_filled(rect, 7., p.panel);
+    let border = if response.hovered() {
+        p.accent
+    } else if ui.visuals().dark_mode {
+        p.border
+    } else {
+        egui::Color32::from_gray(238)
+    };
+    ui.painter()
+        .rect_stroke(rect, 7., Stroke::new(1., border), egui::StrokeKind::Inside);
+    let center = rect.center_top() + Vec2::new(0., 37.);
     if let Some(texture) = image {
         let size = texture.size_vec2();
-        let scale = (picture_size.min(image_box.width()) / size.x)
-            .min(picture_size.min(image_box.height()) / size.y);
+        let scale = picture_size.min(rect.width() - 8.) / size.x.max(size.y);
         ui.painter().image(
             texture.id(),
-            Rect::from_center_size(image_box.center(), size * scale),
+            Rect::from_center_size(center, size * scale),
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1., 1.)),
             egui::Color32::WHITE,
         );
     } else {
         widgets::glyph(
             ui.painter(),
-            Rect::from_center_size(image_box.center(), Vec2::splat(35.)),
+            Rect::from_center_size(center, Vec2::splat(35.)),
             Glyph::Printer,
             p.label,
         );
     }
-    let text_area = Rect::from_min_max(
-        Pos2::new(rect.left() + 5., rect.bottom() - 24.),
-        rect.max - Vec2::new(17., 0.),
-    );
-    let galley = ui.painter().layout_job(widgets::elided_job(
-        text,
-        theme::sans(14.),
-        p.text,
-        text_area.width(),
-    ));
-    ui.painter()
-        .galley(text_area.center() - galley.size() * 0.5, galley, p.text);
-    widgets::chevron(
-        ui.painter(),
-        Pos2::new(rect.right() - 10., text_area.center().y),
-        true,
-        p.muted_alt,
+    let ink = studio::text_color(ui);
+    let max_width = (rect.width() - 34.).max(1.);
+    let galley =
+        ui.painter()
+            .layout_job(widgets::elided_job(text, theme::sans(14.), ink, max_width));
+    let y = rect.bottom() - 21.;
+    let start = rect.center().x - (galley.size().x + 20.) / 2.;
+    studio::arrow(ui, Pos2::new(start + 5., y));
+    ui.painter().galley(
+        Pos2::new(start + 17., y - galley.size().y / 2.),
+        galley,
+        ink,
     );
     response.on_hover_text(text)
 }
 
-fn bed_picture(ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
-    let bytes = match name {
-        "Textured PEI Plate" => include_bytes!("../../assets/studio-ui/bed_texture.png").as_slice(),
-        "High Temp Plate" => include_bytes!("../../assets/studio-ui/bed_high_templ.png").as_slice(),
-        "Cool Plate" => include_bytes!("../../assets/studio-ui/bed_cool.png").as_slice(),
-        "Engineering Plate" => {
-            include_bytes!("../../assets/studio-ui/bed_engineering.png").as_slice()
-        }
+fn bed_picture(ctx: &egui::Context, name: &str, family: &str) -> Option<egui::TextureHandle> {
+    macro_rules! picture {
+        ($name:literal) => {
+            include_bytes!(concat!("../../assets/studio-ui/", $name, ".png")).as_slice()
+        };
+    }
+    let bytes = match (name, family) {
+        ("Textured PEI Plate", "180") => picture!("bed_texture_180"),
+        ("Textured PEI Plate", "256") => picture!("bed_texture_256"),
+        ("Textured PEI Plate", "330") => picture!("bed_texture_330"),
+        ("Textured PEI Plate", "350") => picture!("bed_texture_350"),
+        ("Textured PEI Plate", _) => picture!("bed_texture"),
+        ("High Temp Plate", "180") => picture!("bed_high_templ_180"),
+        ("High Temp Plate", "256") => picture!("bed_high_templ_256"),
+        ("High Temp Plate", "330") => picture!("bed_high_templ_330"),
+        ("High Temp Plate", "350") => picture!("bed_high_templ_350"),
+        ("High Temp Plate", _) => picture!("bed_high_templ"),
+        ("Cool Plate", "256") => picture!("bed_cool_256"),
+        ("Cool Plate", _) => picture!("bed_cool"),
+        ("Engineering Plate", "256") => picture!("bed_engineering_256"),
+        ("Engineering Plate", "330") => picture!("bed_engineering_330"),
+        ("Engineering Plate", "350") => picture!("bed_engineering_350"),
+        ("Engineering Plate", _) => picture!("bed_engineering"),
         _ => return None,
     };
-    let id = egui::Id::unique(("studio bed picture", name));
+    preset_image(
+        ctx,
+        egui::Id::unique(("studio bed picture", name, family)),
+        name,
+        bytes,
+    )
+}
+
+fn preset_image(
+    ctx: &egui::Context,
+    id: egui::Id,
+    name: &str,
+    bytes: &[u8],
+) -> Option<egui::TextureHandle> {
     if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return Some(texture);
     }
@@ -214,12 +235,18 @@ impl App {
             .pivot(pivot)
             .order(egui::Order::Middle)
             .show(ctx, |ui| {
-                let (rect, response) = ui.allocate_exact_size(Vec2::splat(30.), Sense::click());
+                let (rect, response) = ui.allocate_exact_size(Vec2::splat(29.), Sense::click());
                 let p = theme::of(ui);
                 ui.painter().rect_filled(
                     rect,
                     0.,
-                    if response.hovered() { p.hover } else { p.panel },
+                    if response.hovered() {
+                        p.hover
+                    } else if hidden && !ui.visuals().dark_mode {
+                        egui::Color32::from_rgb(217, 218, 218)
+                    } else {
+                        p.panel
+                    },
                 );
                 let (name, svg) = if hidden != right {
                     (
@@ -276,12 +303,24 @@ impl App {
                         // Each card folds to one line (UX C5, `card_fold.rs`).
                         let cards = ui.scope(|ui| {
                             if self.card_folded(crate::card_fold::PRINTER) {
-                                self.printer_line(ui);
+                                if self.profiles.is_bambu() {
+                                    studio::card(ui, true, 0, |ui| {
+                                        self.studio_printer_header(ui, true)
+                                    });
+                                } else {
+                                    self.printer_line(ui);
+                                }
                             } else {
                                 self.printer_card(ui);
                             }
                             if self.card_folded(crate::card_fold::FILAMENTS) {
-                                self.filaments_line(ui);
+                                if self.profiles.is_bambu() {
+                                    studio::card(ui, true, 0, |ui| {
+                                        self.studio_filaments_header(ui, true)
+                                    });
+                                } else {
+                                    self.filaments_line(ui);
+                                }
                             } else {
                                 self.filament_card(ui);
                             }
@@ -612,6 +651,7 @@ impl App {
         let mut open_add = false;
         let mut edit = false;
         let mut bed_choice = None;
+        let mut flow_choice = None;
         let printer_changed = !self.overlays.printer.is_empty();
         let rules = self
             .inspector_config()
@@ -622,14 +662,16 @@ impl App {
         self.add_printer.images.begin_frame();
         let (printer_photo, _) = self.profile_look(ui.ctx(), vendor, &current);
         let bbl = self.profiles.is_bambu();
-        card(ui, |ui| {
-            section_title(ui, "Printer", Glyph::Printer, |ui| {
-                fold = Self::fold_button(ui);
-                let rules_tip = format!(
-                    "G-code follows {}'s behavior for walls, seams, travel, cooling and tool changes. Change it in Printer settings → Basic information.",
-                    rules.label()
-                );
-                if !bbl {
+        studio::card(ui, bbl, 12, |ui| {
+            if bbl {
+                self.studio_printer_header(ui, false);
+            } else {
+                section_title(ui, "Printer", Glyph::Printer, |ui| {
+                    fold = Self::fold_button(ui);
+                    let rules_tip = format!(
+                        "G-code follows {}'s behavior for walls, seams, travel, cooling and tool changes. Change it in Printer settings → Basic information.",
+                        rules.label()
+                    );
                     rules_clicked = widgets::badge(
                         ui,
                         crate::settings::rules_badge(rules),
@@ -637,22 +679,17 @@ impl App {
                     )
                     .on_hover_text(&rules_tip)
                     .clicked();
-                }
-                let settings = if printer_changed {
-                    "Printer settings (changed)"
-                } else {
-                    "Printer settings: bed, G-code, speeds, extruders"
-                };
-                let settings = if bbl {
-                    format!("{settings}\n{rules_tip}")
-                } else {
-                    settings.into()
-                };
-                if widgets::icon_button(ui, Glyph::Pencil, &settings, true).clicked() {
-                    edit = true;
-                }
-            });
-            ui.add_space(if bbl { 7. } else { 5. });
+                    let settings = if printer_changed {
+                        "Printer settings (changed)"
+                    } else {
+                        "Printer settings: bed, G-code, speeds, extruders"
+                    };
+                    if widgets::icon_button(ui, Glyph::Pencil, settings, true).clicked() {
+                        edit = true;
+                    }
+                });
+            }
+            ui.add_space(5.);
             let (model, variant) = split_printer_name(&current);
             let id = ui.make_persistent_id("printer-combo");
             let response = if bbl {
@@ -660,18 +697,69 @@ impl App {
                     ui.spacing_mut().item_spacing.x = 4.;
                     let area = ui.available_width();
                     let side = (area * 0.2).clamp(57., 96.);
+                    let model_data =
+                        self.profiles
+                            .vendors
+                            .get(vendor)
+                            .and_then(|(_, vendor)| match vendor {
+                                super::profiles::Vendor::Orca(b) => b.machine_model(&self.bed.name),
+                                _ => None,
+                            });
+                    let model_option = |key| {
+                        model_data
+                            .and_then(|m| m.get(key))
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("")
+                    };
+                    let studio_photo = studio::printer_picture(ui.ctx(), model_option("model_id"));
                     let select = preset_tile(
                         ui,
                         area - 2. * side - 8.,
                         &model,
-                        printer_photo.as_ref(),
-                        42.,
+                        studio_photo.as_ref().or(printer_photo.as_ref()),
+                        48.,
                     );
+                    if select.hovered() {
+                        let at = select.rect.right_top() + Vec2::new(-16., 16.);
+                        if studio::icon_button(
+                            ui,
+                            studio::Icon::Edit,
+                            at,
+                            14.,
+                            "Edit printer preset",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            edit = true;
+                        }
+                    }
                     let bed = &self.profiles.bed;
-                    let photo = bed_picture(ui.ctx(), bed);
+                    let photo = bed_picture(ui.ctx(), bed, model_option("image_bed_type"));
                     let choose_bed = preset_tile(ui, side, bed, photo.as_ref(), 48.);
+                    let help = choose_bed.rect.right_top() + Vec2::new(-16., 20.);
+                    if studio::icon_button(
+                        ui,
+                        studio::Icon::Help,
+                        help,
+                        14.,
+                        "View Bambu Lab build plate guide",
+                        true,
+                    )
+                    .clicked()
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(
+                            "https://wiki.bambulab.com/en/filament-acc/acc/plates",
+                        ));
+                    }
                     egui::Popup::menu(&choose_bed).show(|ui| {
                         for bed in super::profiles::SNAPMAKER_BEDS {
+                            if model_option("not_support_bed_type")
+                                .split(';')
+                                .any(|other| other.trim() == bed)
+                            {
+                                continue;
+                            }
                             if ui.selectable_label(bed == self.profiles.bed, bed).clicked() {
                                 bed_choice = Some(bed.to_string());
                                 ui.close();
@@ -679,27 +767,29 @@ impl App {
                         }
                     });
                     let (tile, sync) = ui.allocate_exact_size(Vec2::new(side, 98.), Sense::click());
+                    let fill = if ui.visuals().dark_mode {
+                        p.raised
+                    } else {
+                        egui::Color32::from_gray(248)
+                    };
+                    ui.painter().rect_filled(tile, 7., fill);
                     ui.painter().rect_stroke(
                         tile,
-                        6.,
+                        7.,
                         Stroke::new(1., p.accent),
                         egui::StrokeKind::Inside,
                     );
-                    widgets::glyph(
-                        ui.painter(),
-                        Rect::from_center_size(
-                            tile.center() - Vec2::new(0., 13.),
-                            Vec2::splat(27.),
-                        ),
-                        Glyph::Sync,
-                        p.accent,
+                    studio::Icon::PrinterSync.draw(
+                        ui,
+                        tile.center_top() + Vec2::new(0., 36.),
+                        Vec2::splat(32.),
                     );
                     ui.painter().text(
-                        tile.center() + Vec2::new(0., 16.),
+                        tile.center_top() + Vec2::new(0., 66.),
                         Align2::CENTER_CENTER,
                         "Sync info",
-                        theme::sans(14.),
-                        p.text,
+                        theme::sans(15.),
+                        studio::text_color(ui),
                     );
                     if sync
                         .on_hover_text("Sync loaded filament from the linked printer")
@@ -801,68 +891,92 @@ impl App {
                 });
             if bbl {
                 ui.add_space(11.);
-                egui::Frame::new()
-                    .stroke(Stroke::new(1., p.border))
-                    .inner_margin(egui::Margin::symmetric(5, 6))
-                    .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.set_min_height(65.);
-                        ui.label(
-                            egui::RichText::new("Nozzle")
-                                .font(theme::sans(12.))
-                                .color(p.muted),
-                        );
-                        ui.add_space(12.);
-                        ui.horizontal(|ui| {
-                            let field_width = ((ui.available_width() - 112.) * 0.5).max(56.);
-                            ui.label(
-                                egui::RichText::new("Diameter")
-                                    .font(theme::sans(14.))
-                                    .color(p.text),
-                            );
-                            let nozzle = if variant.is_empty() {
-                                current.clone()
-                            } else {
-                                format!("{variant} mm")
-                            };
-                            let nozzle = ui.add_sized(
-                                Vec2::new(field_width, 26.),
-                                egui::Button::new(nozzle).corner_radius(0.),
-                            );
-                            egui::Popup::menu(&nozzle).show(|ui| {
-                                for candidate in &self.profiles.printers {
-                                    let (other_model, diameter) = split_printer_name(candidate);
-                                    if other_model == model
-                                        && !diameter.is_empty()
-                                        && ui
-                                            .selectable_label(
-                                                candidate == &current,
-                                                format!("{diameter} mm"),
-                                            )
-                                            .clicked()
-                                    {
-                                        choice = Some((vendor, candidate.clone()));
-                                        ui.close();
-                                    }
+                let (box_rect, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 78.), Sense::hover());
+                let border = if ui.visuals().dark_mode {
+                    p.border
+                } else {
+                    egui::Color32::from_rgb(207, 198, 190)
+                };
+                ui.painter().rect_stroke(
+                    box_rect,
+                    0.,
+                    Stroke::new(1., border),
+                    egui::StrokeKind::Inside,
+                );
+                let ink = studio::text_color(ui);
+                ui.painter().text(
+                    box_rect.left_top() + Vec2::new(3., 20.),
+                    Align2::LEFT_CENTER,
+                    "Nozzle",
+                    theme::sans(13.),
+                    p.muted,
+                );
+                let y = box_rect.bottom() - 22.;
+                let left = box_rect.left() + 3.;
+                let split = box_rect.left() + box_rect.width() * 0.52;
+                ui.painter().text(
+                    Pos2::new(left, y),
+                    Align2::LEFT_CENTER,
+                    "Diameter",
+                    theme::sans(15.),
+                    ink,
+                );
+                let dia = Rect::from_min_max(
+                    Pos2::new(left + 64., y - 13.),
+                    Pos2::new(split - 9., y + 13.),
+                );
+                let nozzle = studio::combo(
+                    ui,
+                    dia,
+                    id.with("diameter"),
+                    if variant.is_empty() {
+                        &current
+                    } else {
+                        &variant
+                    },
+                    false,
+                );
+                egui::Popup::menu(&nozzle).show(|ui| {
+                    for candidate in &self.profiles.printers {
+                        let (other_model, diameter) = split_printer_name(candidate);
+                        if other_model == model
+                            && !diameter.is_empty()
+                            && ui
+                                .selectable_label(candidate == &current, &diameter)
+                                .clicked()
+                        {
+                            choice = Some((vendor, candidate.clone()));
+                            ui.close();
+                        }
+                    }
+                });
+                if let Some(flow) = self.profiles.nozzle_flow_label() {
+                    ui.painter().text(
+                        Pos2::new(split, y),
+                        Align2::LEFT_CENTER,
+                        "Flow",
+                        theme::sans(15.),
+                        ink,
+                    );
+                    let flow_rect = Rect::from_min_max(
+                        Pos2::new(split + 34., y - 13.),
+                        Pos2::new(box_rect.right() - 9., y + 13.),
+                    );
+                    let field = studio::combo(ui, flow_rect, id.with("flow"), flow, false);
+                    if self.profiles.nozzle_flow_options().len() > 1 {
+                        egui::Popup::menu(&field).show(|ui| {
+                            for value in self.profiles.nozzle_flow_options() {
+                                if ui.selectable_label(value == flow, value).clicked() {
+                                    flow_choice = Some(value.clone());
+                                    ui.close();
                                 }
-                            });
-                            if let Some(flow) = self.profiles.nozzle_flow_label() {
-                                ui.label(egui::RichText::new("Flow").font(theme::sans(14.)));
-                                egui::Frame::new()
-                                    .stroke(Stroke::new(1., p.border))
-                                    .inner_margin(egui::Margin::symmetric(8, 3))
-                                    .show(ui, |ui| {
-                                        ui.set_min_width((ui.available_width() - 3.).max(40.));
-                                        ui.label(flow);
-                                    })
-                                    .response
-                                    .on_hover_text(
-                                        "Nozzle flow specified by the selected printer preset",
-                                    );
                             }
                         });
-                    });
-                ui.add_space(3.);
+                    } else {
+                        field.on_hover_text("Flow specified by the selected nozzle");
+                    }
+                }
                 return;
             }
             ui.add_space(4.);
@@ -947,6 +1061,9 @@ impl App {
             && (vi != vendor || name != current)
         {
             self.switch_printer(vi, &name);
+        }
+        if let Some(flow) = flow_choice {
+            self.change_nozzle_flow(&flow);
         }
         if let Some(b) = bed_choice
             && b != self.profiles.bed
@@ -1048,11 +1165,61 @@ impl App {
             labels: &labels,
             removable: &removable,
         };
+        let bbl = self.profiles.is_bambu();
         let mut fold = false;
-        card(ui, |ui| {
-            section_title(ui, "Project Filaments", Glyph::Brush, |ui| {
-                fold = Self::fold_button(ui);
-                if let Some(name) = &linked
+        studio::card(ui, bbl, 13, |ui| {
+            if bbl {
+                self.studio_filaments_header(ui, false);
+                ui.add_space(5.);
+                let (sub, _) =
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.), Sense::hover());
+                let y = sub.center().y;
+                let label = ui.painter().text(
+                    Pos2::new(sub.left() + 6., y),
+                    Align2::LEFT_CENTER,
+                    "Filament",
+                    theme::sans(15.),
+                    egui::Color32::from_gray(172),
+                );
+                let line = if ui.visuals().dark_mode {
+                    p.border
+                } else {
+                    egui::Color32::from_gray(205)
+                };
+                ui.painter().line_segment(
+                    [
+                        Pos2::new(label.right() + 8., y),
+                        Pos2::new(sub.right() - 64., y),
+                    ],
+                    Stroke::new(1., line),
+                );
+                add = studio::icon_button(
+                    ui,
+                    studio::Icon::Add,
+                    Pos2::new(sub.right() - 48., y),
+                    16.,
+                    "Add filament",
+                    true,
+                )
+                .clicked();
+                let last = tools.saturating_sub(1);
+                if studio::icon_button(
+                    ui,
+                    studio::Icon::Remove,
+                    Pos2::new(sub.right() - 20., y),
+                    16.,
+                    "Remove last unused filament",
+                    removable.get(last).copied().unwrap_or(false),
+                )
+                .clicked()
+                {
+                    remove = Some(last);
+                }
+                ui.add_space(9.);
+            } else {
+                section_title(ui, "Project Filaments", Glyph::Brush, |ui| {
+                    fold = Self::fold_button(ui);
+                    if let Some(name) = &linked
                     && widgets::icon_button(
                         ui,
                         Glyph::Sync,
@@ -1063,35 +1230,36 @@ impl App {
                 {
                     sync = true;
                 }
-            });
-            ui.add_space(6.);
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new("Filament")
-                        .font(theme::sans(12.))
-                        .color(p.muted),
-                );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let last = tools.saturating_sub(1);
-                    if widgets::icon_button_sized(
-                        ui,
-                        Glyph::Minus,
-                        "Remove last unused filament",
-                        removable.get(last).copied().unwrap_or(false),
-                        23.,
-                    )
-                    .clicked()
-                    {
-                        remove = Some(last);
-                    }
-                    if widgets::icon_button_sized(ui, Glyph::Plus, "Add filament", true, 23.)
-                        .clicked()
-                    {
-                        add = true;
-                    }
-                    ui.separator();
                 });
-            });
+                ui.add_space(6.);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Filament")
+                            .font(theme::sans(12.))
+                            .color(p.muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let last = tools.saturating_sub(1);
+                        if widgets::icon_button_sized(
+                            ui,
+                            Glyph::Minus,
+                            "Remove last unused filament",
+                            removable.get(last).copied().unwrap_or(false),
+                            23.,
+                        )
+                        .clicked()
+                        {
+                            remove = Some(last);
+                        }
+                        if widgets::icon_button_sized(ui, Glyph::Plus, "Add filament", true, 23.)
+                            .clicked()
+                        {
+                            add = true;
+                        }
+                        ui.separator();
+                    });
+                });
+            }
             // One quiet line when anything differs: colors as information, types as a
             // warning; the rows carry the details.
             for (k, (text, warning)) in summary.iter().enumerate() {
@@ -1195,28 +1363,75 @@ impl App {
                 let mut printer_square: Option<egui::Response> = None;
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.;
-                    let (slot, slot_response) =
-                        ui.allocate_exact_size(Vec2::splat(22.), Sense::hover());
-                    ui.painter().rect_filled(slot, 3., p.accent);
-                    ui.painter().text(
-                        slot.center(),
-                        egui::Align2::CENTER_CENTER,
-                        tool + 1,
-                        theme::semibold(13.),
-                        p.on_accent,
-                    );
-                    slot_response.on_hover_text(&labels[tool]);
-                    let chip = if beyond {
-                        crate::loading_plan::CHIP_W + 4.
+                    let response = if bbl {
+                        ui.add_space(6.);
+                        let (col, r) = ui.allocate_exact_size(Vec2::splat(22.), Sense::click());
+                        let square_rect = Rect::from_center_size(col.center(), Vec2::splat(20.));
+                        super::colour::paint_colour(ui.painter(), square_rect, 0., *colour);
+                        let [r8, g8, b8, _] = *colour;
+                        let ink = if u32::from(r8) * 299 + u32::from(g8) * 587 + u32::from(b8) * 114
+                            > 164_000
+                        {
+                            egui::Color32::BLACK
+                        } else {
+                            egui::Color32::WHITE
+                        };
+                        ui.painter().text(
+                            col.center(),
+                            Align2::CENTER_CENTER,
+                            tool + 1,
+                            theme::sans(16.),
+                            ink,
+                        );
+                        square = Some(r.on_hover_text(format!(
+                            "{}. Change the color",
+                            super::colour::describe(*colour)
+                        )));
+                        let room = ui.available_width()
+                            - if beyond {
+                                crate::loading_plan::CHIP_W + 85.
+                            } else {
+                                30.
+                            };
+                        let width = room.clamp(72., 178.);
+                        let (rect, _) =
+                            ui.allocate_exact_size(Vec2::new(width, 30.), Sense::hover());
+                        let title = if changed {
+                            format!("{head} · changed")
+                        } else {
+                            head.to_string()
+                        };
+                        let field = studio::combo(ui, rect, id, &title, name.starts_with("Bambu "));
+                        if let Some(f) = &theirs {
+                            printer_square = Some(printer_swatch(
+                                ui,
+                                f,
+                                egui::Popup::is_id_open(ui.ctx(), printer_id),
+                            ));
+                        }
+                        field
                     } else {
-                        0.
-                    };
-                    let actions = if tools > 1 { 2. } else { 1. };
-                    let combo_w =
-                        (ui.available_width() - actions * (widgets::ICON_BUTTON + 4.) - chip)
-                            .clamp(72., 200.);
-                    let response = ui
-                        .allocate_ui_with_layout(
+                        let (slot, slot_response) =
+                            ui.allocate_exact_size(Vec2::splat(22.), Sense::hover());
+                        ui.painter().rect_filled(slot, 3., p.accent);
+                        ui.painter().text(
+                            slot.center(),
+                            egui::Align2::CENTER_CENTER,
+                            tool + 1,
+                            theme::semibold(13.),
+                            p.on_accent,
+                        );
+                        slot_response.on_hover_text(&labels[tool]);
+                        let chip = if beyond {
+                            crate::loading_plan::CHIP_W + 4.
+                        } else {
+                            0.
+                        };
+                        let actions = if tools > 1 { 2. } else { 1. };
+                        let combo_w =
+                            (ui.available_width() - actions * (widgets::ICON_BUTTON + 4.) - chip)
+                                .clamp(72., 200.);
+                        ui.allocate_ui_with_layout(
                             Vec2::new(combo_w, widgets::COMBO_H),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
@@ -1250,7 +1465,8 @@ impl App {
                                 )
                             },
                         )
-                        .inner;
+                        .inner
+                    };
                     let response = match preset_names::tooltip(&name, &label) {
                         Some(full) => response.on_hover_text(full),
                         None => response,
@@ -1276,13 +1492,30 @@ impl App {
                     {
                         row_act = Some(a);
                     }
-                    let edit_glyph = if tools > 1 {
-                        Glyph::Pencil
+                    if bbl {
+                        let (button, _) = ui.allocate_exact_size(Vec2::splat(20.), Sense::hover());
+                        if studio::icon_button(
+                            ui,
+                            studio::Icon::More,
+                            button.center(),
+                            16.,
+                            "Filament settings",
+                            true,
+                        )
+                        .clicked()
+                        {
+                            edit = Some(tool);
+                        }
                     } else {
-                        Glyph::More
-                    };
-                    if widgets::icon_button(ui, edit_glyph, "Filament settings", true).clicked() {
-                        edit = Some(tool);
+                        let edit_glyph = if tools > 1 {
+                            Glyph::Pencil
+                        } else {
+                            Glyph::More
+                        };
+                        if widgets::icon_button(ui, edit_glyph, "Filament settings", true).clicked()
+                        {
+                            edit = Some(tool);
+                        }
                     }
                     if tools > 1
                         && let Some(a) = crate::loading_plan::more_button(ui, tool, &menu)
@@ -1484,7 +1717,9 @@ impl App {
                     switch_act = Some(a);
                 }
             }
-            ui.add_space(10.);
+            if !bbl {
+                ui.add_space(10.);
+            }
             // Which filament goes on which tool, and where the print pauses (UX C4).
             self.loading_plan_box(ui);
             // ColorMix can be switched off in Settings › Features.
@@ -1581,6 +1816,7 @@ impl App {
 
     pub(super) fn process_card(&mut self, ui: &mut egui::Ui) {
         let p = theme::of(ui);
+        let studio = self.profiles.is_bambu();
         let current = self.profiles.process.clone();
         let changes = self.overlays.print.len();
         let modified = changes > 0;
@@ -1616,58 +1852,73 @@ impl App {
             })
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                section_title(ui, "Process", Glyph::Tower, |ui| {
-                    let (switch, _) = ui.allocate_exact_size(Vec2::new(28., 17.), Sense::hover());
-                    if let Some(value) = widgets::toggle_at(
-                        ui,
-                        ui.make_persistent_id("advanced"),
-                        switch,
-                        self.prefs.advanced,
-                        true,
-                    ) {
-                        self.prefs.advanced = value;
-                        self.prefs_dirty = true;
+                if studio {
+                    if let Some(is_objects) = super::process_chrome::header(self, ui, objects) {
+                        objects = is_objects;
+                        self.editor.plate_mode = false;
+                        self.editor.tower_mode = false;
+                        self.set_scope(if is_objects && self.selected.is_some() {
+                            super::scope::Segment::Object
+                        } else {
+                            super::scope::Segment::Profile
+                        });
+                        self.editor.tree.objects_tab = is_objects;
                     }
-                    ui.label(egui::RichText::new("Advanced").font(theme::sans(12.)));
-                    ui.add_space((ui.available_width() - 130.).max(0.));
-                    let mut tabs = Vec::new();
-                    for (tab, is_objects) in [("Objects", true), ("Global", false)] {
-                        let active = objects == is_objects;
-                        let response = ui.add(
-                            egui::Button::new(
-                                egui::RichText::new(tab)
-                                    .font(theme::sans(12.))
-                                    .color(if active { p.on_accent } else { p.label }),
-                            )
-                            .fill(if active { p.accent } else { p.border_soft })
-                            .corner_radius(10.)
-                            .stroke(Stroke::NONE),
-                        );
-                        tabs.push((
-                            if is_objects {
-                                super::scope::Segment::Object
-                            } else {
-                                super::scope::Segment::Profile
-                            },
-                            response.rect,
-                        ));
-                        if response.clicked() {
-                            objects = is_objects;
-                            self.editor.plate_mode = false;
-                            self.editor.tower_mode = false;
-                            self.set_scope(if is_objects && self.selected.is_some() {
-                                super::scope::Segment::Object
-                            } else {
-                                super::scope::Segment::Profile
-                            });
-                            self.editor.tree.objects_tab = is_objects;
+                } else {
+                    section_title(ui, "Process", Glyph::Tower, |ui| {
+                        let (switch, _) =
+                            ui.allocate_exact_size(Vec2::new(28., 17.), Sense::hover());
+                        if let Some(value) = widgets::toggle_at(
+                            ui,
+                            ui.make_persistent_id("advanced"),
+                            switch,
+                            self.prefs.advanced,
+                            true,
+                        ) {
+                            self.prefs.advanced = value;
+                            self.prefs_dirty = true;
                         }
-                    }
-                    if !objects && self.selected.is_some() {
-                        tabs.reverse();
-                        self.editor.scope_probe = tabs;
-                    }
-                });
+                        ui.label(egui::RichText::new("Advanced").font(theme::sans(12.)));
+                        ui.add_space((ui.available_width() - 130.).max(0.));
+                        let mut tabs = Vec::new();
+                        for (tab, is_objects) in [("Objects", true), ("Global", false)] {
+                            let active = objects == is_objects;
+                            let response = ui.add(
+                                egui::Button::new(
+                                    egui::RichText::new(tab)
+                                        .font(theme::sans(12.))
+                                        .color(if active { p.on_accent } else { p.label }),
+                                )
+                                .fill(if active { p.accent } else { p.border_soft })
+                                .corner_radius(10.)
+                                .stroke(Stroke::NONE),
+                            );
+                            tabs.push((
+                                if is_objects {
+                                    super::scope::Segment::Object
+                                } else {
+                                    super::scope::Segment::Profile
+                                },
+                                response.rect,
+                            ));
+                            if response.clicked() {
+                                objects = is_objects;
+                                self.editor.plate_mode = false;
+                                self.editor.tower_mode = false;
+                                self.set_scope(if is_objects && self.selected.is_some() {
+                                    super::scope::Segment::Object
+                                } else {
+                                    super::scope::Segment::Profile
+                                });
+                                self.editor.tree.objects_tab = is_objects;
+                            }
+                        }
+                        if !objects && self.selected.is_some() {
+                            tabs.reverse();
+                            self.editor.scope_probe = tabs;
+                        }
+                    });
+                }
                 let label = preset_names::label_in(
                     &current,
                     self.profiles.processes.iter().map(|o| {
@@ -1686,9 +1937,29 @@ impl App {
                     n => format!("● {n} changes"),
                 };
                 let id = ui.make_persistent_id("process-combo");
-                ui.add_space(10.);
-                let response = ui
-                    .horizontal(|ui| {
+                ui.add_space(if studio { 17. } else { 10. });
+                let response = if studio {
+                    use super::process_chrome::PresetAction;
+                    let (field, action) =
+                        super::process_chrome::preset(ui, &head, modified, is_user);
+                    match action {
+                        Some(PresetAction::Save) => save = true,
+                        Some(PresetAction::SaveAs) => save_as = true,
+                        Some(PresetAction::Discard) => discard = true,
+                        Some(PresetAction::Search) => {
+                            let open = !super::topics::search_expanded(ui.ctx());
+                            super::topics::set_search_expanded(ui.ctx(), open);
+                            self.keys.focus_settings_search = open;
+                            if !open {
+                                self.editor.search.clear();
+                                self.editor.changed_only = false;
+                            }
+                        }
+                        None => {}
+                    }
+                    field
+                } else {
+                    ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 2.;
                         ui.add_space(24.);
                         let width =
@@ -1769,7 +2040,8 @@ impl App {
                         }
                         response
                     })
-                    .inner;
+                    .inner
+                };
                 let response = match preset_names::tooltip(&current, &label) {
                     Some(full) => response.on_hover_text(full),
                     None => response,
@@ -1810,7 +2082,7 @@ impl App {
                 {
                     switch_act = crate::preset_switch::card(ui, pending);
                 }
-                ui.add_space(4.);
+                ui.add_space(if studio { 8. } else { 4. });
                 scope_top = Some(ui.cursor().top());
                 if objects {
                     let previous = self.selected;

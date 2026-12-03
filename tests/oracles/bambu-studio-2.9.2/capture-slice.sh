@@ -86,3 +86,37 @@ done
 xdotool mouseup 3 mousemove 1428 948
 sleep 3
 client_frame preview
+# Let ImGui receive both pointer frames at the control before moving away.
+legend_click() {
+  local x=$1 y=$2
+  xdotool mousemove "$x" "$y"
+  sleep 0.6
+  xdotool mousedown 1
+  sleep 0.3
+  xdotool mouseup 1
+  sleep 0.6
+}
+wait_for_pixel() {
+  local expression=$1
+  for i in {1..30}; do
+    import -window root /tmp/legend-state.png
+    if test "$(convert /tmp/legend-state.png -format "%[fx:$expression]" info:)" = 1; then return; fi
+    sleep 0.3
+  done
+  return 1
+}
+if [[ "$SAMPLE_FILE" == cube20.stl && "$SAMPLE_PRINTER" == p1s ]]; then
+  # The cube's Top surface checkbox (client 1241,268 + 19 px window decoration).
+  legend_click 1241 287
+  wait_for_pixel 'abs(p{1241,287}.g-p{1241,287}.r)<0.02'
+  xdotool mousemove 1428 948
+  sleep 1
+  client_frame preview-top-hidden
+  legend_click 1241 287
+  wait_for_pixel 'p{1241,287}.g-p{1241,287}.r>0.4'
+fi
+legend_click 1294 107
+xdotool mousemove 1428 948
+wait_for_pixel 'p{1285,319}.r>0.22'
+sleep 1
+client_frame preview-folded

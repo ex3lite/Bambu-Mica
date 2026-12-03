@@ -772,49 +772,38 @@ impl App {
         }
     }
 
-    /// The egui menu bar (File, Edit, Printer, View, Calibrate, Help) for the header.
-    pub(crate) fn menu_bar(&mut self, ui: &mut egui::Ui) {
-        let ctx = ui.ctx().clone();
+    /// The File tool and the adjacent dropdown share the same actions as the native menus.
+    pub(crate) fn menu_bar(
+        &mut self,
+        ui: &mut egui::Ui,
+        file: &egui::Response,
+        more: &egui::Response,
+    ) {
         let mut chosen = None;
-        let response = ui.add_sized(egui::vec2(80., 24.), egui::Button::new("File").frame(false));
-        let rect = response.rect;
-        let color = ui.visuals().strong_text_color();
-        for offset in [-4., 0., 4.] {
-            let y = rect.center().y + offset;
-            ui.painter().line_segment(
-                [
-                    egui::pos2(rect.left() + 5., y),
-                    egui::pos2(rect.left() + 17., y),
-                ],
-                egui::Stroke::new(1.5, color),
-            );
-        }
-        crate::panels::widgets::chevron(
-            ui.painter(),
-            egui::pos2(rect.right() - 9., rect.center().y),
-            true,
-            color,
-        );
-        egui::Popup::menu(&response).show(|ui| {
-            for menu in egui_menus() {
-                let mut entries = |ui: &mut egui::Ui| {
-                    ui.set_min_width(menu.width);
-                    for entry in &menu.entries {
-                        if let Some(action) = self.menu_entry(ui, entry) {
-                            chosen = Some(action);
+        for (button, file_only) in [(file, true), (more, false)] {
+            egui::Popup::menu(button).show(|ui| {
+                for menu in egui_menus()
+                    .iter()
+                    .filter(|m| (m.title == "File") == file_only)
+                {
+                    let mut entries = |ui: &mut egui::Ui| {
+                        ui.set_min_width(menu.width);
+                        for entry in &menu.entries {
+                            if let Some(action) = self.menu_entry(ui, entry) {
+                                chosen = Some(action);
+                            }
                         }
+                    };
+                    if file_only {
+                        entries(ui);
+                    } else {
+                        ui.menu_button(menu.title, entries);
                     }
-                };
-                if menu.title == "File" {
-                    entries(ui);
-                    ui.separator();
-                } else {
-                    ui.menu_button(menu.title, entries);
                 }
-            }
-        });
+            });
+        }
         if let Some(action) = chosen {
-            self.run_menu(action, &ctx);
+            self.run_menu(action, ui.ctx());
         }
     }
 

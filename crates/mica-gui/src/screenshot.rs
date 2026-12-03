@@ -31,7 +31,7 @@
 //!          [--library-pending] [--library-drag N[,M]] [--library-drop-part N] [--library-printers]
 //!          [--shortcuts SEARCH] [--emboss KIND[+wrap]:FACE:TEXT|svg=PATH]… [--emboss-close]
 //!          [--color-by MODE] [--measure-on] [--measure X,Y[,shift]]... [--section NX,NY,NZ[,POS]]
-//!          [--zoom F] [--orbit YAW,PITCH] [--place X,Y] [--mcp CALLS]
+//!          [--zoom F] [--pan DX,DY] [--orbit YAW,PITCH] [--place X,Y] [--mcp CALLS]
 //! ```
 //! `--mcp CALLS` runs Mica MCP tool calls (a JSON array of `{"tool", "args"}`, inline or a
 //! file) in the window as live mode does, after the files load; the badge then says connected.
@@ -424,6 +424,8 @@ struct Args {
     section: Option<([f32; 3], f32)>,
     /// Zoom factor applied after framing (`--zoom 1.6` = closer).
     zoom: Option<f32>,
+    /// Pan the framed scene in logical screen points, as with a camera drag.
+    pan: Option<[f32; 2]>,
     /// Camera yaw / pitch in degrees after framing (`--orbit 30,25`).
     orbit: Option<[f32; 2]>,
     /// `--library` and its `--library-*` options (see `panels::library::screenshot_setup`).
@@ -991,6 +993,18 @@ fn parse(args: &[String]) -> Result<Args, String> {
                         .parse()
                         .map_err(|_| "--zoom needs a factor")?,
                 )
+            }
+            "--pan" => {
+                let v = value(&mut iter, "--pan")?;
+                let (x, y) = v.split_once(',').ok_or("--pan needs DX,DY in points")?;
+                let delta = [
+                    x.trim().parse::<f32>().map_err(|_| "bad pan X")?,
+                    y.trim().parse::<f32>().map_err(|_| "bad pan Y")?,
+                ];
+                if !delta.into_iter().all(f32::is_finite) {
+                    return Err("--pan needs finite values".into());
+                }
+                a.pan = Some(delta);
             }
             "--orbit" => {
                 let v = value(&mut iter, "--orbit")?;
@@ -2208,6 +2222,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         right: app.prefs.sidebar_right,
     };
     let script = Script {
+        pan: a.pan,
         pointer: a.pointer,
         click: a.click,
         typed: a.typed.clone(),
@@ -2698,6 +2713,7 @@ struct Crop {
 /// Pointer and keyboard events injected over the passes.
 #[derive(Clone, Default)]
 struct Script {
+    pan: Option<[f32; 2]>,
     pointer: Option<[f32; 2]>,
     click: Option<[f32; 2]>,
     /// Typed after the click: the text on one pass, Enter pressed and released on the next two.
@@ -2963,6 +2979,13 @@ async fn render(
             app.viewport.camera.pitch = pitch;
             app.viewport.camera.span /= zoom;
             app.viewport.camera.span_goal = app.viewport.camera.span;
+        }
+        if pass == 1
+            && let Some(delta) = script.pan
+        {
+            app.viewport
+                .camera
+                .pan(glam::Vec2::from(delta), app.viewport_rect.height());
         }
         if pass > 0
             && let Some(settle) = script.settle
@@ -3268,6 +3291,7 @@ mod tests {
     #[test]
     fn scripted_events() {
         let s = Script {
+            pan: None,
             click: Some([10., 20.]),
             pointer: Some([30., 40.]),
             typed: None,

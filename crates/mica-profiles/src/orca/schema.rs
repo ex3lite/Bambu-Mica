@@ -67,6 +67,8 @@ pub(super) fn schema(dialect: Dialect) -> &'static BTreeMap<String, Value> {
                         }),
                     );
                 }
+                defs.get_mut("filament_colour").unwrap()["default"] =
+                    serde_json::json!([super::STUDIO_FILAMENT_COLOUR]);
                 let count = defs.get_mut("tree_support_wall_count").unwrap();
                 count["min"] = Value::from(-1);
                 count["default"] = Value::from("-1");
@@ -226,6 +228,15 @@ pub(super) fn differs_from_studio_default(kind: Kind, key: &str, value: &Value) 
         return false;
     };
     let default = &def["default"];
+    if kind == Kind::Process
+        && !default.is_array()
+        && super::STUDIO_PRINT_VARIANT_OPTIONS.contains(&key)
+        && let Some(rows) = value.as_array()
+    {
+        return rows
+            .iter()
+            .any(|row| differs_from_studio_default(kind, key, row));
+    }
     if value == default
         || !def["scope"]
             .as_array()

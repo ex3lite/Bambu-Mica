@@ -9,6 +9,8 @@
 // Source: bambustudio@23a3375893 src/libslic3r/PrintConfig.cpp :: filament_options_with_variant, DynamicPrintConfig::get_index_for_extruder
 // Changes: Resolve Studio vendor includes lazily, in declaration order, within their vendor and kind.
 // Changes: Read-only importer, lazy name-based inheritance, explicit errors, retained unknown keys;
+// Source: bambustudio@23a3375893 src/slic3r/GUI/Plater.cpp :: Sidebar::update_presets
+// Changes: Prepare selects the single physical nozzle flow, projects printer/process/filament rows and keeps both machine-limit modes.
 // Changes: one filament per tool, no GUI/cloud state; Snapmaker flow variants reduce to each tool's selected segment.
 // Source: snapmaker-orca@b1831e5dcb src/libslic3r/PrintConfig.cpp :: get_config_idx, filament_flow_variant_options
 // Changes: default_raw (Orca's full defaults); an empty default_bed_type falls back to Cool Plate.
@@ -36,6 +38,9 @@ pub use schema::{accepts, option_scope, option_text, option_type, set_option_tex
 
 /// JSON-shaped option values: strings or arrays of strings. Unknown values remain lossless.
 pub type RawConfig = BTreeMap<String, Value>;
+
+/// Initial filament colour of a new Bambu Studio project (PrintConfigDef).
+pub const STUDIO_FILAMENT_COLOUR: &str = "#00AE42";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dialect {
@@ -163,96 +168,205 @@ const FILAMENT_FLOW_VARIANT_OPTIONS: [&str; 19] = [
     "filament_minimal_purge_on_wipe_tower",
 ];
 
-/// Select the Studio filament row for the configured single extruder. Mica's machine
-/// and process mappers consume the first row, so an alternate machine/process row
-/// still requires full extruder mapping before that setup can be used.
+fn first_text<'a>(cfg: &'a RawConfig, key: &str) -> Option<&'a str> {
+    let v = cfg.get(key)?;
+    v.as_str().or_else(|| v.as_array()?.first()?.as_str())
+}
+
+/// Project nozzle flow is independent of the named machine preset. The Prepare selector
+/// addresses one physical nozzle. A multi-extruder inventory needs separate assignments.
+pub fn studio_nozzle_flow_options(machine: &RawConfig) -> Vec<String> {
+    if machine
+        .get("nozzle_diameter")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| tools.len() != 1)
+    {
+        return Vec::new();
+    }
+    let drive = first_text(machine, "extruder_type").unwrap_or("Direct Drive");
+    let Some(variants) = first_text(machine, "extruder_variant_list") else {
+        return vec![
+            first_text(machine, "default_nozzle_volume_type")
+                .unwrap_or("Standard")
+                .to_owned(),
+        ];
+    };
+    let diameter = first_text(machine, "nozzle_diameter").and_then(|d| d.parse::<f64>().ok());
+    variants
+        .split(',')
+        .filter_map(|v| v.trim().strip_prefix(drive)?.strip_prefix(' '))
+        .filter(|&flow| {
+            matches!(flow, "Standard" | "High Flow")
+                && !(diameter == Some(0.2) && flow == "High Flow")
+        })
+        .map(str::to_owned)
+        .collect()
+}
+
+fn select_studio_row(
+    cfg: &mut RawConfig,
+    variants_key: &str,
+    id_key: Option<&str>,
+    selected: &str,
+    keys: &[&str],
+    pairs: &[&str],
+) -> Result<(), Error> {
+    let Some(variants) = cfg.get(variants_key).and_then(Value::as_array) else {
+        // Old presets without a variant table describe the standard hotend only.
+        if selected.ends_with(" Standard") {
+            return Ok(());
+        }
+        return Err(Error(format!("{variants_key} has no row for {selected:?}")));
+    };
+    let ids = id_key
+        .and_then(|key| cfg.get(key))
+        .and_then(Value::as_array);
+    let Some(row) = variants.iter().enumerate().position(|(i, v)| {
+        v.as_str() == Some(selected)
+            && ids.is_none_or(|a| a.get(i).and_then(Value::as_str) == Some("1"))
+    }) else {
+        return Err(Error(format!("{variants_key} has no row for {selected:?}")));
+    };
+    for (&key, stride) in keys
+        .iter()
+        .map(|k| (k, 1))
+        .chain(pairs.iter().map(|k| (k, 2)))
+    {
+        if let Some(values) = cfg.get_mut(key).and_then(Value::as_array_mut)
+            && !values.is_empty()
+        {
+            // Preset::normalize resizes short inherited vectors by repeating their first
+            // value. Two machine-limit entries per variant represent normal and silent mode.
+            let projected = (0..stride)
+                .map(|k| {
+                    values
+                        .get(row * stride + k)
+                        .or_else(|| values.get(k))
+                        .unwrap_or(&values[0])
+                        .clone()
+                })
+                .collect();
+            *values = projected;
+        }
+    }
+    Ok(())
+}
+
 fn select_extruder_rows(
     dialect: Dialect,
-    machine: &RawConfig,
+    machine: &mut RawConfig,
     print: &mut RawConfig,
     project: &RawConfig,
     filaments: &mut [RawConfig],
     tools: usize,
 ) -> Result<(), Error> {
-    let first = |cfg: &RawConfig, key: &str| {
-        cfg.get(key)?
-            .as_array()?
-            .first()?
-            .as_str()
-            .map(str::to_owned)
-    };
-    let multi_variant = |cfg: &RawConfig, key: &str| {
-        cfg.get(key)
-            .and_then(Value::as_array)
-            .is_some_and(|v| v.len() > 1)
-    };
-    let has_filament_rows = filaments
-        .iter()
-        .any(|f| multi_variant(f, "filament_extruder_variant"));
-    let has_process_rows =
-        dialect == Dialect::StudioBbl && multi_variant(print, "print_extruder_variant");
-    if !has_filament_rows && !has_process_rows {
+    if dialect != Dialect::StudioBbl || tools != 1 {
+        if filaments.iter().any(|f| {
+            f.get("filament_extruder_variant")
+                .and_then(Value::as_array)
+                .is_some_and(|v| v.len() > 1)
+        }) {
+            return Err(Error("filament_extruder_variant: multiple extruder variants are not supported for this configuration".into()));
+        }
         return Ok(());
     }
-    if dialect != Dialect::StudioBbl || tools != 1 {
-        if !has_filament_rows {
-            return Ok(());
-        }
-        return Err(Error("filament_extruder_variant: multiple extruder variants are not supported for this configuration".into()));
-    }
-    let drive = first(machine, "extruder_type").unwrap_or_else(|| "Direct Drive".into());
-    let volume = first(project, "nozzle_volume_type")
-        .or_else(|| first(machine, "default_nozzle_volume_type"))
-        .unwrap_or_else(|| "Standard".into());
+    let drive = first_text(machine, "extruder_type").unwrap_or("Direct Drive");
+    let volume = first_text(project, "nozzle_volume_type")
+        .or_else(|| first_text(machine, "default_nozzle_volume_type"))
+        .unwrap_or("Standard");
     let selected = format!("{drive} {volume}");
-    if [
-        first(machine, "printer_extruder_variant"),
-        first(print, "print_extruder_variant"),
-    ]
-    .into_iter()
-    .flatten()
-    .any(|first| first != selected)
+    if !studio_nozzle_flow_options(machine)
+        .iter()
+        .any(|v| v == volume)
     {
         return Err(Error(format!(
-            "selecting alternate printer/process extruder variant {selected:?} is not supported"
+            "printer does not support nozzle flow {volume:?}"
         )));
     }
-    if has_process_rows {
-        for &key in STUDIO_PRINT_VARIANT_OPTIONS {
-            if let Some(values) = print.get_mut(key).and_then(Value::as_array_mut) {
-                values.truncate(1);
-            }
+    select_studio_row(
+        machine,
+        "printer_extruder_variant",
+        Some("printer_extruder_id"),
+        &selected,
+        STUDIO_PRINTER_OPTIONS_WITH_VARIANT_1,
+        STUDIO_PRINTER_OPTIONS_WITH_VARIANT_2,
+    )?;
+    select_studio_row(
+        print,
+        "print_extruder_variant",
+        Some("print_extruder_id"),
+        &selected,
+        STUDIO_PRINT_VARIANT_OPTIONS,
+        &[],
+    )?;
+    // Studio's interface stores alternate process rows. Its effective full print
+    // config serializes scalar options (e.g. outer_wall_speed) as scalar values.
+    for &key in STUDIO_PRINT_VARIANT_OPTIONS {
+        if let Some(def) = schema::schema(dialect).get(key)
+            && !def["default"].is_array()
+            && let Some(value) = print.get_mut(key)
+            && let Some(first) = value.as_array().and_then(|a| a.first())
+        {
+            *value = schema::normalized(first, def).unwrap_or_else(|_| first.clone());
         }
     }
     for filament in filaments {
-        let Some(variants) = filament
-            .get("filament_extruder_variant")
-            .and_then(Value::as_array)
-            .filter(|v| v.len() > 1)
-        else {
-            continue;
-        };
-        let row = variants
-            .iter()
-            .position(|v| v.as_str() == Some(&selected))
-            .ok_or_else(|| {
-                Error(format!(
-                    "filament_extruder_variant has no row for {selected:?}"
-                ))
-            })?;
-        // Studio only indexes these filament options by the extruder variant. All
-        // other arrays have independent meanings (e.g. filament compatibility).
-        for key in STUDIO_FILAMENT_VARIANT_OPTIONS {
-            if let Some(value) = filament.get_mut(*key)
-                && let Some(values) = value.as_array()
-                && let Some(selected) = values.get(row).or_else(|| values.first())
-            {
-                *value = Value::Array(vec![selected.clone()]);
-            }
-        }
+        select_studio_row(
+            filament,
+            "filament_extruder_variant",
+            None,
+            &selected,
+            STUDIO_FILAMENT_VARIANT_OPTIONS,
+            &[],
+        )?;
     }
     Ok(())
 }
+
+const STUDIO_PRINTER_OPTIONS_WITH_VARIANT_1: &[&str] = &[
+    "nozzle_volume",
+    "retraction_length",
+    "z_hop",
+    "retract_lift_above",
+    "retract_lift_below",
+    "z_hop_types",
+    "retraction_speed",
+    "deretraction_speed",
+    "retraction_minimum_travel",
+    "retract_when_changing_layer",
+    "wipe",
+    "wipe_distance",
+    "retract_before_wipe",
+    "retract_length_toolchange",
+    "retract_restart_extra",
+    "retract_restart_extra_toolchange",
+    "long_retractions_when_cut",
+    "retraction_distances_when_cut",
+    "printer_extruder_id",
+    "printer_extruder_variant",
+    "hotend_cooling_rate",
+    "hotend_cooling_rate_on_rack",
+    "hotend_heating_rate",
+    "nozzle_flush_dataset",
+];
+
+const STUDIO_PRINTER_OPTIONS_WITH_VARIANT_2: &[&str] = &[
+    "machine_max_acceleration_x",
+    "machine_max_acceleration_y",
+    "machine_max_acceleration_z",
+    "machine_max_acceleration_e",
+    "machine_max_acceleration_extruding",
+    "machine_max_acceleration_retracting",
+    "machine_max_acceleration_travel",
+    "machine_max_speed_x",
+    "machine_max_speed_y",
+    "machine_max_speed_z",
+    "machine_max_speed_e",
+    "machine_max_jerk_x",
+    "machine_max_jerk_y",
+    "machine_max_jerk_z",
+    "machine_max_jerk_e",
+];
 
 const STUDIO_PRINT_VARIANT_OPTIONS: &[&str] = &[
     "initial_layer_speed",
@@ -299,6 +413,7 @@ const STUDIO_PRINT_VARIANT_OPTIONS: &[&str] = &[
 ];
 
 const STUDIO_FILAMENT_VARIANT_OPTIONS: &[&str] = &[
+    "filament_extruder_id",
     "filament_flow_ratio",
     "filament_max_volumetric_speed",
     "filament_ramming_volumetric_speed",
@@ -869,7 +984,16 @@ impl Bundle {
                 }
             }
         }
-        let own = legacy::parsed(&p.values, self.dialect);
+        let mut own = legacy::parsed(&p.values, self.dialect);
+        if self.dialect == Dialect::StudioBbl && kind == Kind::Process {
+            // The mapping schema describes the effective scalar. A Studio preset can
+            // supply a row for each flow before one has been chosen for the project.
+            for &key in STUDIO_PRINT_VARIANT_OPTIONS {
+                if let Some(rows) = p.values.get(key).filter(|v| v.is_array()) {
+                    own.insert(key.into(), rows.clone());
+                }
+            }
+        }
         if pure_fragment {
             return Ok(own);
         }
@@ -905,6 +1029,13 @@ impl Bundle {
             .and_then(Value::as_array)
             .map_or(1, Vec::len);
         for (k, d) in schema::schema(self.dialect) {
+            // Variant-indexed fields are sized by row, not physical tool count.
+            // A single P1S extruder can carry distinct Standard and High Flow rows.
+            if self.dialect == Dialect::StudioBbl
+                && STUDIO_PRINTER_OPTIONS_WITH_VARIANT_1.contains(&k.as_str())
+            {
+                continue;
+            }
             if d["extruder"] != true || k == "default_filament_profile" {
                 continue;
             }
@@ -963,6 +1094,17 @@ impl Bundle {
         filament: &str,
         bed: Option<&str>,
     ) -> Result<mica_core::config::Config, Error> {
+        self.single_tool_config_with_flow(printer, process, filament, bed, None)
+    }
+
+    pub fn single_tool_config_with_flow(
+        &self,
+        printer: &str,
+        process: &str,
+        filament: &str,
+        bed: Option<&str>,
+        flow: Option<&str>,
+    ) -> Result<mica_core::config::Config, Error> {
         let machine = self.flatten(Kind::Machine, printer)?;
         let n = machine
             .get("nozzle_diameter")
@@ -973,7 +1115,10 @@ impl Bundle {
             Some(bed) => bed_type_name(bed),
             None => self.default_bed(&machine),
         };
-        let project = RawConfig::from([("curr_bed_type".into(), Value::String(bed.into()))]);
+        let mut project = RawConfig::from([("curr_bed_type".into(), Value::String(bed.into()))]);
+        if let Some(flow) = flow {
+            project.insert("nozzle_volume_type".into(), serde_json::json!([flow]));
+        }
         let raw = self.full_config_with_project(printer, process, &vec![filament; n], &project)?;
         let mapped = map_config(&raw, self.dialect);
         let rejected: Vec<_> = mapped
@@ -1022,7 +1167,7 @@ impl Bundle {
                 )));
             }
         }
-        let machine = self.flatten(Kind::Machine, printer)?;
+        let mut machine = self.flatten(Kind::Machine, printer)?;
         let mut print = self.flatten(Kind::Process, process)?;
         let mut fs = filaments
             .iter()
@@ -1037,7 +1182,7 @@ impl Bundle {
         if n > 1 && filaments.len() < n {
             return Err(Error(format!("{n} tools require {n} filament selections")));
         }
-        select_extruder_rows(self.dialect, &machine, &mut print, project, &mut fs, n)?;
+        select_extruder_rows(self.dialect, &mut machine, &mut print, project, &mut fs, n)?;
         // Snapmaker flow variants: each tool reads the segment of its project flow type
         // (`filament_volume_type`, "standard" unless the project says otherwise), falling back
         // to the filament's first variant (snapmaker-orca `get_config_idx`, Filament domain).

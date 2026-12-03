@@ -646,7 +646,7 @@ fn features(ui: &mut egui::Ui, s: &ProjectSummary) {
         let (rect, _) =
             ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW), Sense::hover());
         let painter = ui.painter();
-        let [r, g, b] = crate::preview::legend::COLORS[role.min(15)];
+        let [r, g, b] = crate::preview::legend::COLORS[role.min(crate::preview::ROLE_COUNT - 1)];
         let sw = Rect::from_center_size(
             Pos2::new(rect.left() + 6., rect.center().y),
             Vec2::splat(10.),

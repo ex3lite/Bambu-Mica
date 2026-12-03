@@ -60,7 +60,7 @@
     }
   },
   "mica": {
-    "sha256": "0087e1b206ac8ddf93d40deee78233ec9260a23132c3e7ca5d11fdd3eab9d7d1",
+    "sha256": "f4c3e2ba5839acacdb6171e4b6e43e19b0292bc5ac819e76ee8a474506a03a44",
     "bytes": 174343,
     "declared_model_time": "5m 26s",
     "declared_total_time": "11m 20s",

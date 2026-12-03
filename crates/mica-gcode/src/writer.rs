@@ -112,6 +112,9 @@ pub struct MoveStats {
     pub filament_mm: f64,
     /// Seconds. The writer accumulates constant-speed motion; export replaces it with planned time.
     pub time_s: f64,
+    /// Estimated initial preparation in a Bambu Studio job, when reported.
+    pub prepare_time_s: Option<f64>,
+    pub bambu: Option<crate::time_estimate::bambu::Statistics>,
     pub silent_time_s: Option<f64>,
     pub first_layer_time_s: f64,
     pub silent_first_layer_time_s: Option<f64>,

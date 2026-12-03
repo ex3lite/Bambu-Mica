@@ -20,7 +20,9 @@
 //!   reads the texels around the pointer back asynchronously ([`Pick`]), so every drawn move
 //!   in the whole range can be picked and a hidden one never is.
 
-use crate::preview::{Layer, Preview, Segment, TRAVEL};
+#[cfg(test)]
+use crate::preview::TRAVEL;
+use crate::preview::{Layer, Preview, Segment};
 use crate::scene::camera::Camera;
 use egui_wgpu::wgpu::{self, util::DeviceExt};
 use glam::Vec3;
@@ -53,11 +55,17 @@ pub enum Detail {
     Tube,
     /// A camera-facing quad shaded like the tube (distant layers while the view moves).
     Ribbon,
+    /// Studio's four-sided extrusion, including its end caps and the join to the previous move.
+    Studio,
+    /// Studio's sixteen-sided bicone for seam and retraction events.
+    StudioMarker,
 }
 impl Detail {
     pub fn vertices(self) -> u32 {
         match self {
             Self::Ribbon => RIBBON_VERTICES,
+            Self::Studio => 48,
+            Self::StudioMarker => 96,
             _ => TUBE_VERTICES,
         }
     }
@@ -198,17 +206,17 @@ pub fn plan(
     runs
 }
 
-/// The record kinds (`Segment::meta & 0xff`: role, tool) and the visible-record lists built
+/// The record kinds (`Segment::meta & 0x1ff`: role, tool) and the visible-record lists built
 /// from them, one per chunk.
 #[derive(Clone, Debug, Default)]
 pub struct VisibleLists {
-    kinds: Vec<u8>,
+    kinds: Vec<u16>,
     chunk: u64,
     mask: Option<(u32, u32)>,
     pub lists: Vec<Vec<u32>>,
 }
 impl VisibleLists {
-    pub fn new(kinds: Vec<u8>, chunk: u64) -> Self {
+    pub fn new(kinds: Vec<u16>, chunk: u64) -> Self {
         Self {
             kinds,
             chunk,
@@ -231,11 +239,11 @@ impl VisibleLists {
     }
 }
 /// The indices of the records whose role and tool pass the masks (`View::shows`).
-pub fn visible_indices(kinds: &[u8], mask: u32, tool_mask: u32) -> Vec<u32> {
+pub fn visible_indices(kinds: &[u16], mask: u32, tool_mask: u32) -> Vec<u32> {
     kinds
         .iter()
         .enumerate()
-        .filter(|(_, k)| mask & (1 << (**k & 15)) != 0 && tool_mask & (1 << (**k >> 4)) != 0)
+        .filter(|(_, k)| mask & (1 << (**k & 31)) != 0 && tool_mask & (1 << (**k >> 5)) != 0)
         .map(|(i, _)| i as u32)
         .collect()
 }
@@ -268,6 +276,10 @@ pub struct Resident {
     pub key: (std::path::PathBuf, u64),
     chunks: Vec<Chunk>,
     lists: VisibleLists,
+    // Studio's markers use a different vertex count. Their sorted instances follow the
+    // sorted path instances in each chunk's visible GPU buffer.
+    marker_lists: Vec<Vec<u32>>,
+    studio: bool,
     pub extents: Vec<LayerExtent>,
 }
 impl Resident {
@@ -284,6 +296,7 @@ impl Resident {
         let mut chunks = vec![];
         let mut layer = 0;
         let mut index = 0u64;
+        let mut preceding: Option<Segment> = None;
         for base in (0..count).step_by(CHUNK as usize) {
             let len = CHUNK.min(count - base);
             let mapped = |label, size: u64| {
@@ -294,7 +307,12 @@ impl Resident {
                     mapped_at_creation: true,
                 })
             };
-            let records = mapped("Mica preview records", len * 32);
+            // Append the preceding chunk's last move for Studio's corner join. The visible
+            // list and the on-disk stream still refer to the unpadded record indices.
+            let records = mapped(
+                "Mica preview records",
+                (len + u64::from(preceding.is_some())) * 32,
+            );
             let attrs = mapped(
                 "Mica preview attributes",
                 len * crate::preview::attrs::SIZE as u64,
@@ -303,6 +321,10 @@ impl Resident {
                 let error = |e: wgpu::MapRangeError| std::io::Error::other(e.to_string());
                 let mut rv = records.slice(..).get_mapped_range_mut().map_err(error)?;
                 let mut av = attrs.slice(..).get_mapped_range_mut().map_err(error)?;
+                if let Some(prev) = preceding {
+                    rv.slice(len as usize * 32..)
+                        .copy_from_slice(bytemuck::bytes_of(&prev));
+                }
                 let mut off = 0usize;
                 preview.read_batches_with_attrs(base..base + len, |s, a| {
                     let n = s.len();
@@ -312,17 +334,19 @@ impl Resident {
                     av.slice(off * size..(off + n) * size)
                         .copy_from_slice(bytemuck::cast_slice(a));
                     for seg in s {
-                        kinds.push((seg.meta & 0xff) as u8);
+                        kinds.push((seg.meta & 0x1ff) as u16);
                         while layer + 1 < layers.len() && layers[layer + 1].start <= index {
                             layer += 1;
                         }
-                        if seg.role() != TRAVEL
+                        if crate::preview::is_extrusion(seg.role())
+                            && seg.role() != crate::preview::CUSTOM
                             && let Some(e) = extents.get_mut(layer)
                         {
                             e.include(seg);
                         }
                         index += 1;
                     }
+                    preceding = s.last().copied().or(preceding);
                     off += n;
                 })?;
             }
@@ -336,7 +360,7 @@ impl Resident {
             });
             let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Mica preview chunk"),
-                contents: bytemuck::cast_slice(&[base as u32, 0, 0, 0]),
+                contents: bytemuck::cast_slice(&[base as u32, len as u32, 0, 0]),
                 usage: wgpu::BufferUsages::UNIFORM,
             });
             let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -374,18 +398,45 @@ impl Resident {
             key: (preview.job.path.clone(), count),
             chunks,
             lists: VisibleLists::new(kinds, CHUNK),
+            marker_lists: vec![],
+            studio: false,
             extents,
         })
     }
     /// Uploads the visible lists for these masks when they changed.
-    pub fn ensure_visible(&mut self, queue: &wgpu::Queue, mask: u32, tool_mask: u32) {
+    pub fn ensure_visible(&mut self, queue: &wgpu::Queue, mask: u32, tool_mask: u32, studio: bool) {
+        if self.studio != studio {
+            self.lists.mask = None;
+            self.studio = studio;
+        }
         if !self.lists.update(mask, tool_mask) {
             return;
         }
-        for (chunk, list) in self.chunks.iter().zip(&self.lists.lists) {
+        self.marker_lists.clear();
+        for (chunk, list) in self.chunks.iter().zip(&mut self.lists.lists) {
+            let mut markers = Vec::new();
+            if studio {
+                list.retain(|&index| {
+                    let role =
+                        u32::from(self.lists.kinds[chunk.base as usize + index as usize] & 31);
+                    let marker = (crate::preview::SEAM..=crate::preview::UNRETRACT).contains(&role);
+                    if marker {
+                        markers.push(index);
+                    }
+                    !marker
+                });
+            }
             if !list.is_empty() {
                 queue.write_buffer(&chunk.visible, 0, bytemuck::cast_slice(list));
             }
+            if !markers.is_empty() {
+                queue.write_buffer(
+                    &chunk.visible,
+                    list.len() as u64 * 4,
+                    bytemuck::cast_slice(&markers),
+                );
+            }
+            self.marker_lists.push(markers);
         }
     }
     /// The draws of `runs`.
@@ -393,13 +444,23 @@ impl Resident {
         let mut out = vec![];
         for run in runs {
             for (c, (chunk, list)) in self.chunks.iter().zip(&self.lists.lists).enumerate() {
-                let instances = instances(list, chunk.base, &run.records);
-                if !instances.is_empty() {
-                    out.push(Draw {
-                        chunk: c,
-                        instances,
-                        detail: run.detail,
-                    });
+                let mut append = |visible: &[u32], offset: u32, detail| {
+                    let range = instances(visible, chunk.base, &run.records);
+                    if !range.is_empty() {
+                        out.push(Draw {
+                            chunk: c,
+                            instances: range.start + offset..range.end + offset,
+                            detail,
+                        });
+                    }
+                };
+                append(list, 0, run.detail);
+                if run.detail == Detail::Studio {
+                    append(
+                        &self.marker_lists[c],
+                        list.len() as u32,
+                        Detail::StudioMarker,
+                    );
                 }
             }
         }
@@ -676,9 +737,9 @@ mod tests {
     /// Visibility changes rebuild the lists; the same masks do not; ranges map onto them.
     #[test]
     fn visible_lists_follow_the_legend() {
-        // role | tool << 4: outer wall (2) tool 0, travel (14) tool 0, infill (5) tool 1 …
-        let kinds: Vec<u8> = (0..10u8)
-            .map(|i| [2, 14, 5 | 1 << 4][i as usize % 3])
+        // role | tool << 5: outer wall (2) tool 0, travel (14) tool 0, infill (5) tool 1 …
+        let kinds: Vec<u16> = (0..10u8)
+            .map(|i| [2, 14, 5 | 1 << 5][i as usize % 3])
             .collect();
         let mut v = VisibleLists::new(kinds, 4);
         let all_tools = u32::MAX;

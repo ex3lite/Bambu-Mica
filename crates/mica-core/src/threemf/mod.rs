@@ -19,7 +19,7 @@ mod parse;
 mod ranges;
 mod source;
 mod thumbnails;
-pub use thumbnails::{PicturePart, plate_picture};
+pub use thumbnails::{PicturePart, plate_picture, plate_picture_with_camera};
 mod tower;
 mod write;
 mod write_config;

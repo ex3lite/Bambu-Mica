@@ -94,7 +94,7 @@ fn tool_volumes(preview: &Preview, start: u64, count: u64) -> Vec<(usize, f64)> 
     let mut v = [0f64; 16];
     let ok = preview.read_batches(start..start + count, |batch| {
         for s in batch {
-            if s.role() != crate::preview::TRAVEL {
+            if crate::preview::is_extrusion(s.role()) {
                 v[s.tool()] += stats::extruded_volume(s);
             }
         }
@@ -654,7 +654,7 @@ fn chip_colors(
 ) {
     use crate::preview::ColorMode;
     let colors: Vec<Color32> = match mode {
-        ColorMode::Feature => (0..16)
+        ColorMode::Feature => (0..crate::preview::ROLE_COUNT)
             .filter(|&i| i != crate::preview::TRAVEL as usize && p.stats.roles[i].count > 0)
             .take(4)
             .map(|i| {

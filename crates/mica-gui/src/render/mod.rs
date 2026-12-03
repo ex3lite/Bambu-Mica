@@ -35,6 +35,11 @@ pub use tags::{TagDraw, TagImage};
 
 pub const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 pub const SAMPLES: u32 = 4;
+const SEGMENTS_SHADER: &str = concat!(
+    include_str!("segments.wgsl"),
+    "\n",
+    include_str!("studio_markers.wgsl")
+);
 /// Red: selection (1.0) and hover (0.5), drawn through other objects; green: the visible
 /// part of an object outside the printable volume (depth-tested).
 const MASK_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rg8Unorm;
@@ -129,7 +134,7 @@ pub struct Uniform {
     pub sky: [f32; 4],
     pub ground: [f32; 4],
     pub warning: [f32; 4],
-    pub tools: [[f32; 4]; 16],
+    pub tools: [[f32; 4]; crate::preview::ROLE_COUNT],
     /// Section plane `[nx, ny, nz, d]`: fragments with `n · p > d` are cut away.
     pub clip: [f32; 4],
     /// The printable volume for the outside-part test: plate origin (world XY), maximum
@@ -215,7 +220,7 @@ impl Default for Uniform {
             sky: [1.; 4],
             ground: [0.3, 0.3, 0.3, 1.],
             warning: [1., 0.4, 0.3, 1.],
-            tools: [[1.; 4]; 16],
+            tools: [[1.; 4]; crate::preview::ROLE_COUNT],
             clip: NO_CLIP,
             volume: [0., 0., f32::MAX, 0.01],
             volume_counts: [[0; 4]; 2],
@@ -539,8 +544,8 @@ pub struct Renderer {
     lines_pipeline: wgpu::RenderPipeline,
     /// Toolpaths without and with the section plane, by `toolpaths::Detail` (full tube,
     /// tube, ribbon); then the index-buffer pipelines for tubes and ribbons.
-    toolpath_pipelines: [[wgpu::RenderPipeline; 3]; 2],
-    id_pipelines: [[wgpu::RenderPipeline; 2]; 2],
+    toolpath_pipelines: [[wgpu::RenderPipeline; 4]; 2],
+    id_pipelines: [[wgpu::RenderPipeline; 3]; 2],
     chunk_layout: wgpu::BindGroupLayout,
     blit_pipeline: wgpu::RenderPipeline,
     surfaces: surface::Surfaces,
@@ -799,6 +804,15 @@ fn targets(
         blit,
         size,
     }
+}
+/// Studio's directional lights, specified in camera space by its bed and G-code shaders.
+fn studio_lights(camera: &Camera) -> (Vec3, Vec3) {
+    let (right, up) = camera.basis();
+    let front = camera.direction();
+    (
+        right * -0.4574957 + up * 0.4574957 + front * 0.7624929,
+        right * 0.6985074 + up * 0.1397015 + front * 0.6985074,
+    )
 }
 fn to4(c: [f32; 3], a: f32) -> [f32; 4] {
     [c[0], c[1], c[2], a]
@@ -1156,7 +1170,7 @@ impl Renderer {
                     format: if id { ID_FORMAT } else { FORMAT },
                     samples: if id { 1 } else { SAMPLES },
                     ..base(
-                        include_str!("segments.wgsl"),
+                        SEGMENTS_SHADER,
                         &[],
                         Some((true, wgpu::CompareFunction::GreaterEqual)),
                         None,
@@ -1171,12 +1185,14 @@ impl Renderer {
                 toolpath("vs_full", "fs_full", false, sectioned),
                 toolpath("vs", "fs", false, sectioned),
                 toolpath("vs_ribbon", "fs_ribbon", false, sectioned),
+                toolpath("vs_studio", "fs_studio", false, sectioned),
             ]
         });
         let id_pipelines = [false, true].map(|sectioned| {
             [
                 toolpath("vs_id", "fs_id", true, sectioned),
                 toolpath("vs_ribbon_id", "fs_id", true, sectioned),
+                toolpath("vs_studio_id", "fs_id", true, sectioned),
             ]
         });
         let blit_pipeline = pipeline(
@@ -1743,7 +1759,7 @@ impl Renderer {
                 frame.size,
             );
         }
-        let studio_canvas = frame.bed.is_bambu() && frame.preview.is_none();
+        let studio_canvas = frame.bed.is_bambu();
         let colors = theme::viewport_colors(frame.dark, studio_canvas);
         self.ensure_bed(device, queue, frame);
         let textured = self.bed_texture.is_some() && self.meshes.contains_key(&TEXTURE_ID);
@@ -1779,7 +1795,7 @@ impl Renderer {
         let light =
             (camera.direction() * 0.55 - right * 0.7 + up * 0.5 + Vec3::Z * 0.45).normalize();
         let eye = camera.eye();
-        let mut tools = [[1.; 4]; 16];
+        let mut tools = [[1.; 4]; crate::preview::ROLE_COUNT];
         for (i, c) in frame.tool_colors.iter().take(16).enumerate() {
             tools[i] = to4(*c, 1.);
         }
@@ -1815,10 +1831,7 @@ impl Renderer {
                 // and transparent decals. Sibling plates just show the inactive footprint.
                 if !from_below {
                     let (kind, uniform) = if plate.current {
-                        let top =
-                            right * -0.4574957 + up * 0.4574957 + camera.direction() * 0.7624929;
-                        let front =
-                            right * 0.6985074 + up * 0.1397015 + camera.direction() * 0.6985074;
+                        let (top, front) = studio_lights(camera);
                         let material = if frame.dark {
                             [0.255, 0.255, 0.283]
                         } else {
@@ -2485,7 +2498,8 @@ impl Renderer {
         let Some(resident) = self.resident.as_mut() else {
             return vec![];
         };
-        resident.ensure_visible(queue, frame.view.mask, frame.view.tool_mask);
+        let studio = frame.bed.is_bambu();
+        resident.ensure_visible(queue, frame.view.mask, frame.view.tool_mask, studio);
         let resident = &*resident;
         let range = frame.view.range(preview);
         let [lo, hi] = frame.view.shader_range(preview);
@@ -2494,10 +2508,10 @@ impl Renderer {
             toolpaths::Scale::new(&frame.camera, model.w_axis.truncate(), frame.size[1] as f32);
         let mut uniform = Uniform {
             params: [
-                frame.view.mask | (frame.view.tool_mask << 16),
+                frame.view.mask,
                 frame.view.color as u32,
-                0,
-                0,
+                range.start as u32,
+                frame.view.tool_mask,
             ],
             extra: [lo, hi, scale.pixels_per_mm(), 0.],
             clip: frame.clip.unwrap_or(NO_CLIP),
@@ -2508,10 +2522,41 @@ impl Renderer {
         if frame.view.color == ColorMode::ColorPrint
             && let Some(cp) = &preview.color_print
         {
-            uniform.tools = cp.palette(&frame.tool_colors);
+            uniform.tools[..16].copy_from_slice(&cp.palette(&frame.tool_colors));
         } else if frame.view.color == ColorMode::ColorPrint {
-            // No colour changes: the filament colours.
+            // The tool colour supplies each extrusion when there are no colour changes.
             uniform.params[1] = ColorMode::Tool as u32;
+        }
+        if studio {
+            use crate::preview::legend::{STUDIO_RANGE, raw_range, studio_role_color};
+            let rgb = |bytes: [u8; 3]| to4(bytes.map(|c| f32::from(c) / 255.), 1.);
+            if frame.view.color == ColorMode::Feature {
+                uniform.tools = std::array::from_fn(|role| rgb(studio_role_color(preview, role)));
+            } else if frame.view.color.is_gradient() {
+                if let Some(range) = raw_range(frame.view.color, preview) {
+                    let bounds = [range.min, range.max];
+                    let [lo, hi] = if frame.view.color == ColorMode::LayerTimeLog {
+                        bounds.map(|v| v.max(0.1).ln())
+                    } else {
+                        bounds
+                    };
+                    uniform.extra[..2].copy_from_slice(&[lo, hi]);
+                }
+                for (entry, color) in uniform.tools.iter_mut().zip(STUDIO_RANGE) {
+                    *entry = rgb(color);
+                }
+            }
+            uniform.color = rgb(studio_role_color(preview, crate::preview::TRAVEL as usize));
+            // Studio colours travel by filament in Tool mode only (Color Print may also
+            // use the tool palette for its extrusions).
+            uniform.color[3] = if frame.view.color == ColorMode::Tool {
+                1.
+            } else {
+                0.
+            };
+            let (top, front) = studio_lights(&frame.camera);
+            uniform.light = to4(top.to_array(), 0.);
+            uniform.warning = to4(front.to_array(), 0.);
         }
         queue.write_buffer(&self.segment_uniform, 0, bytemuck::bytes_of(&uniform));
         let near = |i: usize| {
@@ -2525,10 +2570,10 @@ impl Renderer {
         let full = frame.clip.is_some();
         let legacy = self.legacy;
         let plan = |moving| {
-            if legacy {
+            if studio || legacy {
                 vec![Run {
                     records: range.clone(),
-                    detail: Detail::Full,
+                    detail: if studio { Detail::Studio } else { Detail::Full },
                 }]
             } else {
                 toolpaths::plan(&preview.layers, range.clone(), top, near, moving, full)
@@ -2554,12 +2599,17 @@ impl Renderer {
         };
         for d in draws {
             let pipeline = if id {
-                &self.id_pipelines[sectioned as usize][(d.detail == Detail::Ribbon) as usize]
+                &self.id_pipelines[sectioned as usize][match d.detail {
+                    Detail::Ribbon => 1,
+                    Detail::Studio | Detail::StudioMarker => 2,
+                    _ => 0,
+                }]
             } else {
                 &self.toolpath_pipelines[sectioned as usize][match d.detail {
                     Detail::Full => 0,
                     Detail::Tube => 1,
                     Detail::Ribbon => 2,
+                    Detail::Studio | Detail::StudioMarker => 3,
                 }]
             };
             pass.set_pipeline(pipeline);
@@ -2810,7 +2860,7 @@ mod tests {
             include_str!("texture.wgsl"),
             include_str!("background.wgsl"),
             include_str!("lines.wgsl"),
-            include_str!("segments.wgsl"),
+            super::SEGMENTS_SHADER,
             include_str!("blit.wgsl"),
             include_str!("paint.wgsl"),
             include_str!("surface_texture.wgsl"),
@@ -2831,7 +2881,14 @@ mod tests {
         assert_eq!(std::mem::size_of::<super::Uniform>() % 16, 0);
         assert_eq!(
             std::mem::size_of::<super::Uniform>(),
-            64 * 2 + 16 * 8 + 256 + 16 + 16 + 32 + 16 * super::VOLUME_SLOTS + 16
+            64 * 2
+                + 16 * 8
+                + 16 * crate::preview::ROLE_COUNT
+                + 16
+                + 16
+                + 32
+                + 16 * super::VOLUME_SLOTS
+                + 16
         );
     }
     #[test]

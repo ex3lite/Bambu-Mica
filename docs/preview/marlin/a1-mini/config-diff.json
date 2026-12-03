@@ -1,14 +1,12 @@
 {
   "reference_keys": 627,
   "candidate_keys": 556,
-  "equal_values": 540,
+  "equal_values": 542,
   "different_values": [
     "enable_prime_tower",
     "ensure_vertical_shell_thickness",
     "exclude_object",
     "extruder_ams_count",
-    "extruder_colour",
-    "filament_colour",
     "filament_dev_ams_drying_ams_limitations",
     "filament_dev_ams_drying_heat_distortion_temperature",
     "filament_dev_ams_drying_temperature",

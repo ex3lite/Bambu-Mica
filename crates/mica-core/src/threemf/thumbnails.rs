@@ -37,7 +37,7 @@
 
 use super::write::Flavour;
 use super::*;
-use crate::thumbnail::{Camera, Frame, Raster, iso_view, shade};
+use crate::thumbnail::{Camera, Frame, Raster, shade};
 use rayon::prelude::*;
 
 /// Orca's `THUMBNAIL_SIZE_3MF` (Plater.cpp).
@@ -145,6 +145,16 @@ pub struct PicturePart<'a> {
 /// RGBA rows, top first; transparent where nothing is drawn. `colours` are the tools' filament
 /// colours in one-based tool order minus one (physical tools, then mixed colours).
 pub fn plate_picture(parts: &[PicturePart], colours: &[[u8; 4]], px: u16) -> Vec<u8> {
+    plate_picture_with_camera(parts, colours, px, Camera::Orca)
+}
+
+/// A plate selector thumbnail, using the given slicer's camera and framing.
+pub fn plate_picture_with_camera(
+    parts: &[PicturePart],
+    colours: &[[u8; 4]],
+    px: u16,
+    camera: Camera,
+) -> Vec<u8> {
     let palette = Palette {
         physical: colours.to_vec(),
         mixes: None,
@@ -160,7 +170,7 @@ pub fn plate_picture(parts: &[PicturePart], colours: &[[u8; 4]], px: u16) -> Vec
             grey: false,
         })
         .collect();
-    draw_or_blank(&placed, &palette, px, Camera::Orca, 0.1).0
+    draw_or_blank(&placed, &palette, px, camera, 0.1).0
 }
 
 fn all_instances(p: &Project) -> Vec<(usize, usize)> {
@@ -401,7 +411,7 @@ fn draw(
                     part.mesh
                         .vertices
                         .iter()
-                        .map(|&v| frame.project(iso_view, placed.transform.apply(v))),
+                        .map(|&v| frame.project(|p| camera.view(p), placed.transform.apply(v))),
                 );
                 faces.extend(
                     part.mesh
@@ -414,7 +424,7 @@ fn draw(
                     let base = vertices.len() as u32;
                     for p in t {
                         let v = placed.transform.apply(p.map(|v| v as f32));
-                        vertices.push(frame.project(iso_view, v));
+                        vertices.push(frame.project(|p| camera.view(p), v));
                     }
                     faces.push(if mirrored {
                         [base, base + 2, base + 1]

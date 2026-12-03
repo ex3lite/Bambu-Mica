@@ -399,11 +399,22 @@ pub fn orca_config(
     filament: (&str, Option<&UserProfile>),
     bed: Option<&str>,
 ) -> Result<mica_core::config::Config, String> {
+    orca_config_with_flow(bundle, printer, process, filament, bed, None)
+}
+
+pub fn orca_config_with_flow(
+    bundle: &orca::Bundle,
+    printer: (&str, Option<&UserProfile>),
+    process: (&str, Option<&UserProfile>),
+    filament: (&str, Option<&UserProfile>),
+    bed: Option<&str>,
+    flow: Option<&str>,
+) -> Result<mica_core::config::Config, String> {
     let base = |(name, p): (&str, Option<&UserProfile>)| -> String {
         p.map_or(name.to_string(), |p| p.orca_base().to_string())
     };
     let mut c = bundle
-        .single_tool_config(&base(printer), &base(process), &base(filament), bed)
+        .single_tool_config_with_flow(&base(printer), &base(process), &base(filament), bed, flow)
         .map_err(|e| e.to_string())?;
     for p in [printer.1, process.1, filament.1].into_iter().flatten() {
         for (k, raw) in &p.settings {

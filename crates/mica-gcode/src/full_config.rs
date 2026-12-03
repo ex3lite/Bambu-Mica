@@ -219,7 +219,7 @@ pub fn entries(config: &Config) -> Vec<(String, String)> {
                 !nullable || (!v.is_empty() && !v.split(',').all(|v| v == "nil"))
             })
         });
-        if let Some(colour) = result.get("filament_colour").cloned() {
+        if !studio && let Some(colour) = result.get("filament_colour").cloned() {
             result.insert("extruder_colour".into(), colour);
         }
         for key in [
@@ -402,6 +402,8 @@ mod tests {
             ("cooling_perimeter_transition_distance", "5"),
             ("activate_air_filtration_on_completion", "1"),
             ("printhost_apikey", "private"),
+            ("extruder_colour", "#018001"),
+            ("filament_colour", "#00AE42"),
         ] {
             native.options.insert(key.into(), value.into());
         }
@@ -409,6 +411,8 @@ mod tests {
             .unwrap();
         let written: BTreeMap<_, _> = entries(&c).into_iter().collect();
         assert_eq!(written["cooling_perimeter_transition_distance"], "8");
+        assert_eq!(written["extruder_colour"], "#018001");
+        assert_eq!(written["filament_colour"], "#00AE42");
         assert!(!written.contains_key("activate_air_filtration_on_completion"));
         assert!(!written.contains_key("printhost_apikey"));
     }

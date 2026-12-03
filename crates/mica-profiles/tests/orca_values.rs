@@ -778,11 +778,38 @@ fn studio_filament_variant_row_follows_installed_nozzle() {
     assert_eq!(full["user_extra_array"], json!(["first"]));
 
     let high_flow = raw(json!({"nozzle_volume_type": ["High Flow"]}));
+    let high = b
+        .full_config_with_project(machine, print, &[stock], &high_flow)
+        .unwrap();
+    assert_eq!(
+        high["printer_extruder_variant"],
+        json!(["Direct Drive High Flow"])
+    );
+    assert_eq!(
+        high["print_extruder_variant"],
+        json!(["Direct Drive High Flow"])
+    );
+    assert_eq!(
+        high["filament_extruder_variant"],
+        json!(["Direct Drive High Flow"])
+    );
+    assert_eq!(high["outer_wall_speed"], json!("350"));
+    assert_eq!(high["filament_max_volumetric_speed"], json!(["29"]));
+    assert_eq!(high["filament_retraction_length"], json!(["0.4"]));
+    assert_eq!(high["machine_max_acceleration_e"], json!(["5000", "5000"]));
+    let p1s_02 = b
+        .flatten(Kind::Machine, "Bambu Lab P1S 0.2 nozzle")
+        .unwrap();
+    assert_eq!(
+        mica_profiles::orca::studio_nozzle_flow_options(&p1s_02),
+        ["Standard"]
+    );
+    let unsupported = raw(json!({"nozzle_volume_type": ["Unknown"]}));
     assert!(
-        b.full_config_with_project(machine, print, &[stock], &high_flow)
+        b.full_config_with_project(machine, print, &[stock], &unsupported)
             .unwrap_err()
             .0
-            .contains("alternate printer/process extruder variant")
+            .contains("does not support nozzle flow")
     );
 }
 
