@@ -2,7 +2,8 @@
 // Provenance: original
 
 //! The Prusa printer profiles, downloaded from Prusa once (`mica_profiles::vendor_profiles`):
-//! Mica does not redistribute them. When no Prusa bundle is found at launch, the real window
+//! Mica does not redistribute them. A Bambu workspace only needs the Prusa bundle when restoring
+//! a remembered Prusa printer. For other workspaces without a Prusa bundle, the real window
 //! starts the download on a worker thread; the Welcome window, the Add printer gallery and
 //! the printer menu say what is happening ("Prusa printer profiles are downloaded from Prusa
 //! once"), show the progress, and offer "Try again" after a failure, as does a notification.
@@ -141,10 +142,15 @@ fn percent(f: f32) -> String {
 }
 
 impl App {
-    /// At launch (real window only): downloads the Prusa profiles when none were found.
+    fn needs_prusa_at_startup(&self) -> bool {
+        self.profiles.prusa_missing
+            && (!self.profiles.is_bambu() || self.prusa_download.restore.is_some())
+    }
+
+    /// A Bambu workspace can still request these profiles from the printer gallery.
     pub(crate) fn startup_prusa_download(&mut self, ctx: &egui::Context) {
         // The remembered Prusa printer waits in `prusa_download.restore` (`App::create`).
-        if !self.profiles.prusa_missing {
+        if !self.needs_prusa_at_startup() {
             return;
         }
         if !self.headless && !mica_core::user_data::isolated() {
@@ -203,6 +209,7 @@ impl App {
         }
         let mut n = match &self.prusa_download.phase {
             Phase::Done => return None,
+            Phase::Idle if !self.needs_prusa_at_startup() => return None,
             Phase::Idle => {
                 Notification::new(Level::Info, "Prusa printer profiles", prusa::DOWNLOAD_NOTE)
                     .keyed(format!("{KEY}:idle"))
@@ -308,6 +315,29 @@ mod tests {
         // Nothing once the profiles are there.
         app.profiles.prusa_missing = false;
         assert!(app.prusa_download_notification().is_none());
+    }
+
+    #[test]
+    fn an_active_bambu_plate_does_not_prompt_for_an_unused_profile_bundle() {
+        if mica_profiles::orca::discovery::studio_profiles().is_none() {
+            return;
+        }
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, "bambu");
+        let (vendor, name) = app
+            .profiles
+            .resolve_printer("Studio:BBL/Bambu Lab P1S 0.4 nozzle")
+            .unwrap();
+        app.switch_printer(vendor, &name);
+        app.profiles.prusa_missing = true;
+        assert!(!app.needs_prusa_at_startup());
+        assert!(app.prusa_download_notification().is_none());
+        app.prusa_download.restore = Some("Prusa CORE One HF0.4 nozzle".into());
+        assert!(app.needs_prusa_at_startup());
+        assert!(app.prusa_download_notification().is_some());
+        app.prusa_download.restore = None;
+        app.prusa_download.phase = Phase::Downloading(0.5);
+        assert!(app.prusa_download_notification().is_some());
     }
 
     #[test]
