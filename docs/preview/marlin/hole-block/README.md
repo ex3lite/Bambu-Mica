@@ -23,6 +23,19 @@
 
 На верхнем слое у P1S совпали концы 91 из 94 прямых сегментов, у A1 mini — 57 из 62, с учётом обоих направлений. У A1 mini линии вокруг отверстия печатаются в другой последовательности. Для верхней поверхности этого блока в G-code Studio записано F7559.13 мм/мин, у Mica — F7202 мм/мин.
 
+**Почему Mica снижает скорость на A1 mini.** В штатном профиле минимальное время слоя для охлаждения равно 6 секундам. В отдельной диагностической нарезке изменили только этот параметр на 0. На верхнем слое Mica записала F7559.13 мм/мин. Во всей модели сохранились координаты, порядок, тип и подача E всех 1 524 движений экструзии. Скорость изменилась в 1 258 из них. Так воспроизводится влияние замедления коротких слоёв в Mica. Причина разной длительности слоя до замедления в двух программах требует отдельного сравнения. Все парные снимки и опубликованный G-code получены при штатных 6 секундах.
+
+Контрольную нарезку можно повторить через CLI. Оба числовых результата для верхней поверхности находятся в поле `final_layer_top_lines` отчёта.
+
+```sh
+SOURCE_DATE_EPOCH=0 target/debug/mica slice tests/models/hole_block.stl \
+  --vendor Studio:BBL --printer 'Bambu Lab A1 mini 0.6 nozzle' \
+  --print '0.30mm Standard @BBL A1M 0.6 nozzle' --filament 'Bambu PLA Basic @BBL A1M' \
+  --bed 'Textured PEI Plate' --set slowdown_below_layer_time=0 -o /tmp/a1-mini-cooling-control.gcode
+python3 tests/oracles/bambu-studio-2.9.2/compare_gcode.py \
+  docs/preview/marlin/hole-block/a1-mini/studio.gcode /tmp/a1-mini-cooling-control.gcode
+```
+
 | Машина | G-code | Измерения и проверка |
 | --- | --- | --- |
 | P1S | [Studio](p1s/studio.gcode) · [Mica](p1s/mica.gcode) | [Геометрия отверстия](p1s/hole-bounds.json) · [Команды и статистика](p1s/comparison.json) · [Параметры проекта Studio](p1s/studio-slice.json) · [Валидатор](p1s/validation.json) |
