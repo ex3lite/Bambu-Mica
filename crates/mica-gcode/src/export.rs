@@ -958,7 +958,10 @@ fn export(
     // `position.z += z_offset`: PrusaSlicer's first move starts from 2 × z_offset when that is
     // above zero, else from the first layer's Z (process_layer's `previous_z`).
     let z_offset = w.z_offset();
-    let z_after_start = if !orca && 2. * z_offset > f64::EPSILON {
+    let z_after_start = if bambu && orca {
+        // Bambu Studio preamble() silently sets the physical Z to zero.
+        -z_offset
+    } else if !orca && 2. * z_offset > f64::EPSILON {
         z_offset
     } else {
         obj.layer_z(0).0
@@ -990,6 +993,7 @@ fn export(
         settings: s,
         tolerance: gcode_resolution,
         mode: arc_mode,
+        flavor,
         overhang_pairs: &overhang_pairs,
     };
     let mut batch_start = 0usize;
@@ -1580,7 +1584,8 @@ fn export(
                     w.travel_to_xyz_force(point, travel_speed, travel_speed_z);
                 }
             } else if object_start.is_none()
-                && (travels.is_orca() == first || (travels.is_orca() && spiral.is_some()))
+                && ((travels.is_orca() == first && !(bambu && orca))
+                    || (travels.is_orca() && spiral.is_some()))
             {
                 // GCode::change_layer (Orca): a spiral vase print moves to the layer's Z at once.
                 // GCodeGenerator::change_layer moves no Z on the first layer (it only adds
@@ -1771,14 +1776,24 @@ fn export(
                 if camera_index == Some(index)
                     && let Some(camera) = &timelapse
                 {
-                    if camera
-                        .emit(true, &process, &mut ctx, &mut w, config, s, &mut orca_wipe)
-                        .map_err(tpl_err)?
-                    {
-                        acp_from = None;
-                        last_path_position = None;
-                        inward = None;
-                    }
+                    let (c, st) = multi.as_ref().map_or((config, s), |m| {
+                        (&m.tools[m.active].config, &m.tools[m.active].settings)
+                    });
+                    camera
+                        .emit(
+                            true,
+                            first,
+                            &process,
+                            &mut ctx,
+                            &mut w,
+                            c,
+                            st,
+                            &mut orca_wipe,
+                        )
+                        .map_err(tpl_err)?;
+                    acp_from = None;
+                    last_path_position = None;
+                    inward = None;
                 }
                 // Raised walls of an earlier layer stand below this layer: travels may drop again.
                 w.settle_raised(layer.print_z);
@@ -2078,7 +2093,10 @@ fn export(
                 if moves {
                     acp.after_travel();
                 }
-                if index == 0 && object_start.is_some() {
+                if index == 0
+                    && object_start.is_some()
+                    && !(bambu && orca && w.position().is_none())
+                {
                     // travel_to_first_position resets the one-shot modifiers.
                     acp.after_travel();
                     // travel_to_first_position: across at the clearance height, then down
@@ -2123,7 +2141,7 @@ fn export(
                 } else {
                     // travel_to_first_position resets the one-shot modifiers.
                     acp.after_travel();
-                    if far && s.retract_length > 0.0 {
+                    if !(bambu && orca) && far && s.retract_length > 0.0 {
                         w.lift(travels.lift_height(), travel_speed_z);
                     }
                     // travel_to_first_position (and _extrude after an unknown position): the
@@ -2133,13 +2151,24 @@ fn export(
                             label_change(&mut multi, &mut single_label, path_label(index), config);
                         w.raw_nonempty(&text);
                     }
-                    w.travel_to(sx, sy, travel_speed);
-                    if orca {
-                        w.unlift(travel_speed_z);
+                    if bambu && orca {
+                        crate::bambu_timelapse::travel_from_unknown(
+                            &mut w,
+                            config,
+                            [sx, sy, crate::seam::start_z(path, layer)],
+                            (far || (index == 0 && layer_retract)) && s.retract_length > 0.,
+                            travel_speed,
+                            travel_speed_z,
+                        );
                     } else {
-                        // travel_to_first_position: travel_to_z_force(first point's Z) straight
-                        // from the lift (which started at 2 × z_offset with a Z offset).
-                        w.unlift_to(crate::seam::start_z(path, layer), travel_speed_z);
+                        w.travel_to(sx, sy, travel_speed);
+                        if orca {
+                            w.unlift(travel_speed_z);
+                        } else {
+                            // travel_to_first_position: travel_to_z_force(first point's Z) straight
+                            // from the lift (which started at 2 × z_offset with a Z offset).
+                            w.unlift_to(crate::seam::start_z(path, layer), travel_speed_z);
+                        }
                     }
                 }
                 // A travel that wrote no waypoint still ran its insert_gcode.
@@ -2304,14 +2333,24 @@ fn export(
             if camera_index == Some(layer.paths.len())
                 && let Some(camera) = &timelapse
             {
-                if camera
-                    .emit(false, &process, &mut ctx, &mut w, config, s, &mut orca_wipe)
-                    .map_err(tpl_err)?
-                {
-                    acp_from = None;
-                    last_path_position = None;
-                    inward = None;
-                }
+                let (c, st) = multi.as_ref().map_or((config, s), |m| {
+                    (&m.tools[m.active].config, &m.tools[m.active].settings)
+                });
+                camera
+                    .emit(
+                        false,
+                        first,
+                        &process,
+                        &mut ctx,
+                        &mut w,
+                        c,
+                        st,
+                        &mut orca_wipe,
+                    )
+                    .map_err(tpl_err)?;
+                acp_from = None;
+                last_path_position = None;
+                inward = None;
             }
             if let Some(m) = &mut multi {
                 let route = crate::wipe_tower::Route {

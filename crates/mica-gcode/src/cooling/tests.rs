@@ -446,6 +446,7 @@ fn protected_tail_emission_preserves_linear_and_arc_extrusion() {
                 |_| (&config, &settings, 0),
                 0.005 * SCALE,
                 mode,
+                crate::Flavor::PrusaBuddy,
             ),
             &mut None,
         );

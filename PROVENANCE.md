@@ -89,14 +89,16 @@ CuraEngine (Ultimaker, AGPLv3); libbgcode's MeatPack is adapted from scottmudge/
 
 ## Bambu Studio Marlin text and Preview
 
-Reference: `bambustudio@23a3375893`. Both [cube scenarios](docs/preview/marlin/README.md) use the upstream BBL presets and the official Studio executable.
+Reference: `bambustudio@23a3375893`. The [cube](docs/preview/marlin/README.md) and [through-hole block](docs/preview/marlin/hole-block/README.md) scenarios use the upstream BBL presets and the official Studio executable.
 
 | File | Kind | Upstream source | Behaviour |
 | --- | --- | --- | --- |
 | `crates/mica-gcode/src/bambu_metadata.rs` | ported | `src/libslic3r/GCode.cpp` and `src/libslic3r/GCode/GCodeProcessor.cpp` | Writes the Studio header, configuration, layer/role comments, progress and execution boundaries, retaining Mica's generator identity. |
-| `crates/mica-gcode/src/bambu_timelapse.rs` | adapted | `src/libslic3r/GCode.cpp` and `src/libslic3r/GCode/GCodeProcessor.cpp` | Schedules traditional timelapse for CoreXY and i3, and restores writer state after the camera template. |
+| `crates/mica-core/src/fill/object.rs` | adapted | `src/libslic3r/Fill/FillRectilinear.cpp` (`FillGrid::fill_surface`) | Applies Studio’s direction reversal to each connected grid polyline on odd object layers. |
+| `crates/mica-gcode/src/smooth_path.rs` | adapted | `src/libslic3r/GCode.cpp` (`GCode::_extrude`) | Computes BBL linear extrusion from consecutive unrounded vertices, including in the preformatted path cache. |
+| `crates/mica-gcode/src/bambu_timelapse.rs` | adapted | `src/libslic3r/GCode.cpp`, `src/libslic3r/GCodeWriter.cpp` and `src/libslic3r/GCode/GCodeProcessor.cpp` | Schedules traditional timelapse for CoreXY and i3. Uses the selected profile to lift on retraction, records the pre-camera physical Z, and resumes travel after firmware-conditional camera motion. |
 | `crates/mica-gcode/src/writer.rs` and `crates/mica-gcode/src/export.rs` | adapted | `src/libslic3r/GCodeWriter.cpp` and `src/libslic3r/GCode.cpp` | Selects legacy Marlin for a Studio BBL machine, emits machine limits, fan commands, acceleration and single-nozzle coordinates using the selected profile. |
-| `crates/mica-profiles/src/orca.rs` and `crates/mica-profiles/src/orca/schema.rs` | adapted | `src/libslic3r/PresetBundle.cpp`, `src/libslic3r/Preset.cpp`, `src/libslic3r/Config.cpp` and `src/libslic3r/PrintConfig.cpp` | Merges included machine and material templates, Studio's option defaults and the selected single-nozzle filament variant. |
+| `crates/mica-profiles/src/orca.rs` and `crates/mica-profiles/src/orca/schema.rs` | adapted | `src/libslic3r/PresetBundle.cpp`, `src/libslic3r/Preset.cpp`, `src/libslic3r/Config.cpp` and `src/libslic3r/PrintConfig.cpp` | Merges included machine and material templates, Studio's option defaults, nullable filament Z-lift overrides and the selected single-nozzle filament variant. |
 | `crates/mica-template/src/context.rs` and `crates/mica-template/src/parser.rs` | adapted | `src/libslic3r/PlaceholderParser.cpp` | The Studio template context resolves a vector used as a scalar against the active physical extruder. |
 | `crates/mica-core/src/brim/geometry.rs` and `settings.rs` | adapted | `src/libslic3r/Print.cpp` | Applies Studio’s skirt activation rule when calculating the first-layer area passed to the bed-leveling template. |
 | `crates/mica-core/src/resolve.rs` | adapted | `src/libslic3r/PerimeterGenerator.cpp` | Resolves the top and bottom infill overlap from the active BBL process. |

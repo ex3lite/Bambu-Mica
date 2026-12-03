@@ -15,6 +15,7 @@
 // Changes: Engine choices read mica_slicing_rules (mica_core::rules), not gcode_flavor or the presence of Orca keys (docs/slicing-rules.md).
 // Changes: Orca overhang sections (orca_overhang) print at their resolved `_extrude` speeds.
 use crate::{
+    Flavor,
     cooling::{self, CoolingConfig, Move},
     extrusion_speed,
     smooth_path::ArcFitting,
@@ -121,6 +122,7 @@ impl LayerCurves {
         settings: impl Fn(usize) -> (&'a Config, &'a PrintSettings, usize) + Sync,
         tolerance: f64,
         mode: ArcFitting,
+        flavor: Flavor,
     ) -> Self {
         let _timer = mica_core::timing::Span::new(mica_core::timing::Stage::ExportPlan);
         Self(mica_core::parallel::map(&layer.paths, |i, path| {
@@ -136,7 +138,9 @@ impl LayerCurves {
                     .seam
                     .as_ref()
                     .is_none_or(|seam| seam.samples.is_empty())
-                    .then(|| crate::smooth_path::Prepared::new(&curve, e_per_mm, mode, offset));
+                    .then(|| {
+                        crate::smooth_path::Prepared::new(&curve, e_per_mm, mode, offset, flavor)
+                    });
                 Curve {
                     path: curve,
                     prepared,
@@ -558,7 +562,13 @@ mod scarf_tests {
             height: 0.2,
             paths: vec![path],
         };
-        let curves = LayerCurves::new(&layer, |_| (&c, &s, 0), 0., ArcFitting::Disabled);
+        let curves = LayerCurves::new(
+            &layer,
+            |_| (&c, &s, 0),
+            0.,
+            ArcFitting::Disabled,
+            Flavor::PrusaBuddy,
+        );
         let plan = LayerPlan::new(&layer, |_| (&c, &s, 0), curves, &mut None);
         assert_eq!(plan.moves.len(), 4);
         assert_eq!(plan.moves[0].speed, 30.);
@@ -600,7 +610,13 @@ mod scarf_tests {
             height: 0.2,
             paths: vec![path],
         };
-        let curves = LayerCurves::new(&layer, |_| (&c, &s, 0), 0., ArcFitting::Disabled);
+        let curves = LayerCurves::new(
+            &layer,
+            |_| (&c, &s, 0),
+            0.,
+            ArcFitting::Disabled,
+            Flavor::PrusaBuddy,
+        );
         let plan = LayerPlan::new(&layer, |_| (&c, &s, 0), curves, &mut None);
         let speeds: Vec<f64> = plan.moves.iter().map(|m| m.speed).collect();
         assert_eq!(speeds, [nominal, 30., 10.]);
@@ -639,7 +655,13 @@ mod scarf_tests {
         mica_core::rules::Rules::OrcaSlicer.set(&mut orca);
         for (c, adjustable) in [(&prusa, false), (&orca, true)] {
             let s = PrintSettings::from_config(c).unwrap();
-            let curves = LayerCurves::new(&layer, |_| (c, &s, 0), 0., ArcFitting::Disabled);
+            let curves = LayerCurves::new(
+                &layer,
+                |_| (c, &s, 0),
+                0.,
+                ArcFitting::Disabled,
+                Flavor::PrusaBuddy,
+            );
             let mut plan = LayerPlan::new(&layer, |_| (c, &s, 0), curves, &mut None);
             assert_eq!(plan.moves[0].adjustable, adjustable);
             let before = plan.moves[0].length_mm;

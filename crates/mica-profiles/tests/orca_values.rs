@@ -696,6 +696,56 @@ fn studio_official_p1s_and_a1_mini_compose_all_five_machine_templates() {
 }
 
 #[test]
+fn studio_z_hop_limits_follow_the_machine_until_explicitly_overridden() {
+    let root = mica_testkit::upstream("bambustudio/resources/profiles");
+    if !mica_testkit::require_fixture(root.join("BBL.json"), "official Bambu Studio profiles") {
+        return;
+    }
+    let mut b = Bundle::load_vendor(root.join("BBL.json"), Dialect::StudioBbl).unwrap();
+    let cases = [
+        (
+            "Bambu Lab P1S 0.4 nozzle",
+            "0.20mm Standard @BBL X1C",
+            "Bambu PLA Basic @BBL P1S 0.4 nozzle",
+            249.,
+        ),
+        (
+            "Bambu Lab A1 mini 0.6 nozzle",
+            "0.30mm Standard @BBL A1M 0.6 nozzle",
+            "Bambu PLA Basic @BBL A1M",
+            179.,
+        ),
+    ];
+    for (machine, process, stock, expected) in cases {
+        let c = b.single_tool_config(machine, process, stock, None).unwrap();
+        let c = mica_core::filament_overrides::apply(&c);
+        assert_eq!(c.float("retract_lift_below"), Some(expected), "{machine}");
+        assert_eq!(c.float("filament_retract_lift_below"), None, "{machine}");
+    }
+    let (machine, process, stock, _) = cases[1];
+    let custom = "Camera travel limits";
+    b.add_user_preset(
+        Kind::Filament,
+        custom,
+        stock,
+        &raw(json!({
+            "filament_retract_lift_above": ["4"], "filament_retract_lift_below": ["85"]
+        })),
+    )
+    .unwrap();
+    let edited = b
+        .single_tool_config(machine, process, custom, None)
+        .unwrap();
+    let edited = mica_core::filament_overrides::apply(&edited);
+    assert_eq!(edited.float("retract_lift_above"), Some(4.));
+    assert_eq!(edited.float("retract_lift_below"), Some(85.));
+    assert_eq!(
+        mica_profiles::orca::default_raw(Dialect::Orca242)["filament_retract_lift_below"],
+        json!(["0"])
+    );
+}
+
+#[test]
 fn studio_filament_variant_row_follows_installed_nozzle() {
     let root = mica_testkit::upstream("bambustudio/resources/profiles");
     if !mica_testkit::require_fixture(root.join("BBL.json"), "official Bambu Studio profiles") {

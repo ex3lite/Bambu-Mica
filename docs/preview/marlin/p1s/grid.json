@@ -1,0 +1,91 @@
+{
+  "studio_sha256": "774457d6cb6d9f80bb834c6377ebcf61e34abcc5ce701bcb280bf02499a299cb",
+  "mica_sha256": "6077fd0f7aea82442a725af77ee36abe5573b91c831b553a94a228f07145a238",
+  "sparse_layers": 92,
+  "different_undirected_diagonals_at_z_mm": [],
+  "shared_diagonals": {
+    "same_direction": 366,
+    "opposite_direction": 554
+  },
+  "direction_between_sparse_heights": {
+    "studio": {
+      "all_reversed": 90,
+      "diagonal_geometry_changed": 1
+    },
+    "mica": {
+      "all_reversed": 90,
+      "diagonal_geometry_changed": 1
+    }
+  },
+  "layers_with_identical_undirected_segments_including_boundary": 0,
+  "moves_per_layer": [
+    {
+      "studio": 23,
+      "mica": 21,
+      "layers": 91
+    },
+    {
+      "studio": 23,
+      "mica": 22,
+      "layers": 1
+    }
+  ],
+  "first_sparse_layer": {
+    "z_mm": 0.8,
+    "studio": {
+      "moves": 23,
+      "xy_contiguous_chains": 3,
+      "diagonals": 10,
+      "xy_bounds_mm": [
+        [
+          118.95,
+          137.05
+        ],
+        [
+          116.95,
+          135.05
+        ]
+      ],
+      "axis_aligned_length_mm_counts": {
+        "1.628": 6,
+        "2.748": 7
+      },
+      "first_xy_mm": [
+        131.002,
+        135.05
+      ],
+      "last_xy_mm": [
+        118.95,
+        130.674
+      ]
+    },
+    "mica": {
+      "moves": 21,
+      "xy_contiguous_chains": 1,
+      "diagonals": 10,
+      "xy_bounds_mm": [
+        [
+          118.95,
+          137.05
+        ],
+        [
+          116.95,
+          135.05
+        ]
+      ],
+      "axis_aligned_length_mm_counts": {
+        "1.628": 2,
+        "2.748": 7,
+        "4.928": 2
+      },
+      "first_xy_mm": [
+        137.05,
+        121.326
+      ],
+      "last_xy_mm": [
+        123.326,
+        116.95
+      ]
+    }
+  }
+}

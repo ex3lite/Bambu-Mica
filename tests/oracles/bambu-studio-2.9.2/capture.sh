@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Apple Silicon + Docker. Usage: capture.sh RELEASE.AppImage NEW_OUTPUT_DIR [p1s|a1-mini] [prepare|slice]
+# Apple Silicon + Docker. The optional STL is used in slice mode.
 set -euo pipefail
-if (( $# < 2 || $# > 4 )); then
-  echo "Usage: $0 release.AppImage new-output-directory [p1s|a1-mini] [prepare|slice]" >&2
+if (( $# < 2 || $# > 5 )); then
+  echo "Usage: $0 release.AppImage new-output-directory [p1s|a1-mini] [prepare|slice [model.stl]]" >&2
   exit 2
 fi
 case ${3:-p1s} in
@@ -13,10 +13,19 @@ esac
 srcdir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 mode=${4:-prepare}
 case $mode in
-  prepare) extra_mounts=() ;;
+  prepare)
+    test "$#" -lt 5 || { echo 'A model requires slice mode' >&2; exit 2; }
+    extra_mounts=()
+    ;;
   slice)
-    cube=$(cd "$srcdir/../../models" && pwd)/cube20.stl
-    extra_mounts=(--mount "type=bind,source=$cube,target=/input/cube20.stl,readonly"
+    model=${5:-$srcdir/../../models/cube20.stl}
+    test -f "$model" && [[ "$model" == *.stl ]] || { echo "Expected an STL file: $model" >&2; exit 2; }
+    model=$(cd "$(dirname "$model")" && pwd)/$(basename "$model")
+    filename=$(basename "$model")
+    stem=${filename%.stl}
+    if test "$filename" = cube20.stl; then stem=cube; fi
+    extra_mounts=(--mount "type=bind,source=$model,target=/input/$filename,readonly"
+      --env "SAMPLE_FILE=$filename" --env "OUTPUT_STEM=$stem"
       --mount "type=bind,source=$srcdir/capture-slice.sh,target=/capture-slice.sh,readonly")
     ;;
   *) echo "Unknown capture mode: $mode" >&2; exit 2 ;;
@@ -56,7 +65,7 @@ openbox >/tmp/openbox.log 2>&1 &
 arguments=()
 title='^Untitled$'
 if test "$CAPTURE_MODE" = slice; then
-  arguments=(/input/cube20.stl)
+  arguments=("/input/$SAMPLE_FILE")
   title='^\* Untitled$'
 fi
 qemu-x86_64-static -E LD_LIBRARY_PATH="$HOME/app/bin" "$HOME/app/bin/bambu-studio" \
@@ -113,5 +122,5 @@ xwininfo -id "$wid" > /out/client-x11.txt
 xwininfo -root -tree > /out/x11-tree.txt
 GUEST
 if test "$mode" = slice; then
-  python3 "$srcdir/extract-slice.py" "$out"
+  python3 "$srcdir/extract-slice.py" "$out" "$model"
 fi

@@ -94,6 +94,62 @@ fn length_mm(pl: &[Polyline]) -> f64 {
     pl.iter().map(|p| polyline_length(p)).sum::<f64>() / SCALE
 }
 
+#[test]
+fn studio_grid_reverses_each_polyline_on_odd_object_layers_only() {
+    let area = holed();
+    let flow = crate::flow::Flow::new(0.45, 0.2);
+    let role = crate::toolpath::Role::InternalInfill;
+    for anchor_max in [0.0, 20.0] {
+        let p = FillParams {
+            anchor_length_max: anchor_max,
+            ..sparse(0.15)
+        };
+        let original = lines(&fill(Pattern::Grid, &area, &p));
+        if anchor_max == 0.0 {
+            assert!(original.len() > 1);
+        }
+        let reversed: Vec<Polyline> = original
+            .iter()
+            .map(|line| line.iter().rev().copied().collect())
+            .collect();
+        for studio in [false, true] {
+            let mut config = crate::config::Config::defaults();
+            std::sync::Arc::make_mut(&mut config.native).studio_bbl_machine = Some(studio);
+            let settings = crate::settings::PrintSettings::from_config(&config).unwrap();
+            // Both saved cubes start sparse infill on the fourth object layer (index 3).
+            for layer_id in [0, 1, 2, 3, 4] {
+                let p = FillParams { layer_id, ..p };
+                let expected = if studio && layer_id % 2 == 1 {
+                    &reversed
+                } else {
+                    &original
+                };
+                let generated: Vec<_> =
+                    collections(Pattern::Grid, &area, &p, flow, role, &settings, None)
+                        .into_iter()
+                        .flat_map(|surface| surface.entities.into_iter().flatten())
+                        .map(|path| path.points)
+                        .collect();
+                assert_eq!(&generated, expected);
+                if studio {
+                    let paths = toolpaths(
+                        Pattern::Grid,
+                        &area,
+                        &p,
+                        flow,
+                        role,
+                        &settings,
+                        None,
+                        Point::default(),
+                    );
+                    assert_eq!(paths.len(), expected.len());
+                    assert!(paths.iter().all(|path| expected.contains(&path.points)));
+                }
+            }
+        }
+    }
+}
+
 fn area_mm2(ex: &[ExPolygon]) -> f64 {
     ex.iter().map(ExPolygon::area_mm2).sum()
 }

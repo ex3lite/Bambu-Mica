@@ -2,6 +2,7 @@
 // Provenance: adapted
 // Source: orca@8500fcdcca src/libslic3r/GCode.cpp :: Wipe::calculateWipeRetractionLengths, Wipe::wipe, GCode::needs_retraction, GCode::retract
 // Source: bambustudio@23a3375893 src/libslic3r/GCode.cpp :: Wipe::wipe, GCode::retract
+// Source: bambustudio@23a3375893 src/libslic3r/GCodeWriter.cpp :: GCodeWriter::eager_lift, lazy_lift
 // Changes: BBL spreads 95% of the retraction remaining after the initial retract over the wipe path.
 // Source: orca@8500fcdcca src/libslic3r/GCodeWriter.cpp :: GCodeWriter::travel_to_xyz, GCodeWriter::_spiral_travel_to_z
 // Source: orca@8500fcdcca src/libslic3r/GCode/RetractWhenCrossingPerimeters.cpp :: travel_inside_internal_regions
@@ -63,6 +64,23 @@ fn text<'a>(c: &'a Config, key: &str) -> Option<&'a str> {
         .or_else(|| c.string(key))
         .filter(|s| *s != "nil")
 }
+/// BambuStudio GCodeWriter::eager_lift/lazy_lift use inclusive limits on
+/// the current physical Z. A zero upper bound still participates in that test.
+pub(crate) fn bambu_hop_height(c: &Config, w: &Writer) -> f64 {
+    let z = w.z() + w.z_offset();
+    if (number(c, "retract_lift_above", 0.)..=number(c, "retract_lift_below", 0.)).contains(&z) {
+        number(c, "retract_lift", 0.4)
+    } else {
+        0.
+    }
+}
+
+pub(crate) fn bambu_hop_type(c: &Config) -> &str {
+    text(c, "filament_z_hop_types")
+        .or_else(|| text(c, "z_hop_types"))
+        .unwrap_or("Spiral Lift")
+}
+
 /// Orca's travel, lift, wipe and toolchange motion (under Orca rules).
 pub(crate) fn enabled(c: &Config) -> bool {
     mica_core::rules::Rules::of(c).is_orca()
@@ -222,7 +240,10 @@ impl Wipe {
     /// toolchange): before/during the wipe, with any shortfall retracted afterwards.
     pub fn retract_length(&mut self, w: &mut Writer, c: &Config, s: &PrintSettings, total: f64) {
         let remaining = (total - w.template_state().1).max(0.);
-        if remaining <= 0. {
+        let bambu = w.flavor() == crate::Flavor::BambuMarlin;
+        // Studio runs a cached wipe even for a zero-length retract. Its independent
+        // final stationary retract then tops up only if filament is still owed.
+        if remaining <= 0. && !(bambu && !self.tail.is_empty()) {
             return;
         }
         let mut points = if self.loop_gap > 0.
@@ -254,7 +275,7 @@ impl Wipe {
             }
             .max(10.);
             let fraction = (number(c, "retract_before_wipe", 0.) / 100.).clamp(0., 1.);
-            let (before, during, wipe_distance) = if w.flavor() == crate::Flavor::BambuMarlin {
+            let (before, during, wipe_distance) = if bambu {
                 let before = total * fraction;
                 let clipped_distance = distance.min(length(&points));
                 (before, (total - before) * 0.95, clipped_distance)

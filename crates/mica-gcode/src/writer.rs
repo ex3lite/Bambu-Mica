@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Provenance: adapted
-// Source: bambustudio@23a3375893 src/libslic3r/GCodeWriter.cpp :: GCodeWriter::set_acceleration_impl, set_jerk_xy, set_pressure_advance, set_fan
+// Source: bambustudio@23a3375893 src/libslic3r/GCodeWriter.cpp :: GCodeWriter::set_acceleration_impl, set_jerk_xy, set_pressure_advance, set_fan, eager_lift
 // Changes: BBL legacy Marlin shares print and travel acceleration and emits fractional fan PWM.
 // Source: orca@8500fcdcca src/libslic3r/GCodeWriter.cpp :: apply_print_config, set_accel_and_jerk, set_acceleration_internal, set_jerk_xy, set_pressure_advance, set_fan, set_additional_fan
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/GCodeWriter.cpp :: extrude_to_xy_G2G3IJ, travel_to_xyz_force, travel_to_xy_force, travel_to_z_force
@@ -1016,6 +1016,22 @@ impl Writer {
         self.move_z(base, speed);
     }
 
+    pub(crate) fn lifted(&self) -> f64 {
+        self.lifted
+    }
+
+    /// Studio's eager lift tops up an existing hop and remembers the full height
+    /// through the raw camera script, until travel to the next extrusion.
+    pub(crate) fn bambu_eager_lift(&mut self, height: f64, ij: Option<(f64, f64)>, speed: f64) {
+        let target = self.z + (height - self.lifted);
+        if let Some(ij) = ij {
+            self.spiral_lift(target, ij, speed);
+        } else {
+            self.move_z_force(target, speed);
+        }
+        self.lifted = height;
+    }
+
     pub fn unlift(&mut self, speed: f64) {
         if self.lifted <= 0.0 {
             return;
@@ -1404,7 +1420,7 @@ mod tests {
                     writer.offset = offset;
                     writer.travel_to(9.9876, 0.0012, 100.);
                 }
-                let moves = Prepared::new(&path, 0.035, mode, offset);
+                let moves = Prepared::new(&path, 0.035, mode, offset, serial.flavor());
                 for speed in [40., 40., 17.35] {
                     smooth_path::emit(&mut serial, &path, 0.035, speed, mode);
                     assert!(moves.emit(&mut prepared, speed, 0.035, mode));

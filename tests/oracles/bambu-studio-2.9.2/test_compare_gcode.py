@@ -3,10 +3,112 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from compare_gcode import compare_walls, first_difference, measure
+from compare_gcode import compare_timelapse_returns, compare_walls, first_difference, measure
 
 
 class CubeComparison(unittest.TestCase):
+    def camera_returns(self, text, *, skipped=False):
+        with tempfile.TemporaryDirectory() as working:
+            path = Path(working, "camera.gcode")
+            path.write_text(text)
+            _, sections = measure(path, skip_timelapse_blocks=skipped)
+            return sections["timelapse_returns"]
+
+    def test_p1s_keeps_clearance_through_xy_before_first_deposition(self):
+        text = """; CHANGE_LAYER
+G90
+M83
+G1 Z0.2
+G1 Z0.4
+; SKIPPABLE_START
+; SKIPTYPE: timelapse
+M971 S11 C10 O0
+; SKIPPABLE_END
+G1 X12
+G1 Z0.2
+G1 E0.8
+; FEATURE: Inner wall
+G1 Y20 E0.4
+"""
+        studio = self.camera_returns(text)
+        expected = {"layer": 1, "block_on_layer": 1, "before_block_z_mm": 0.4, "block_exit_z_mm": 0.4,
+                    "return_z_changes_mm": [0.2], "travel_z_spans_mm": [[0.4, 0.4]],
+                    "first_deposition_z_mm": 0.2}
+        self.assertEqual(studio[0].value, expected)
+        self.assertEqual(self.camera_returns(text, skipped=True)[0].value, expected)
+        # A feed-only line and an explicit, physically redundant Z must not change the result.
+        same = self.camera_returns(text.replace("G1 X12", "G1 F600\nG1 X12 Z0.4"))
+        self.assertEqual(compare_timelapse_returns(studio, same)["identical_z_returns"], 1)
+        lowered_early = self.camera_returns(text.replace("G1 X12\nG1 Z0.2", "G1 Z0.2\nG1 X12"))
+        report = compare_timelapse_returns(studio, lowered_early)
+        self.assertEqual(report["identical_z_returns"], 0)
+        self.assertEqual(report["same_first_deposition_z"], 1)
+        self.assertEqual(report["first_difference"]["mica"]["value"]["travel_z_spans_mm"], [[0.2, 0.2]])
+
+    def test_a1_shared_region_and_modal_z_if_bypassed(self):
+        text = """; LAYER_CHANGE
+G90
+M83
+G1 Z0.3
+G92 Z0
+; SKIPPABLE_START
+; SKIPTYPE: timelapse
+G91
+G1 Z0.4
+G1 X-13
+; SKIPTYPE: head_wrap_detect
+G1 Z0.1
+; SKIPPABLE_END
+G1 X20
+G90
+G1 Z0
+G1 E1.4
+; FEATURE: Bottom surface
+G1 Y30 E0.1
+"""
+        included = self.camera_returns(text)[0].value
+        bypassed = self.camera_returns(text, skipped=True)[0].value
+        self.assertEqual(included["before_block_z_mm"], 0.3)
+        self.assertEqual(included["block_exit_z_mm"], 0.8)
+        self.assertEqual(included["travel_z_spans_mm"], [[0.8, 0.8]])
+        self.assertEqual(included["return_z_changes_mm"], [0.3])
+        self.assertEqual(bypassed["block_exit_z_mm"], 0.3)
+        self.assertEqual(bypassed["travel_z_spans_mm"], [[0.3, 0.3]])
+        self.assertEqual(bypassed["return_z_changes_mm"], [])
+        self.assertEqual(included["first_deposition_z_mm"], bypassed["first_deposition_z_mm"])
+
+    def test_missing_tags_and_returns_do_not_count_as_matches(self):
+        layers = """; CHANGE_LAYER
+M83
+G1 Z0.2
+; SKIPPABLE_START
+; SKIPTYPE: timelapse
+M971 S11
+; SKIPPABLE_END
+; FEATURE: Outer wall
+G1 X10 E1
+; CHANGE_LAYER
+G1 Z0.4
+; SKIPPABLE_START
+; SKIPTYPE: timelapse
+M971 S11
+; SKIPPABLE_END
+; FEATURE: Outer wall
+G1 X20 E1
+"""
+        both = self.camera_returns(layers)
+        absent = self.camera_returns(layers.replace("SKIPTYPE: timelapse", "SKIPTYPE: head_wrap_detect"))
+        self.assertEqual(absent, [])
+        self.assertEqual(self.camera_returns(layers.replace("; SKIPPABLE_END\n", "")), [])
+        one = self.camera_returns(layers.replace("; SKIPTYPE: timelapse", "; SKIPTYPE: other", 1))
+        report = compare_timelapse_returns(both, one)
+        self.assertEqual(report["identical_z_returns"], 1)
+        self.assertEqual(report["first_difference"]["studio"]["value"]["layer"], 1)
+        self.assertIsNone(report["first_difference"]["mica"])
+        unfinished = self.camera_returns(layers.replace("G1 X20 E1", "G1 E1"))
+        self.assertIsNone(unfinished[-1].value["first_deposition_z_mm"])
+        self.assertEqual(compare_timelapse_returns(unfinished, unfinished)["paired_complete_returns"], 1)
+
     def test_arc_bounds_follow_the_sweep(self):
         with tempfile.TemporaryDirectory() as working:
             gcode = Path(working, "arc.gcode")

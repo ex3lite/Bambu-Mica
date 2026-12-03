@@ -3,11 +3,16 @@
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/SmoothPath.cpp :: SmoothPathCache::interpolate_add, resolve_or_fit, resolve_or_fit_split_with_seam
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode.cpp :: arc_welder_enabled, interpolation_parameters, GCodeGenerator::_extrude
 // Source: orca@8500fcdcca src/libslic3r/GCode.cpp :: GCode::_extrude
+// Source: bambustudio@23a3375893 src/libslic3r/GCode.cpp :: GCode::_extrude
+// Changes: BBL linear extrusion uses the original scaled line length before XYZ formatting.
 // Changes: Bounded preformatted motion with original-order writer accounting; layer-local indexed cache; single-attribute paths already ordered/seamed by Mica; radius mode extension.
 // Source: prusaslicer@b028299c77 src/libslic3r/GCode/CoolingBuffer.cpp :: CoolingBuffer::apply_layer_cooldown, split_linear_segment, emit_extrusion
 // Changes: Cooling tail splits re-read the emitted lines as floats and interpolate the crossing line like CoolingBuffer.
 
-use crate::writer::{ArcCommand, Writer};
+use crate::{
+    Flavor,
+    writer::{ArcCommand, Writer},
+};
 use mica_core::{
     config::Config,
     geometry::{
@@ -116,9 +121,9 @@ impl SmoothPathCache {
 fn quantize(v: f64) -> f64 {
     (v * 1000.0).round() / 1000.0
 }
-/// Compute extrusion from analytic length after endpoint quantization, like Prusa's exporter.
+/// Emit the path with the active exporter's line-length convention.
 pub fn emit(w: &mut Writer, path: &[arc::Segment], e_per_mm: f64, speed: f64, mode: ArcFitting) {
-    for_each_move(path, e_per_mm, mode, |m| {
+    for_each_move(path, e_per_mm, mode, w.flavor(), |m| {
         if let Some(command) = m.command {
             w.extrude_to_xy_g2g3(m.xy, command, m.e, speed, m.length);
         } else {
@@ -141,7 +146,7 @@ pub(crate) fn emit_split_tail(
     mode: ArcFitting,
 ) -> bool {
     let mut moves = Vec::new();
-    for_each_move(path, e_per_mm, mode, |m| moves.push(m));
+    for_each_move(path, e_per_mm, mode, w.flavor(), |m| moves.push(m));
     let Some((x0, y0)) = w.position() else {
         return false;
     };
@@ -213,12 +218,19 @@ pub(crate) struct Prepared {
     offset: (f64, f64),
     e_per_mm: f64,
     mode: ArcFitting,
+    flavor: Flavor,
 }
 impl Prepared {
-    pub fn new(path: &[arc::Segment], e_per_mm: f64, mode: ArcFitting, offset: (f64, f64)) -> Self {
+    pub fn new(
+        path: &[arc::Segment],
+        e_per_mm: f64,
+        mode: ArcFitting,
+        offset: (f64, f64),
+        flavor: Flavor,
+    ) -> Self {
         let mut text = String::new();
         let mut moves = Vec::with_capacity(path.len().saturating_sub(1));
-        for_each_move(path, e_per_mm, mode, |m| {
+        for_each_move(path, e_per_mm, mode, flavor, |m| {
             crate::writer::extrusion_line(&mut text, m.xy, m.command, m.e, offset);
             moves.push(m);
         });
@@ -228,11 +240,13 @@ impl Prepared {
             offset,
             e_per_mm,
             mode,
+            flavor,
         }
     }
     pub fn emit(&self, w: &mut Writer, speed: f64, e_per_mm: f64, mode: ArcFitting) -> bool {
         self.e_per_mm.to_bits() == e_per_mm.to_bits()
             && self.mode == mode
+            && self.flavor == w.flavor()
             && w.prepared_extrusions(&self.moves, &self.text, self.offset, speed)
     }
 }
@@ -241,6 +255,7 @@ fn for_each_move(
     path: &[arc::Segment],
     e_per_mm: f64,
     mode: ArcFitting,
+    flavor: Flavor,
     mut emit: impl FnMut(Motion),
 ) {
     let Some(first) = path.first() else {
@@ -251,13 +266,16 @@ fn for_each_move(
         quantize(prev_exact.x as f64 / SCALE),
         quantize(prev_exact.y as f64 / SCALE),
     );
-    for end in &path[1..] {
+    for edge in path.windows(2) {
+        let end = &edge[1];
         let xy = (
             quantize(end.point.x as f64 / SCALE),
             quantize(end.point.y as f64 / SCALE),
         );
         let p = Point::from_mm(xy.0, xy.1);
-        if p == prev {
+        let studio_line =
+            flavor == Flavor::BambuMarlin && (end.radius == 0. || mode == ArcFitting::Disabled);
+        if p == prev && !studio_line {
             continue;
         }
         let mut command = None;
@@ -293,7 +311,17 @@ fn for_each_move(
                 length,
             });
         } else {
-            let length = prev.distance_to(p) / SCALE;
+            let length = if studio_line {
+                // Studio tests each original line against EPSILON before formatting XY.
+                // Two distinct vertices may print the same XY and still extrude filament.
+                let length = edge[0].point.distance_to(end.point) / SCALE;
+                if length < 1e-4 {
+                    continue;
+                }
+                length
+            } else {
+                prev.distance_to(p) / SCALE
+            };
             emit(Motion {
                 xy,
                 command: None,
@@ -303,5 +331,68 @@ fn for_each_move(
         }
         prev = p;
         prev_exact = end.point;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn studio_linear_e_uses_source_vertices_in_stream_and_cache() {
+        let path = [
+            arc::Segment::line(Point::from_mm(-2.00021, 1.00030)),
+            arc::Segment::line(Point::from_mm(3.00035, 13.00045)),
+        ];
+        for (flavor, expected) in [
+            (Flavor::BambuMarlin, "G1 X3 Y13 E1.30004"),
+            (Flavor::PrusaBuddy, "G1 X3 Y13 E1.3"),
+            (Flavor::Klipper, "G1 X3 Y13 E1.3"),
+        ] {
+            for mode in [ArcFitting::Disabled, ArcFitting::EmitCenter] {
+                let config = Config::defaults();
+                let mut stream = Writer::with_config(flavor, &config);
+                emit(&mut stream, &path, 0.1, 20., mode);
+                let mut cached = Writer::with_config(flavor, &config);
+                let prepared = Prepared::new(&path, 0.1, mode, (0., 0.), flavor);
+                assert!(prepared.emit(&mut cached, 20., 0.1, mode));
+                assert_eq!(stream.as_str().lines().last(), Some(expected));
+                assert_eq!(cached.as_str(), stream.as_str());
+                assert_eq!(cached.stats, stream.stats);
+                if flavor != Flavor::BambuMarlin {
+                    let mut studio = Writer::with_config(Flavor::BambuMarlin, &config);
+                    assert!(!prepared.emit(&mut studio, 20., 0.1, mode));
+                    assert!(studio.as_str().is_empty());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn studio_linear_e_filters_each_source_line_before_xy_rounding() {
+        // The 40 nm move crosses a printed coordinate boundary but falls below Studio's
+        // EPSILON. Both remaining moves exceed EPSILON and end at the same printed XY.
+        let path = [480, 520, 900, 1100].map(|x| arc::Segment::line(Point::new(x, 0)));
+        let mode = ArcFitting::Disabled;
+        for (flavor, expected) in [
+            (
+                Flavor::BambuMarlin,
+                "G1 F1200\nG1 X.001 Y0 E.00038\nG1 X.001 Y0 E.0002\n",
+            ),
+            (Flavor::PrusaBuddy, "G1 F1200\nG1 X.001 Y0 E.001\n"),
+        ] {
+            let config = Config::defaults();
+            let mut stream = Writer::with_config(flavor, &config);
+            emit(&mut stream, &path, 1., 20., mode);
+            assert_eq!(stream.as_str(), expected);
+            let mut cached = Writer::with_config(flavor, &config);
+            assert!(Prepared::new(&path, 1., mode, (0., 0.), flavor).emit(
+                &mut cached,
+                20.,
+                1.,
+                mode
+            ));
+            assert_eq!(cached.as_str(), expected);
+        }
     }
 }

@@ -70,6 +70,11 @@ pub(super) fn schema(dialect: Dialect) -> &'static BTreeMap<String, Value> {
                 let count = defs.get_mut("tree_support_wall_count").unwrap();
                 count["min"] = Value::from(-1);
                 count["default"] = Value::from("-1");
+                // Studio's Preset::filament_options() do not supply the machine's Z-hop limits.
+                // Keep both overrides unset until a filament/project actually provides one.
+                for key in ["filament_retract_lift_above", "filament_retract_lift_below"] {
+                    defs.get_mut(key).unwrap()["default"] = serde_json::json!(["nil"]);
+                }
                 defs.get_mut("filament_wipe_distance").unwrap()["default"] =
                     serde_json::json!(["2"]);
                 defs.get_mut("filament_z_hop_types").unwrap()["default"] =

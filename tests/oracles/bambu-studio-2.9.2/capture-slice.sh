@@ -29,8 +29,8 @@ trap 'import -window root /out/failed-state.png; wmctrl -l; tail /tmp/studio.log
 # Direct STL launch uses an unsaved project titled "* Untitled".
 xdotool mousemove 136 34 click 1
 dialog '[Ss]ave' >/dev/null
-choose_path /out/cube.3mf
-finish_save /out/cube.3mf
+choose_path "/out/$OUTPUT_STEM.3mf"
+finish_save "/out/$OUTPUT_STEM.3mf"
 # Set the view while still in Prepare, where these are camera shortcuts.
 xdotool mousemove 840 620 click 1 key ctrl+0
 sleep 2
@@ -45,7 +45,7 @@ for i in {1..120}; do
 done
 test -n "$rendered"
 grep -q '^; EXECUTABLE_BLOCK_END' "$rendered"
-cp "$rendered" /out/cube.gcode
+cp "$rendered" "/out/$OUTPUT_STEM.gcode"
 # Studio finishes the file before its Preview widget displays the trajectories.
 # Wait for the vertical full-range slider and the dark Line Type legend.
 ready=0
@@ -59,8 +59,8 @@ test "$ready" = 1
 client_frame preview-fit
 xdotool key ctrl+g
 dialog '[Ee]xport|[Ss]ave' >/dev/null
-choose_path /out/cube.gcode.3mf
-finish_save /out/cube.gcode.3mf
+choose_path "/out/$OUTPUT_STEM.gcode.3mf"
+finish_save "/out/$OUTPUT_STEM.gcode.3mf"
 echo 'Plate exported'
 xdotool key Escape
 sleep 1

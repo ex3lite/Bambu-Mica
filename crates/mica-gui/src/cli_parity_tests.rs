@@ -353,6 +353,17 @@ fn studio_bambu_cubes_export_through_the_preview_worker_and_cli() {
         );
         assert!(text.contains("; OBJECT_ID: "));
         assert!(!text.lines().any(|l| l.starts_with("M486 ")));
+        let profile =
+            mica_gcode::validate::Profile::from_config(app.effective_config().unwrap()).unwrap();
+        let report = mica_gcode::validate::validate_text(preview.as_slice(), &profile);
+        assert_eq!(report.errors, 0, "{printer_name}: {:?}", report.diagnostics);
+        assert!(
+            report
+                .diagnostics
+                .iter()
+                .all(|d| d.rule != "service-clearance"),
+            "{printer_name}: the nozzle dropped at the off-plate station"
+        );
     }
 }
 

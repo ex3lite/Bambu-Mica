@@ -1,6 +1,6 @@
 {
   "reference_keys": 627,
-  "candidate_keys": 559,
+  "candidate_keys": 557,
   "equal_values": 521,
   "different_values": [
     "enable_prime_tower",
@@ -113,8 +113,6 @@
     "top_z_overrides_xy_distance"
   ],
   "extra_keys": [
-    "extruder_printable_height",
-    "filament_retract_lift_above",
-    "filament_retract_lift_below"
+    "extruder_printable_height"
   ]
 }

@@ -9,6 +9,8 @@
 // Changes: Prusa island ordering in extrusion_order.rs; `toolpaths` keeps the Orca-path order.
 // Source: orca@8500fcdcca src/libslic3r/Fill/FillRectilinear.cpp :: FillLockedZag::fill_surface_extrusion
 // Changes: Locked Zag paths take the skeleton and skin line widths (one collection per area).
+// Source: bambustudio@23a3375893 src/libslic3r/Fill/FillRectilinear.cpp :: FillGrid::fill_surface
+// Changes: Studio BBL grid reverses each connected polyline on odd object layers.
 
 use super::{FillParams, Pattern, adaptive::Octree, lightning::Generator};
 use crate::{
@@ -123,6 +125,13 @@ pub fn toolpaths(
     }
     if arachne_concentric(pattern, p, s) {
         return super::concentric::arachne(area, p, flow, role, s);
+    }
+    if s.adhesion.studio_bbl && pattern == Pattern::Grid {
+        let directed = collections(pattern, area, p, flow, role, s, context)
+            .into_iter()
+            .map(|collection| (collection, false))
+            .collect();
+        return crate::extrusion_order::chain_orca_fills(directed, from);
     }
     let mut generated = generate(pattern, area, p, flow, s, context);
     let mut out = Vec::new();
@@ -355,7 +364,13 @@ fn generate(
                 min: Point::new(b.min.x - p.origin.x, b.min.y - p.origin.y),
                 max: Point::new(b.max.x - p.origin.x, b.max.y - p.origin.y),
             });
-            super::fill_with_bounds(pattern, area, p, bounds, &s.zag)
+            let mut filled = super::fill_with_bounds(pattern, area, p, bounds, &s.zag);
+            if s.adhesion.studio_bbl && pattern == Pattern::Grid && p.layer_id % 2 == 1 {
+                for line in filled.iter_mut().flat_map(|surface| &mut surface.polylines) {
+                    line.reverse();
+                }
+            }
+            filled
         }
     }
 }

@@ -7,6 +7,9 @@ role names come from crates/mica-core/src/toolpath.rs. This reads the same
 motion commands for the cube without executing vendor firmware branches. The XYZ
 bounds describe deposited centerlines in machine coordinates. Summed E covers
 those moves only; declared_filament_mm is the slicer's own whole-file statistic.
+timelapse_return_z compares commanded Z at block entry, block exit, return travel
+and first model deposition. It reads once with every listed move in the tagged
+region included and once with the whole region bypassed.
 """
 import argparse
 import hashlib
@@ -90,8 +93,37 @@ def first_difference(left, right):
     return None
 
 
-def measure(path):
+def timelapse_blocks(lines):
+    """Match complete SKIPPABLE regions which contain the exact timelapse tag."""
+    blocks = {}
+    start = None
+    has_camera = False
+    for number, line in enumerate(lines, 1):
+        comment = line.strip()
+        if not comment.startswith(";"):
+            continue
+        tag = comment[1:].strip()
+        if tag == "SKIPPABLE_START":
+            start, has_camera = number, False
+        elif tag == "SKIPTYPE: timelapse":
+            has_camera = True
+        elif tag == "SKIPPABLE_END":
+            if start is not None and has_camera:
+                blocks[start] = number
+            start = None
+        elif tag in ("CHANGE_LAYER", "LAYER_CHANGE", "MACHINE_END_GCODE_START"):
+            start = None
+    return blocks
+
+
+def measure(path, *, skip_timelapse_blocks=False):
     data = path.read_bytes()
+    lines = data.decode("utf-8-sig").splitlines()
+    blocks = timelapse_blocks(lines)
+    camera_returns = []
+    camera = None
+    block_end = 0
+    block_on_layer = 0
     commands, moves, heights = [], [], []
     roles = Counter()
     xyz = dict.fromkeys(XYZ, 0.0)
@@ -108,9 +140,20 @@ def measure(path):
     machine_start = machine_end = None
     last_custom_at = 0
     output = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
-    for number, line in enumerate(data.decode("utf-8-sig").splitlines(), 1):
+    for number, line in enumerate(lines, 1):
         code, _, comment = line.partition(";")
         code, comment = code.strip(), comment.strip()
+        if number in blocks and layer:
+            block_end = blocks[number]
+            block_on_layer += 1
+            camera = {"layer": layer, "block_on_layer": block_on_layer,
+                      "before_block_z_mm": round(xyz["Z"], 6), "block_exit_z_mm": None,
+                      "return_z_changes_mm": [], "travel_z_spans_mm": [], "first_deposition_z_mm": None}
+            camera_returns.append(Entry(number, line.strip(), camera))
+        elif number == block_end and camera is not None:
+            camera["block_exit_z_mm"] = round(xyz["Z"], 6)
+        elif skip_timelapse_blocks and number < block_end:
+            continue
         if not code:
             if match := re.fullmatch(r"model printing time: ([^;]+); total estimated time: (.+)", comment):
                 output["declared_model_time"] = match[1]
@@ -121,6 +164,8 @@ def measure(path):
                 output["declared_filament_mm"] = float(match[1])
             if comment in ("CHANGE_LAYER", "LAYER_CHANGE"):
                 layer += 1
+                camera = None
+                block_on_layer = 0
                 feature = ""
                 if first_layer_at is None:
                     first_layer_at = len(commands)
@@ -133,6 +178,7 @@ def measure(path):
             elif comment == "MACHINE_END_GCODE_START":
                 machine_end = len(commands)
                 feature = ""
+                camera = None
             elif comment == "CUSTOM_GCODE":
                 feature = ""
             elif comment in ("WIPE_START", "WIPE_END"):
@@ -176,17 +222,29 @@ def measure(path):
             if "E" in values:
                 amount = values["E"] if relative_e or relative_xyz else values["E"] - extrusion
                 extrusion += amount
+            on_return = camera is not None and number > block_end
+            arc = op in ("G2", "G3")
+            if on_return:
+                z0, z1 = round(start[2], 6), round(end[2], 6)
+                if z0 != z1:
+                    camera["return_z_changes_mm"].append(z1)
+                if amount <= 0 and (start[:2] != end[:2] or arc):
+                    spans = camera["travel_z_spans_mm"]
+                    if not spans or spans[-1] != [z0, z1]:
+                        spans.append([z0, z1])
             if not layer or wiping or amount <= 0 or feature in NON_MODEL:
                 continue
             if feature not in ROLES:
                 raise ValueError(f"{path}:{number}: unknown deposition role {feature!r}")
-            arc = op in ("G2", "G3")
             if start[:2] == end[:2] and not arc:
                 continue
             if end[2] != start[2]:
                 raise ValueError(f"{path}:{number}: non-planar deposition")
             role = ROLES[feature]
             z = round(end[2], 6)
+            if on_return:
+                camera["first_deposition_z_mm"] = z
+                camera = None
             if not heights or heights[-1].value != z:
                 heights.append(Entry(number, code, z))
             if arc and (plane != "G17" or absolute_arc_center):
@@ -224,7 +282,7 @@ def measure(path):
                                            and any(t.startswith("L") for t in c.value[1:])],
                 "before_first_layer": commands[:first_layer_at],
                 "after_last_model_move": commands[last_move_at:], "printed_z": heights,
-                "model_moves": moves}
+                "model_moves": moves, "timelapse_returns": camera_returns}
     heaters = {"M104", "M109", "M140", "M190"}
     for phase in ("before_first_layer", "after_last_model_move"):
         sections[phase + "_heaters"] = [c for c in sections[phase] if c.value[0] in heaters]
@@ -261,6 +319,30 @@ def compare_walls(studio_moves, mica_moves):
     return reports
 
 
+def compare_timelapse_returns(studio, mica):
+    """Compare commanded Z in mm, pairing each complete return by layer and occurrence."""
+    def by_layer(entries):
+        return {(e.value["layer"], e.value["block_on_layer"]): e for e in entries}
+
+    left, right = by_layer(studio), by_layer(mica)
+    result = {"studio_blocks": len(left), "mica_blocks": len(right), "paired_complete_returns": 0,
+              "identical_z_returns": 0, "same_before_block_z": 0, "same_block_exit_z": 0,
+              "same_first_deposition_z": 0, "first_difference": None}
+    for key in sorted(left.keys() | right.keys()):
+        a, b = left.get(key), right.get(key)
+        if (a and b and a.value["first_deposition_z_mm"] is not None
+                and b.value["first_deposition_z_mm"] is not None):
+            result["paired_complete_returns"] += 1
+            for name in ("before_block_z", "block_exit_z", "first_deposition_z"):
+                result["same_" + name] += a.value[name + "_mm"] == b.value[name + "_mm"]
+            if a.value == b.value:
+                result["identical_z_returns"] += 1
+                continue
+        if result["first_difference"] is None:
+            result["first_difference"] = {"studio": record(a), "mica": record(b)}
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("studio", type=Path)
@@ -268,6 +350,16 @@ def main():
     args = parser.parse_args()
     studio, a = measure(args.studio)
     mica, b = measure(args.mica)
+    # These are two static traces: all listed commands in the marked region, or
+    # the whole marked region bypassed. A1 mini also tags head_wrap_detect in it.
+    # Firmware flag choices, implicit vendor moves and bed compensation are unknown.
+    included = compare_timelapse_returns(a.pop("timelapse_returns"), b.pop("timelapse_returns"))
+
+    def skipped_returns(path):
+        _, sections = measure(path, skip_timelapse_blocks=True)
+        return sections["timelapse_returns"]
+
+    skipped = compare_timelapse_returns(skipped_returns(args.studio), skipped_returns(args.mica))
     comparisons = {}
     for name in a:
         left, right = a[name], b[name]
@@ -277,7 +369,8 @@ def main():
             result["first_difference"] = first_difference(left, right)
         comparisons[name] = result
     print(json.dumps({"studio": studio, "mica": mica, "walls": compare_walls(a["model_moves"], b["model_moves"]),
-                      "sections": comparisons}, indent=2))
+                      "sections": comparisons, "timelapse_return_z": {
+                          "tagged_block_included": included, "tagged_block_skipped": skipped}}, indent=2))
 
 
 if __name__ == "__main__":

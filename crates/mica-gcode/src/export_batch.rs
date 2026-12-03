@@ -101,6 +101,7 @@ pub(crate) struct Parameters<'a> {
     pub settings: &'a PrintSettings,
     pub tolerance: f64,
     pub mode: ArcFitting,
+    pub flavor: crate::Flavor,
     pub overhang_pairs: &'a crate::orca_motion::OverhangPairs,
 }
 
@@ -174,6 +175,7 @@ impl Parameters<'_> {
                 |i| self.path_settings(&scheduled.assignments, i),
                 self.tolerance,
                 self.mode,
+                self.flavor,
             );
             let _timer = mica_core::timing::Span::new(mica_core::timing::Stage::ExportTravel);
             let index = start + offset;
