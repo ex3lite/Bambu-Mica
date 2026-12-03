@@ -2964,10 +2964,10 @@ async fn render(
             .entry(egui::ViewportId::ROOT)
             .or_default()
             .native_pixels_per_point = Some(scale);
-        let output = ctx.run_ui(input, |ui| app.show(ui));
-        for (id, deltas) in &output.textures_delta.set {
+        let mut output = ctx.run_ui(input, |ui| app.show(ui));
+        for (id, deltas) in output.textures_delta.set.drain() {
             for delta in deltas {
-                renderer.update_texture(&device, &queue, *id, delta);
+                renderer.update_texture(&device, &queue, id, &delta);
             }
         }
         let clipped = ctx.tessellate(output.shapes, output.pixels_per_point);
@@ -2992,8 +2992,8 @@ async fn render(
             renderer.render(&mut pass, &clipped, &screen);
         }
         queue.submit(buffers.into_iter().chain([encoder.finish()]));
-        for id in &output.textures_delta.free {
-            renderer.free_texture(id);
+        for id in output.textures_delta.free.drain() {
+            renderer.free_texture(&id);
         }
     }
     if let Some(e) = renderer
